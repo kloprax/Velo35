@@ -1,0 +1,18 @@
+# Visual Studio ve .NET derleme çıktıları
+bin/
+obj/
+.vs/
+*.user
+*.suo
+
+# SQLite veritabanı ve geçici dosyaları
+*.db
+*.db-shm
+*.db-wal
+
+# API anahtarı ve yerel gizli ayarlar
+appsettings.Development.json
+
+# İşletim sistemi ve editör artıkları
+.DS_Store
+Thumbs.db

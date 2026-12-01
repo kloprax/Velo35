@@ -1,0 +1,392 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Velo35 Panel — Operasyon ve Yönetim</title>
+  <meta name="description" content="Velo35 personel ve yönetici operasyon takip, rota oluşturma ve filo yönetim paneli.">
+
+  <!-- Google Fonts: Inter ve DM Mono (index.html ile ortak) -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+
+  <!-- Ortak tasarım sistemi -->
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="panel-body">
+
+  <!-- ======================================================================
+       1. ÜST BAR (NAVBAR) — Logo, Siteye Dön, Tema ve Oturum Bilgisi
+       ====================================================================== -->
+  <header class="site-header">
+    <div class="container navbar">
+      <!-- Panel Marka Logosu -->
+      <a href="panel.html" class="brand-logo" aria-label="Velo35 Operasyon Paneli">
+        <span class="brand-mark" aria-hidden="true">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="6" cy="18" r="2.5"></circle>
+            <circle cx="18" cy="6" r="2.5"></circle>
+            <path d="M8.5 18H12a4 4 0 0 0 4-4v-2a4 4 0 0 1 2-3.5"></path>
+          </svg>
+        </span>
+        <span>velo35 <span class="mono" style="font-size:0.78rem; color:var(--text-muted); font-weight:500;">/ PANEL</span></span>
+      </a>
+
+      <!-- Sağ Üst Kontroller -->
+      <nav class="nav-actions" aria-label="Panel Üst Menü">
+        <a href="index.html" class="btn btn-secondary btn-sm">Siteye dön</a>
+
+        <!-- Ortak Aydınlık / Karanlık Tema Düğmesi -->
+        <button type="button" class="icon-btn" id="theme-toggle" aria-label="Temayı değiştir" title="Aydınlık / Karanlık Mod">
+          <svg id="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+          </svg>
+          <svg id="theme-icon-moon" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+          </svg>
+        </button>
+
+        <!-- Giriş Yapıldıysa Görünecek Kullanıcı Bilgisi & Çıkış -->
+        <div class="panel-user-bar hidden" id="panel-user-bar">
+          <span class="panel-user-name" id="user-display-name" style="font-size:0.88rem; font-weight:600;">—</span>
+          <span class="badge badge-dark mono" id="user-role-badge">—</span>
+          <button type="button" class="btn btn-secondary btn-sm" id="logout-btn">Çıkış yap</button>
+        </div>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ======================================================================
+       ANA PANEL ALANI (GİRİŞ EKRANI + DASHBOARD)
+       ====================================================================== -->
+  <main class="panel-main">
+    <div class="container">
+
+      <!-- ==================================================================
+           2. ORTALANMIŞ GİRİŞ KARTI (Token yoksa veya geçersizse görünür)
+           ================================================================== -->
+      <section class="login-wrap" id="login-section" aria-label="Personel ve Yönetici Girişi">
+        <article class="login-card">
+          <span class="section-eyebrow" style="margin-bottom:12px;">Operasyon Erişimi</span>
+          <h1 style="font-size:1.55rem; letter-spacing:-0.02em; margin-bottom:6px;">Velo35 Panel Girişi</h1>
+          <p style="font-size:0.9rem; color:var(--text-body); margin-bottom:24px;">Devam etmek için personel veya yönetici hesabınla oturum aç.</p>
+
+          <form id="login-form" novalidate>
+            <div class="form-group">
+              <label for="login-email" class="form-label">E-posta</label>
+              <input
+                type="email"
+                id="login-email"
+                class="form-input"
+                placeholder="admin@velo35.com"
+                autocomplete="username"
+                required
+              >
+              <span class="field-error" id="login-email-error"></span>
+            </div>
+
+            <div class="form-group">
+              <label for="login-password" class="form-label">Şifre</label>
+              <div class="password-wrap">
+                <input
+                  type="password"
+                  id="login-password"
+                  class="form-input"
+                  placeholder="••••••••"
+                  autocomplete="current-password"
+                  required
+                >
+                <button type="button" class="password-toggle" id="toggle-password-btn" aria-label="Şifreyi göster veya gizle">
+                  <svg id="eye-open-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                    <circle cx="12" cy="12" r="3"></circle>
+                  </svg>
+                  <svg id="eye-closed-icon" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
+                    <line x1="1" y1="1" x2="23" y2="23"></line>
+                  </svg>
+                </button>
+              </div>
+              <span class="field-error" id="login-password-error"></span>
+            </div>
+
+            <button type="submit" class="btn btn-primary" id="login-submit-btn" style="width:100%; margin-top:6px;">
+              Giriş yap
+            </button>
+          </form>
+        </article>
+      </section>
+
+      <!-- ==================================================================
+           3. DASHBOARD ALANI (Oturum doğrulandığında açılır)
+           ================================================================== -->
+      <section class="hidden" id="dashboard-section" aria-label="Operasyon Yönetim Paneli">
+
+        <!-- 3.1 KPI ÖZET KARTLARI (GET /api/kargo/ozet) -->
+        <div class="kpi-grid" aria-label="Özet İstatistikler">
+          <article class="kpi-card">
+            <p class="kpi-label">Toplam Kargo</p>
+            <p class="kpi-value" id="kpi-total">0</p>
+          </article>
+          <article class="kpi-card">
+            <p class="kpi-label">Bekleyen</p>
+            <p class="kpi-value" id="kpi-pending">0</p>
+          </article>
+          <article class="kpi-card">
+            <p class="kpi-label">Dağıtımda</p>
+            <p class="kpi-value" id="kpi-transit">0</p>
+          </article>
+          <article class="kpi-card">
+            <p class="kpi-label">Teslim Edilen</p>
+            <p class="kpi-value" id="kpi-delivered">0</p>
+          </article>
+          <article class="kpi-card">
+            <p class="kpi-label">Toplam Ciro</p>
+            <p class="kpi-value" id="kpi-revenue">0 ₺</p>
+          </article>
+          <article class="kpi-card">
+            <p class="kpi-label">Müsait / Toplam Araç</p>
+            <p class="kpi-value" id="kpi-fleet">0 / 0</p>
+          </article>
+        </div>
+
+        <!-- 3.2 PANEL SEKMELERİ -->
+        <div class="panel-tabs" role="tablist" aria-label="Panel Sekmeleri">
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="kargolar">Kargolar</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="rotalar">Rotalar &amp; Seferler</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="filo">Filo</button>
+          <!-- Sadece Admin rolündeki kullanıcılara görünür -->
+          <button type="button" class="tab-btn hidden" id="admin-tab-btn" role="tab" aria-selected="false" data-tab="admin">Talepler &amp; Personel</button>
+        </div>
+
+        <!-- ================================================================
+             SEKME 1: KARGOLAR (Filtreleme + Durum & PIN Güncelleme)
+             ================================================================ -->
+        <div class="tab-panel" id="tab-kargolar" role="tabpanel">
+          <div class="panel-toolbar">
+            <div class="toolbar-group">
+              <label for="filter-durum" class="sr-only">Durum Filtresi</label>
+              <select id="filter-durum" class="form-select">
+                <option value="">Tüm Durumlar</option>
+                <option value="Alindi">Alındı</option>
+                <option value="Aktarmada">Aktarmada</option>
+                <option value="Dagitimda">Dağıtımda</option>
+                <option value="TeslimEdildi">Teslim Edildi</option>
+                <option value="IptalEdildi">İptal Edildi</option>
+              </select>
+
+              <label for="filter-koridor" class="sr-only">Koridor Filtresi</label>
+              <select id="filter-koridor" class="form-select">
+                <option value="">Tüm Koridorlar</option>
+                <option value="Merkez">Merkez</option>
+                <option value="Kuzey">Kuzey</option>
+                <option value="Dogu">Doğu</option>
+                <option value="Guney">Güney</option>
+                <option value="Bati">Batı</option>
+              </select>
+            </div>
+
+            <button type="button" class="btn btn-secondary btn-sm" id="refresh-kargolar-btn">Yenile</button>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Takip / PIN</th>
+                  <th>Alıcı &amp; Adres</th>
+                  <th>Koridor / Paket</th>
+                  <th>Sefer &amp; Araç</th>
+                  <th>AI Operasyon Notu</th>
+                  <th>Durum Güncelle</th>
+                </tr>
+              </thead>
+              <tbody id="kargolar-tbody">
+                <tr>
+                  <td colspan="6" style="text-align:center; color:var(--text-muted); padding:28px;">Kargolar yükleniyor...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SEKME 2: ROTALAR & SEFERLER (Koridor Seçip Otomatik Sefer Başlat)
+             ================================================================ -->
+        <div class="tab-panel hidden" id="tab-rotalar" role="tabpanel">
+          <div class="card" style="margin-bottom:24px;">
+            <h2 style="font-size:1.1rem; margin-bottom:6px;">Otomatik Rota &amp; Araç Ata</h2>
+            <p style="font-size:0.88rem; color:var(--text-body); margin-bottom:16px;">Seçtiğin koridordaki bekleyen kargoları ağırlık, palet ve soğuk zincir profiline göre en uygun müsait araca atayıp seferi başlatır.</p>
+
+            <form id="create-route-form" class="toolbar-group">
+              <label for="route-corridor-select" class="sr-only">Koridor Seç</label>
+              <select id="route-corridor-select" class="form-select" required>
+                <option value="Merkez">Merkez Koridoru</option>
+                <option value="Kuzey">Kuzey Koridoru</option>
+                <option value="Dogu">Doğu Koridoru</option>
+                <option value="Guney">Güney Koridoru</option>
+                <option value="Bati">Batı Koridoru</option>
+              </select>
+              <button type="submit" class="btn btn-primary" id="create-route-btn">Sefer başlat</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="refresh-rotalar-btn">Listeyi yenile</button>
+            </form>
+          </div>
+
+          <!-- Aktif ve Geçmiş Sefer Kartları -->
+          <div class="routes-grid" id="routes-grid">
+            <p style="color:var(--text-muted); font-size:0.9rem;">Seferler yükleniyor...</p>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SEKME 3: FİLO YÖNETİMİ (Admin'e Özel Araç Ekleme & Müsaitlik)
+             ================================================================ -->
+        <div class="tab-panel hidden" id="tab-filo" role="tabpanel">
+          <!-- Sadece Admin ise gösterilecek Yeni Araç Ekleme Formu -->
+          <div class="card hidden" id="admin-add-vehicle-card" style="margin-bottom:24px;">
+            <h2 style="font-size:1.1rem; margin-bottom:14px;">Filoya Yeni Araç Ekle</h2>
+            <form id="add-vehicle-form" class="admin-form-grid" novalidate>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="veh-plate" class="form-label">Plaka</label>
+                <input type="text" id="veh-plate" class="form-input mono" placeholder="35 VLO 013" required>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="veh-model" class="form-label">Marka / Model</label>
+                <input type="text" id="veh-model" class="form-input" placeholder="Mercedes Sprinter" required>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="veh-type" class="form-label">Araç Tipi</label>
+                <select id="veh-type" class="form-select" required>
+                  <option value="Motokurye">Motokurye</option>
+                  <option value="Panelvan">Panelvan</option>
+                  <option value="Kamyonet">Kamyonet</option>
+                  <option value="Frigorifik">Frigorifik</option>
+                </select>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label for="veh-capacity" class="form-label">Kapasite (kg)</label>
+                <input type="number" id="veh-capacity" class="form-input mono" min="10" step="10" placeholder="1200" required>
+              </div>
+              <div class="form-group" style="margin-bottom:0;">
+                <label style="display:flex; align-items:center; gap:8px; height:44px; font-size:0.86rem; font-weight:600; cursor:pointer;">
+                  <input type="checkbox" id="veh-cold">
+                  <span>Soğuk zincir var</span>
+                </label>
+              </div>
+              <button type="submit" class="btn btn-primary" id="add-vehicle-btn">Araç ekle</button>
+            </form>
+          </div>
+
+          <div class="table-responsive">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Plaka</th>
+                  <th>Marka &amp; Model</th>
+                  <th>Tip</th>
+                  <th>Kapasite</th>
+                  <th>Soğuk Zincir</th>
+                  <th>Durum / İşlem</th>
+                </tr>
+              </thead>
+              <tbody id="filo-tbody">
+                <tr>
+                  <td colspan="6" style="text-align:center; color:var(--text-muted); padding:28px;">Filo bilgileri yükleniyor...</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- ================================================================
+             SEKME 4: TALEPLER & PERSONEL (Sadece Admin)
+             ================================================================ -->
+        <div class="tab-panel hidden" id="tab-admin" role="tabpanel">
+          <div class="admin-split">
+            <!-- Sol: Gelen İletişim Talepleri -->
+            <div>
+              <div class="panel-toolbar">
+                <h2 style="font-size:1.1rem;">İletişim Talepleri</h2>
+                <button type="button" class="btn btn-secondary btn-sm" id="refresh-iletisim-btn">Yenile</button>
+              </div>
+              <div class="table-responsive">
+                <table class="data-table" style="min-width:460px;">
+                  <thead>
+                    <tr>
+                      <th>Gönderen</th>
+                      <th>Mesaj</th>
+                      <th>Durum</th>
+                    </tr>
+                  </thead>
+                  <tbody id="iletisim-tbody">
+                    <tr>
+                      <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Talepler yükleniyor...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- Sağ: Personel Ekleme & Personel Listesi -->
+            <div>
+              <div class="card" style="margin-bottom:20px;">
+                <h2 style="font-size:1.1rem; margin-bottom:14px;">Yeni Personel Ekle</h2>
+                <form id="add-staff-form" novalidate>
+                  <div class="form-group">
+                    <label for="staff-name" class="form-label">Ad Soyad</label>
+                    <input type="text" id="staff-name" class="form-input" placeholder="Örn: Caner Demir" required>
+                  </div>
+                  <div class="form-group">
+                    <label for="staff-email" class="form-label">E-posta</label>
+                    <input type="email" id="staff-email" class="form-input" placeholder="caner@velo35.com" required>
+                  </div>
+                  <div class="admin-form-grid" style="margin-bottom:16px;">
+                    <div class="form-group" style="margin-bottom:0;">
+                      <label for="staff-password" class="form-label">Şifre</label>
+                      <input type="password" id="staff-password" class="form-input" placeholder="En az 6 karakter" required>
+                    </div>
+                    <div class="form-group" style="margin-bottom:0;">
+                      <label for="staff-role" class="form-label">Rol</label>
+                      <select id="staff-role" class="form-select">
+                        <option value="Personel">Personel</option>
+                        <option value="Admin">Admin</option>
+                      </select>
+                    </div>
+                  </div>
+                  <button type="submit" class="btn btn-primary" id="add-staff-btn" style="width:100%;">Personel oluştur</button>
+                </form>
+              </div>
+
+              <div class="table-responsive">
+                <table class="data-table" style="min-width:420px;">
+                  <thead>
+                    <tr>
+                      <th>Personel</th>
+                      <th>Rol</th>
+                      <th>Kayıt Tarihi</th>
+                    </tr>
+                  </thead>
+                  <tbody id="personel-tbody">
+                    <tr>
+                      <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Personeller yükleniyor...</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        </div>
+
+      </section>
+    </div>
+  </main>
+
+  <!-- Bildirim Kutuları (Toast) -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <!-- Operasyon & Admin Paneli JavaScript dosyası -->
+  <script src="js/panel.js" defer></script>
+</body>
+</html>
