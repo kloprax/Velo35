@@ -8,11 +8,11 @@
    -------------------------------------------------------------------------- */
 :root {
   /* Yüzey renkleri (Aydınlık Mod) */
-  --bg-main: #F7F7F6;
+  --bg-main: #F5F5F3;
   --bg-card: #FFFFFF;
   --bg-soft: #FAFAFA;
   --bg-secondary: #F5F5F5;
-  --bg-faq: #F3F4F6;
+  --bg-faq: rgba(255, 255, 255, 0.52);
   --bg-map: #EEEEEC;
 
   /* Metin renkleri (Aydınlık Mod) */
@@ -21,11 +21,18 @@
   --text-muted: #737373;
   --text-placeholder: #A3A3A3;
 
-  /* Kenarlık ve grid çizgisi (Aydınlık Mod) */
+  /* Kenarlık renkleri (Aydınlık Mod) */
   --border-thin: #E5E5E5;
   --border-mid: #D4D4D4;
   --border-strong: #A3A3A3;
-  --grid-line: #E5E5E5;
+
+  /* Arka plan atmosferik ışık ve doku (Aydınlık Mod) */
+  --bg-glow-top: rgba(255, 255, 255, 0.96);
+  --bg-glow-cool: rgba(148, 163, 184, 0.17);
+  --bg-glow-warm: rgba(214, 208, 196, 0.28);
+  --bg-glow-deep: rgba(100, 116, 139, 0.10);
+  --bg-vignette: rgba(24, 24, 27, 0.035);
+  --bg-noise-opacity: 0.032;
 
   /* Ana buton renkleri (Aydınlık Mod) */
   --btn-bg: #0A0A0A;
@@ -58,22 +65,28 @@
 
 /* Karanlık Mod Değişkenleri */
 [data-theme="dark"] {
-  --bg-main: #121212;
-  --bg-card: #1A1A1A;
-  --bg-soft: #202020;
-  --bg-secondary: #242424;
-  --bg-faq: #181818;
-  --bg-map: #20201F;
+  --bg-main: #0C0D0F;
+  --bg-card: #151619;
+  --bg-soft: #1B1C20;
+  --bg-secondary: #202227;
+  --bg-faq: rgba(255, 255, 255, 0.025);
+  --bg-map: #131417;
 
   --text-main: #EEEEEC;
   --text-body: #C4C4C4;
   --text-muted: #AAAAAA;
   --text-placeholder: #949494;
 
-  --border-thin: #303030;
-  --border-mid: #424242;
+  --border-thin: #26282E;
+  --border-mid: #353841;
   --border-strong: #737373;
-  --grid-line: #292929;
+
+  --bg-glow-top: rgba(255, 255, 255, 0.075);
+  --bg-glow-cool: rgba(148, 163, 184, 0.11);
+  --bg-glow-warm: rgba(212, 212, 216, 0.05);
+  --bg-glow-deep: rgba(71, 85, 105, 0.11);
+  --bg-vignette: rgba(0, 0, 0, 0.42);
+  --bg-noise-opacity: 0.045;
 
   --btn-bg: #EEEEEC;
   --btn-text: #141414;
@@ -94,7 +107,7 @@
 }
 
 /* --------------------------------------------------------------------------
-   2. TEMEL SIFIRLAMA VE İNCE KARELİ ARKA PLAN DOKUSU
+   2. TEMEL SIFIRLAMA VE ATMOSFERİK ARKA PLAN
    -------------------------------------------------------------------------- */
 *,
 *::before,
@@ -107,22 +120,47 @@
 html {
   scroll-behavior: smooth;
   overflow-x: clip;
+  background-color: var(--bg-main);
 }
 
 body {
+  position: relative;
+  isolation: isolate;
+  min-height: 100vh;
   font-family: var(--font-sans);
   background-color: var(--bg-main);
   color: var(--text-main);
   line-height: 1.6;
   overflow-x: clip;
   -webkit-font-smoothing: antialiased;
-  /* Figma referansındaki ince kareli teknik grid dokusu */
-  background-image:
-    linear-gradient(to right, var(--grid-line) 1px, transparent 1px),
-    linear-gradient(to bottom, var(--grid-line) 1px, transparent 1px);
-  background-size: 40px 40px;
-  background-position: top center;
   transition: background-color 0.25s ease, color 0.25s ease;
+}
+
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(ellipse 85% 50% at 50% -12%, var(--bg-glow-top) 0%, transparent 68%),
+    radial-gradient(circle 680px at 88% 10%, var(--bg-glow-cool) 0%, transparent 62%),
+    radial-gradient(circle 760px at 8% 48%, var(--bg-glow-warm) 0%, transparent 65%),
+    radial-gradient(circle 640px at 84% 88%, var(--bg-glow-deep) 0%, transparent 62%),
+    radial-gradient(ellipse 110% 90% at 50% 50%, transparent 55%, var(--bg-vignette) 100%);
+  transition: opacity 0.3s ease;
+}
+
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: var(--bg-noise-opacity);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180' viewBox='0 0 180 180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='180' height='180' filter='url(%23n)' opacity='1'/%3E%3C/svg%3E");
+  background-repeat: repeat;
+  background-size: 180px 180px;
 }
 
 img {
@@ -407,15 +445,15 @@ button {
   right: 0;
   height: var(--nav-height);
   z-index: 1000;
-  background: rgba(247, 247, 246, 0.86);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
+  background: rgba(245, 245, 243, 0.78);
+  backdrop-filter: blur(16px) saturate(140%);
+  -webkit-backdrop-filter: blur(16px) saturate(140%);
   border-bottom: 1px solid var(--border-thin);
   transition: transform 0.3s ease, background-color 0.25s ease;
 }
 
 [data-theme="dark"] .site-header {
-  background: rgba(18, 18, 18, 0.88);
+  background: rgba(12, 13, 15, 0.78);
 }
 
 /* Aşağı kaydırırken navbar'ı yumuşakça yukarı çeker */
@@ -529,15 +567,22 @@ button {
   position: relative;
   border-radius: 24px;
   overflow: hidden;
-  border: 1px solid var(--border-mid);
+  border: 1px solid rgba(24, 24, 27, 0.10);
+  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.12);
   min-height: 520px;
   display: flex;
   align-items: flex-end;
-  background: #0F0F0F;
+  background: #1B1E24;
   color: #FFFFFF;
 }
 
-/* 3,5 saniyede bir senkron değişen arka plan görselleri */
+[data-theme="dark"] .hero-stage {
+  background: #121418;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.5);
+}
+
+/* 6 saniyede bir senkron değişen 2.5D sinematik derinlikli slayt katmanları */
 .hero-slides {
   position: absolute;
   inset: 0;
@@ -548,82 +593,208 @@ button {
   position: absolute;
   inset: 0;
   opacity: 0;
-  transition: opacity 650ms ease;
+  z-index: 1;
+  transform: translateZ(0);
+  transition: opacity 1100ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 
 .hero-slide.is-active {
   opacity: 1;
+  z-index: 2;
 }
 
-.hero-slide img {
+.hero-slide.is-leaving {
+  opacity: 0;
+  z-index: 1;
+}
+
+.hero-bg-wrap {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  will-change: transform;
+  backface-visibility: hidden;
+}
+
+.hero-layer {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  filter: grayscale(100%) contrast(1.06);
+  object-position: center;
+  will-change: transform;
+  pointer-events: none;
+  backface-visibility: hidden;
 }
 
-/* Okunabilirlik için koyu gradient perde */
+.hero-layer-bg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  pointer-events: none;
+  backface-visibility: hidden;
+}
+
+.hero-layer-bg-sharp {
+  z-index: 1;
+}
+
+.hero-layer-bg-blur {
+  z-index: 2;
+  opacity: 0;
+  will-change: opacity;
+}
+
+.hero-layer-fg {
+  z-index: 3;
+  object-position: center 50%;
+}
+
+.hero-slide[data-slide="0"] .hero-layer-bg { object-position: center 55%; }
+.hero-slide[data-slide="0"] .hero-layer-fg { object-position: center 54%; }
+
+.hero-slide[data-slide="1"] .hero-layer-bg { object-position: center 48%; }
+.hero-slide[data-slide="1"] .hero-layer-fg { object-position: center 54%; }
+
+.hero-slide[data-slide="2"] .hero-layer-bg { object-position: center 24%; }
+
+/* GPU opaklık geçişiyle sıfır takılma (stutter) olmadan aşamalı alan derinliği */
+.hero-slide.is-active .hero-layer-bg-blur,
+.hero-slide.is-leaving .hero-layer-bg-blur {
+  animation: hero-rack-focus 6.2s ease-in-out forwards;
+}
+
+@keyframes hero-rack-focus {
+  0%   { opacity: 0; }
+  15%  { opacity: 0.05; }
+  100% { opacity: 1; }
+}
+
+/* Slayt 0: Uçak kendi doğal açısıyla sabit hızda sol-yukarı süzülürken arka plan ters yönde akar */
+.hero-slide[data-slide="0"].is-active .hero-bg-wrap,
+.hero-slide[data-slide="0"].is-leaving .hero-bg-wrap {
+  animation: hero-plane-bg 7.6s linear forwards;
+}
+
+.hero-slide[data-slide="0"].is-active .hero-layer-fg,
+.hero-slide[data-slide="0"].is-leaving .hero-layer-fg {
+  animation: hero-plane-fg 7.6s linear forwards;
+}
+
+/* Slayt 1: Motokurye sabit hızla akıcı ilerlerken cadde arkada takılmasız akar */
+.hero-slide[data-slide="1"].is-active .hero-bg-wrap,
+.hero-slide[data-slide="1"].is-leaving .hero-bg-wrap {
+  animation: hero-courier-bg 7.6s linear forwards;
+}
+
+.hero-slide[data-slide="1"].is-active .hero-layer-fg,
+.hero-slide[data-slide="1"].is-leaving .hero-layer-fg {
+  animation: hero-courier-fg 7.6s linear forwards;
+}
+
+/* Slayt 2: Orijinal Konak fotoğrafı hafif arka plan bulanıklığıyla yavaşça sola kayar */
+.hero-slide[data-slide="2"].is-active .hero-bg-wrap,
+.hero-slide[data-slide="2"].is-leaving .hero-bg-wrap {
+  animation: hero-van-bg 7.6s linear forwards;
+}
+
+@keyframes hero-plane-bg {
+  0%   { transform: translate3d(-1.8%, -1.4%, 0) scale(1.07); }
+  100% { transform: translate3d(2.0%, 1.6%, 0) scale(1.10); }
+}
+
+@keyframes hero-plane-fg {
+  0%   { transform: translate3d(3.2%, 2.0%, 0) scale(0.98); }
+  100% { transform: translate3d(-3.4%, -2.2%, 0) scale(1.03); }
+}
+
+@keyframes hero-courier-bg {
+  0%   { transform: translate3d(2.4%, 0, 0) scale(1.07); }
+  100% { transform: translate3d(-2.8%, 0, 0) scale(1.10); }
+}
+
+@keyframes hero-courier-fg {
+  0%   { transform: translate3d(-2.6%, 1.2%, 0) scale(0.99); }
+  100% { transform: translate3d(2.6%, 1.2%, 0) scale(1.03); }
+}
+
+@keyframes hero-van-bg {
+  0%   { transform: translate3d(1.6%, 0, 0) scale(1.045); }
+  100% { transform: translate3d(-1.8%, 0, 0) scale(1.045); }
+}
+
+/* Okunabilirlik için soldan sağa yumuşakça eriyen koyu gradient perde */
 .hero-stage::after {
   content: "";
   position: absolute;
   inset: 0;
   z-index: 2;
-  background: linear-gradient(
-    to top,
-    rgba(10, 10, 10, 0.92) 0%,
-    rgba(10, 10, 10, 0.62) 48%,
-    rgba(10, 10, 10, 0.28) 100%
-  );
+  pointer-events: none;
+  background:
+    linear-gradient(
+      to right,
+      rgba(16, 19, 25, 0.86) 0%,
+      rgba(18, 22, 29, 0.66) 28%,
+      rgba(22, 27, 35, 0.24) 50%,
+      rgba(26, 31, 40, 0) 70%
+    ),
+    linear-gradient(
+      to top,
+      rgba(18, 21, 27, 0.56) 0%,
+      rgba(24, 29, 37, 0.16) 42%,
+      rgba(32, 38, 48, 0) 72%
+    );
+}
+
+[data-theme="dark"] .hero-stage::after {
+  background:
+    linear-gradient(
+      to right,
+      rgba(11, 13, 16, 0.90) 0%,
+      rgba(13, 16, 21, 0.70) 28%,
+      rgba(16, 20, 26, 0.28) 50%,
+      rgba(20, 24, 30, 0) 70%
+    ),
+    linear-gradient(
+      to top,
+      rgba(12, 13, 15, 0.64) 0%,
+      rgba(16, 19, 24, 0.20) 42%,
+      rgba(20, 24, 30, 0) 72%
+    );
 }
 
 .hero-content {
   position: relative;
   z-index: 3;
   width: 100%;
-  padding: 44px;
-}
-
-.hero-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  font-family: var(--font-mono);
-  font-size: 0.78rem;
-  letter-spacing: 0.04em;
-  background: rgba(255, 255, 255, 0.14);
-  border: 1px solid rgba(255, 255, 255, 0.25);
-  color: #FFFFFF;
-  padding: 7px 14px;
-  border-radius: var(--radius-pill);
-  backdrop-filter: blur(8px);
-  margin-bottom: 18px;
-}
-
-.hero-badge-dot {
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: #FFFFFF;
+  max-width: 448px;
+  padding: 36px 20px 34px 28px;
 }
 
 /* Senkron değişen 3 başlık alanı */
 .hero-titles {
   position: relative;
-  min-height: 108px;
-  margin-bottom: 24px;
-  max-width: 760px;
+  min-height: 88px;
+  margin-bottom: 18px;
+  max-width: 100%;
 }
 
 .hero-title-item {
   position: absolute;
-  inset: 0;
-  font-size: clamp(2rem, 4.4vw, 3.35rem);
+  left: 0;
+  right: 0;
+  bottom: 0;
+  font-size: clamp(1.45rem, 2.2vw, 1.98rem);
   font-weight: 700;
-  letter-spacing: -0.035em;
-  line-height: 1.1;
+  letter-spacing: -0.03em;
+  line-height: 1.15;
+  text-wrap: balance;
   opacity: 0;
   transform: translateY(8px);
-  transition: opacity 650ms ease, transform 650ms ease;
+  transition: opacity 850ms cubic-bezier(0.22, 1, 0.36, 1), transform 850ms cubic-bezier(0.22, 1, 0.36, 1);
   pointer-events: none;
 }
 
@@ -637,12 +808,13 @@ button {
 .track-form {
   display: flex;
   align-items: center;
-  gap: 10px;
-  max-width: 620px;
+  gap: 6px;
+  width: 100%;
+  max-width: 400px;
   background: rgba(255, 255, 255, 0.96);
-  padding: 8px;
-  border-radius: 12px;
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.35);
+  padding: 6px;
+  border-radius: 11px;
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.3);
 }
 
 .track-input {
@@ -650,9 +822,9 @@ button {
   min-width: 0;
   border: none;
   background: transparent;
-  padding: 10px 14px;
+  padding: 9px 10px;
   font-family: var(--font-mono);
-  font-size: 0.95rem;
+  font-size: 0.82rem;
   color: #181818;
   text-transform: uppercase;
 }
@@ -671,10 +843,12 @@ button {
   background: #0A0A0A;
   color: #FFFFFF;
   border: 1px solid #0A0A0A;
-  padding: 13px 22px;
-  border-radius: 8px;
+  padding: 11px 14px;
+  border-radius: 7px;
   font-weight: 600;
-  font-size: 0.9rem;
+  font-size: 0.82rem;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .track-submit:hover {
@@ -696,8 +870,15 @@ button {
   width: 28px;
   height: 4px;
   border-radius: 99px;
+  border: none;
+  padding: 0;
+  cursor: pointer;
   background: rgba(255, 255, 255, 0.3);
-  transition: background-color 0.3s ease, width 0.3s ease;
+  transition: background-color 0.3s ease, width 0.3s ease, opacity 0.2s ease;
+}
+
+.hero-dot:hover {
+  background: rgba(255, 255, 255, 0.6);
 }
 
 .hero-dot.is-active {
@@ -869,7 +1050,7 @@ button {
 }
 
 /* --------------------------------------------------------------------------
-   6. HIZLI GÖNDERİ (VELO AI ASİSTAN) & TERMAL GÖNDERİ ETİKETİ (#cozum)
+   6. HIZLI GÖNDERİ (VELO AI ASİSTAN) & TERMAL GÖNDERİ ETİKETİ (#how-it-works)
    -------------------------------------------------------------------------- */
 .ai-grid {
   display: grid;
@@ -886,49 +1067,298 @@ button {
   box-shadow: var(--shadow-sm);
 }
 
-.ai-textarea-wrap {
-  position: relative;
-  margin-bottom: 16px;
+.ai-composer-box {
+  background: var(--bg-soft);
+  border: 1px solid var(--border-mid);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  transition: border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.ai-composer-box:focus-within {
+  border-color: var(--text-main);
+  background: var(--bg-card);
+}
+
+.ai-composer-box.is-invalid {
+  border-color: var(--error-text);
+}
+
+.ai-composer-box.is-dragover {
+  border-color: var(--text-main);
+  border-style: dashed;
+  background: var(--bg-secondary);
 }
 
 .ai-textarea {
-  min-height: 170px;
+  display: block;
+  width: 100%;
+  min-height: 150px;
   resize: vertical;
-  padding-right: 54px;
+  border: none;
+  background: transparent;
+  padding: 14px 16px 10px;
+  font-size: 0.94rem;
+  color: var(--text-main);
   line-height: 1.65;
 }
 
-/* Sesli Komut Mikrofon Butonu */
-.mic-btn {
-  position: absolute;
-  right: 12px;
-  bottom: 12px;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 1px solid var(--border-mid);
+.ai-textarea::placeholder {
+  color: var(--text-placeholder);
+}
+
+.ai-textarea:focus {
+  outline: none;
+}
+
+/* Kayıt ve çözümleme durum çubukları */
+.ai-status-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 0 12px 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-thin);
   background: var(--bg-card);
+  font-size: 0.84rem;
+  color: var(--text-body);
+}
+
+.ai-recording-bar {
+  background: var(--error-bg);
+  border-color: var(--error-border);
+  color: var(--error-text);
+  justify-content: space-between;
+}
+
+.rec-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
+}
+
+.rec-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--error-text);
+  animation: pulse-mic 1.2s infinite;
+}
+
+.rec-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.ai-spinner {
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  border: 2px solid var(--border-mid);
+  border-top-color: var(--text-main);
+  animation: ai-spin 0.75s linear infinite;
+  flex-shrink: 0;
+}
+
+@keyframes ai-spin {
+  to { transform: rotate(360deg); }
+}
+
+/* Eklenen görsel önizleme kartları */
+.ai-image-previews {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  padding: 2px 12px 12px;
+}
+
+.ai-image-chip {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 210px;
+  padding: 6px 28px 6px 6px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-thin);
+  background: var(--bg-card);
+}
+
+.ai-image-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 6px;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border-thin);
+}
+
+.ai-image-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.ai-image-name,
+.ai-audio-name {
+  font-size: 0.78rem;
+  font-weight: 600;
   color: var(--text-main);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ai-image-size,
+.ai-audio-size {
+  font-size: 0.7rem;
+  color: var(--text-muted);
+}
+
+.ai-media-remove {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: all 0.2s ease;
+  font-size: 0.95rem;
+  line-height: 1;
+  color: var(--text-muted);
+  border: 1px solid var(--border-thin);
+  background: var(--bg-soft);
+  flex-shrink: 0;
+  transition: color 0.15s ease, border-color 0.15s ease, background-color 0.15s ease;
 }
 
-.mic-btn:hover {
+.ai-media-remove:hover {
+  color: var(--error-text);
+  border-color: var(--error-border);
+  background: var(--error-bg);
+}
+
+.ai-image-chip .ai-media-remove {
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 20px;
+  height: 20px;
+}
+
+/* Eklenen ses kaydı kartı */
+.ai-audio-preview {
+  margin: 0 12px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-thin);
+  background: var(--bg-card);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.ai-audio-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ai-audio-controls-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.ai-audio-controls-row audio {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+}
+
+/* Alt medya araç çubuğu */
+.ai-media-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border-thin);
+  background: var(--bg-card);
+}
+
+.ai-media-btns {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.media-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-mid);
+  background: var(--bg-soft);
+  color: var(--text-main);
+  font-size: 0.78rem;
+  font-weight: 600;
+  transition: border-color 0.2s ease, background-color 0.2s ease, color 0.2s ease;
+}
+
+.media-tool-btn:hover:not(:disabled) {
   border-color: var(--text-main);
+  background: var(--bg-secondary);
 }
 
-.mic-btn.is-listening {
+.media-tool-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.mic-tool-btn.is-listening {
   background: var(--error-text);
   color: #FFFFFF;
   border-color: var(--error-text);
   animation: pulse-mic 1.2s infinite;
 }
 
+.ai-media-hint {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.ai-detected-summary {
+  margin-top: 16px;
+  padding: 12px 14px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-thin);
+  background: var(--bg-soft);
+  font-size: 0.85rem;
+  color: var(--text-body);
+}
+
+.ai-detected-label {
+  display: inline-block;
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-muted);
+  margin-bottom: 4px;
+}
+
 @keyframes pulse-mic {
   0% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0.45); }
-  70% { box-shadow: 0 0 0 10px rgba(220, 38, 38, 0); }
+  70% { box-shadow: 0 0 0 8px rgba(220, 38, 38, 0); }
   100% { box-shadow: 0 0 0 0 rgba(220, 38, 38, 0); }
 }
 
@@ -1120,7 +1550,7 @@ button {
 }
 
 /* --------------------------------------------------------------------------
-   7. GÖNDERİLER & İZMİR KORİDOR AĞI (#gonderiler)
+   7. GÖNDERİLER & İZMİR KORİDOR AĞI (#shipments)
    -------------------------------------------------------------------------- */
 .corridor-toolbar {
   display: flex;
@@ -1246,7 +1676,7 @@ button {
 }
 
 /* --------------------------------------------------------------------------
-   8. NEDEN VELO35? ÖZELLİK KARTLARI (#ozellikler)
+   8. NEDEN VELO35? ÖZELLİK KARTLARI (#features)
    -------------------------------------------------------------------------- */
 .features-grid {
   display: grid;
@@ -1358,7 +1788,7 @@ button {
 }
 
 /* --------------------------------------------------------------------------
-   9. İLETİŞİM & KURUMSAL TEKLİF (#iletisim)
+   9. İLETİŞİM & KURUMSAL TEKLİF (#contact)
    -------------------------------------------------------------------------- */
 .contact-grid {
   display: grid;
@@ -1412,7 +1842,7 @@ button {
 }
 
 /* --------------------------------------------------------------------------
-   10. SIKÇA SORULAN SORULAR (SSS AKORDEON #sss)
+   10. SIKÇA SORULAN SORULAR (SSS AKORDEON #faq)
    -------------------------------------------------------------------------- */
 .faq-section {
   background: var(--bg-faq);
@@ -1881,12 +2311,36 @@ button {
     min-height: 460px;
   }
 
+  .hero-stage::after,
+  [data-theme="dark"] .hero-stage::after {
+    background: linear-gradient(
+      to top,
+      rgba(14, 17, 22, 0.90) 0%,
+      rgba(20, 25, 32, 0.48) 48%,
+      rgba(26, 31, 40, 0.12) 100%
+    );
+  }
+
+  .hero-slide .hero-layer-fg {
+    object-fit: contain;
+    object-position: center 26%;
+  }
+
   .hero-content {
-    padding: 24px 20px;
+    max-width: 100%;
+    padding: 24px 18px;
   }
 
   .hero-titles {
-    min-height: 96px;
+    min-height: 84px;
+  }
+
+  .hero-title-item {
+    font-size: clamp(1.38rem, 5.6vw, 1.75rem);
+  }
+
+  .track-form {
+    max-width: 100%;
   }
 
   .track-label-desktop {
@@ -1946,6 +2400,11 @@ button {
     background: #FFFFFF !important;
     background-image: none !important;
     color: #000000 !important;
+  }
+
+  body::before,
+  body::after {
+    display: none !important;
   }
 
   /* Etiket dışındaki tüm sayfa bölümlerini gizle */

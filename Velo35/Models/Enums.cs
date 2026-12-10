@@ -1,40 +1,40 @@
 ﻿namespace Velo35.Models;
 
-public enum KullaniciRolu
+public enum UserRole
 {
     Admin = 1,
-    Personel = 2
+    Staff = 2
 }
 
-public enum KargoDurumu
+public enum ShipmentStatus
 {
-    Alindi = 1,
-    Aktarmada = 2,
-    Dagitimda = 3,
-    TeslimEdildi = 4,
-    IptalEdildi = 5
+    Received = 1,
+    InTransit = 2,
+    OutForDelivery = 3,
+    Delivered = 4,
+    Cancelled = 5
 }
 
-public enum KoridorTipi
+public enum CorridorType
 {
-    Merkez = 1,
-    Kuzey = 2,
-    Dogu = 3,
-    Guney = 4,
-    Bati = 5
+    Central = 1,
+    North = 2,
+    East = 3,
+    South = 4,
+    West = 5
 }
 
-public enum PaketTipi
+public enum PackageType
 {
-    Zarf = 1,
-    Koli = 2,
-    Palet = 3
+    Envelope = 1,
+    Box = 2,
+    Pallet = 3
 }
 
-public enum AracTipi
+public enum VehicleType
 {
-    Motokurye = 1,
-    Panelvan = 2,
-    Kamyonet = 3,
-    Frigorifik = 4
+    Motorcycle = 1,
+    Van = 2,
+    Truck = 3,
+    Refrigerated = 4
 }

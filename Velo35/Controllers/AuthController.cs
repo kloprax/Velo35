@@ -16,7 +16,7 @@ public class AuthController : ControllerBase
 {
     private readonly VeloDbContext _context;
     private readonly JwtService _jwtService;
-    private readonly PasswordHasher<Kullanici> _hasher = new();
+    private readonly PasswordHasher<User> _passwordHasher = new();
 
     public AuthController(VeloDbContext context, JwtService jwtService)
     {
@@ -28,77 +28,85 @@ public class AuthController : ControllerBase
     [HttpPost("login")]
     public async Task<ActionResult<LoginResponse>> Login([FromBody] LoginRequest request)
     {
-        var kullanici = await _context.Kullanicilar
-            .FirstOrDefaultAsync(k => k.Eposta == request.Eposta && k.AktifMi);
+        var user = await _context.Users
+            .FirstOrDefaultAsync(u => u.Email == request.Email && u.IsActive);
 
-        if (kullanici == null)
-            return Unauthorized(new { mesaj = "E-posta veya şifre hatalı." });
+        if (user == null)
+            return Unauthorized(new { message = "E-posta veya şifre hatalı." });
 
-        var sonuc = _hasher.VerifyHashedPassword(kullanici, kullanici.SifreHash, request.Sifre);
-        if (sonuc == PasswordVerificationResult.Failed)
-            return Unauthorized(new { mesaj = "E-posta veya şifre hatalı." });
+        var verificationResult = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
+        if (verificationResult == PasswordVerificationResult.Failed)
+            return Unauthorized(new { message = "E-posta veya şifre hatalı." });
 
-        var token = _jwtService.TokenUret(kullanici);
+        var token = _jwtService.GenerateToken(user);
 
         return Ok(new LoginResponse(
             token,
-            kullanici.Id,
-            kullanici.AdSoyad,
-            kullanici.Eposta,
-            kullanici.Rol.ToString()
+            user.Id,
+            user.FullName,
+            user.Email,
+            user.Role.ToString()
         ));
     }
 
-    // GET: api/auth/me (Giriş yapan kişinin bilgisini döner)
+    // GET: api/auth/me
     [Authorize]
     [HttpGet("me")]
-    public IActionResult Me()
+    public IActionResult GetCurrentUser()
     {
         return Ok(new
         {
             Id = User.FindFirstValue(ClaimTypes.NameIdentifier),
-            AdSoyad = User.FindFirstValue(ClaimTypes.Name),
-            Eposta = User.FindFirstValue(ClaimTypes.Email),
-            Rol = User.FindFirstValue(ClaimTypes.Role)
+            FullName = User.FindFirstValue(ClaimTypes.Name),
+            Email = User.FindFirstValue(ClaimTypes.Email),
+            Role = User.FindFirstValue(ClaimTypes.Role)
         });
     }
 
-    // GET: api/auth/personeller (Sadece Admin)
+    // GET: api/auth/staff
     [Authorize(Roles = "Admin")]
-    [HttpGet("personeller")]
-    public async Task<IActionResult> PersonelleriGetir()
+    [HttpGet("staff")]
+    public async Task<IActionResult> GetStaff()
     {
-        var liste = await _context.Kullanicilar
-            .Select(k => new { k.Id, k.AdSoyad, k.Eposta, Rol = k.Rol.ToString(), k.AktifMi, k.OlusturmaTarihi })
+        var staff = await _context.Users
+            .Select(u => new
+            {
+                u.Id,
+                u.FullName,
+                u.Email,
+                Role = u.Role.ToString(),
+                u.IsActive,
+                u.CreatedAt
+            })
             .ToListAsync();
 
-        return Ok(liste);
+        return Ok(staff);
     }
 
-    // POST: api/auth/personel-ekle (Sadece Admin)
+    // POST: api/auth/staff
     [Authorize(Roles = "Admin")]
-    [HttpPost("personel-ekle")]
-    public async Task<IActionResult> PersonelEkle([FromBody] PersonelOlusturRequest request)
+    [HttpPost("staff")]
+    public async Task<IActionResult> CreateStaff([FromBody] CreateStaffRequest request)
     {
-        if (await _context.Kullanicilar.AnyAsync(k => k.Eposta == request.Eposta))
-            return BadRequest(new { mesaj = "Bu e-posta zaten kayıtlı." });
+        if (await _context.Users.AnyAsync(u => u.Email == request.Email))
+            return BadRequest(new { message = "Bu e-posta zaten kayıtlı." });
 
-        var rol = Enum.TryParse<KullaniciRolu>(request.Rol, true, out var parsedRol)
-            ? parsedRol
-            : KullaniciRolu.Personel;
+        var role = Enum.TryParse<UserRole>(request.Role, true, out var parsedRole)
+            ? parsedRole
+            : UserRole.Staff;
 
-        var yeniKullanici = new Kullanici
+        var newUser = new User
         {
-            AdSoyad = request.AdSoyad,
-            Eposta = request.Eposta,
-            Rol = rol,
-            AktifMi = true
+            FullName = request.FullName,
+            Email = request.Email,
+            Role = role,
+            IsActive = true
         };
-        yeniKullanici.SifreHash = _hasher.HashPassword(yeniKullanici, request.Sifre);
+        newUser.PasswordHash = _passwordHasher.HashPassword(newUser, request.Password);
 
-        _context.Kullanicilar.Add(yeniKullanici);
+        _context.Users.Add(newUser);
         await _context.SaveChangesAsync();
 
-        return Ok(new { mesaj = "Kullanıcı oluşturuldu.", yeniKullanici.Id, yeniKullanici.Eposta, Rol = rol.ToString() });
+        return Ok(new { message = "Kullanıcı oluşturuldu.", newUser.Id, newUser.Email, Role = role.ToString() });
     }
 }

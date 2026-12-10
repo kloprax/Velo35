@@ -10,29 +10,29 @@ public static class DbInitializer
         using var scope = app.Services.CreateScope();
         var context = scope.ServiceProvider.GetRequiredService<VeloDbContext>();
 
-        if (context.Kullanicilar.Any()) return;
+        if (context.Users.Any()) return;
 
-        var hasher = new PasswordHasher<Kullanici>();
+        var hasher = new PasswordHasher<User>();
 
-        var admin = new Kullanici
+        var admin = new User
         {
-            AdSoyad = "Sistem Yöneticisi",
-            Eposta = "admin@velo35.com",
-            Rol = KullaniciRolu.Admin,
-            AktifMi = true
+            FullName = "Sistem Yöneticisi",
+            Email = "admin@velo35.com",
+            Role = UserRole.Admin,
+            IsActive = true
         };
-        admin.SifreHash = hasher.HashPassword(admin, "Admin123!");
+        admin.PasswordHash = hasher.HashPassword(admin, "Admin123!");
 
-        var personel = new Kullanici
+        var staff = new User
         {
-            AdSoyad = "Operasyon Personeli",
-            Eposta = "personel@velo35.com",
-            Rol = KullaniciRolu.Personel,
-            AktifMi = true
+            FullName = "Operasyon Personeli",
+            Email = "personel@velo35.com",
+            Role = UserRole.Staff,
+            IsActive = true
         };
-        personel.SifreHash = hasher.HashPassword(personel, "Personel123!");
+        staff.PasswordHash = hasher.HashPassword(staff, "Personel123!");
 
-        context.Kullanicilar.AddRange(admin, personel);
+        context.Users.AddRange(admin, staff);
         context.SaveChanges();
     }
 }

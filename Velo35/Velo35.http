@@ -1,48 +1,50 @@
 @Velo35_HostAddress = https://localhost:7165
-@token = eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1laWRlbnRpZmllciI6IjEiLCJodHRwOi8vc2NoZW1hcy54bWxzb2FwLm9yZy93cy8yMDA1LzA1L2lkZW50aXR5L2NsYWltcy9uYW1lIjoiU2lzdGVtIFnDtm5ldGljaXNpIiwiaHR0cDovL3NjaGVtYXMueG1sc29hcC5vcmcvd3MvMjAwNS8wNS9pZGVudGl0eS9jbGFpbXMvZW1haWxhZGRyZXNzIjoiYWRtaW5AdmVsbzM1LmNvbSIsImh0dHA6Ly9zY2hlbWFzLm1pY3Jvc29mdC5jb20vd3MvMjAwOC8wNi9pZGVudGl0eS9jbGFpbXMvcm9sZSI6IkFkbWluIiwiZXhwIjoxNzk1NzQ0MTA4LCJpc3MiOiJWZWxvMzVBUEkiLCJhdWQiOiJWZWxvMzVDbGllbnQifQ.JWxt4MpWFaiKNCxaP75cpf94XeL6RNVC1WSslAeb3IY
-### 1. İlçe ve Harita Verisi (Herkese Açık - 19 kayıt dönmeli)
-GET {{Velo35_HostAddress}}/api/ilce
+@token = <paste-jwt-token-from-login>
 
-### 2. Admin Girişi (Dönen "token" değerini kopyalayıp en üstteki @token satırına yapıştır)
+### 1. District & Corridor List (Public - returns 19 records)
+GET {{Velo35_HostAddress}}/api/districts
+
+### 2. Admin Login (Copy the returned "token" value into @token above)
 POST {{Velo35_HostAddress}}/api/auth/login
 Content-Type: application/json
 
 {
-  "eposta": "admin@velo35.com",
-  "sifre": "Admin123!"
+  "email": "admin@velo35.com",
+  "password": "Admin123!"
 }
 
-### 3. Filoyu Listele (JWT Korumalı - 12 araç dönmeli)
-GET {{Velo35_HostAddress}}/api/arac
+### 3. List Fleet Vehicles (JWT Protected - returns 12 vehicles)
+GET {{Velo35_HostAddress}}/api/vehicles
 Authorization: Bearer {{token}}
 
-### 4A. AI Kargo Testi - Laptop + Karşıyaka (Sigorta uyarısı + Kuzey Koridoru)
-POST {{Velo35_HostAddress}}/api/kargo/ai
+### 4A. AI Shipment Test - Laptop to Karşıyaka (Insurance warning + North corridor)
+POST {{Velo35_HostAddress}}/api/shipments/ai
 Content-Type: application/json
 
 {
-  "metin": "Ben Mert, Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a acil olarak 1 adet laptop göndereceğim. Kırılacak eşya."
+  "text": "Ben Mert, Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a acil olarak 1 adet laptop göndereceğim. Kırılacak eşya."
 }
 
-### 4B. AI Kargo Testi - Hava Kargo Aktarma (ADB Terminali + IST kodu)
-POST {{Velo35_HostAddress}}/api/kargo/ai
+### 4B. AI Shipment Test - Air Cargo Transfer (ADB Terminal + IST destination)
+POST {{Velo35_HostAddress}}/api/shipments/ai
 Content-Type: application/json
 
 {
-  "metin": "İstanbul'a uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım. Alıcı Dr. Selin Kaya."
+  "text": "İstanbul'a uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım. Alıcı Dr. Selin Kaya."
 }
 
-### 5. Kuzey Koridoruna Otomatik Rota & Araç Ata (JWT Korumalı)
-POST {{Velo35_HostAddress}}/api/rota/olustur
+### 5. Auto-Create Delivery Route for North Corridor (JWT Protected)
+POST {{Velo35_HostAddress}}/api/routes
 Authorization: Bearer {{token}}
 Content-Type: application/json
 
 {
-  "koridor": "Kuzey"
+  "corridor": "North"
 }
 
-### 6. Canlı Takip Testi (4A'dan dönen VL-XXXXX kodunu sona yaz)
-GET {{Velo35_HostAddress}}/api/kargo/takip/VL-63514
-### 7. Dashboard Özet Kartları (JWT Korumalı)
-GET {{Velo35_HostAddress}}/api/kargo/ozet
+### 6. Live Shipment Tracking (Replace VL-63514 with a trackingCode from 4A)
+GET {{Velo35_HostAddress}}/api/shipments/track/VL-63514
+
+### 7. Dashboard Summary KPIs (JWT Protected)
+GET {{Velo35_HostAddress}}/api/shipments/summary
 Authorization: Bearer {{token}}

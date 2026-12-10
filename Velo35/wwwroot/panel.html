@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css">
+  <link rel="stylesheet" href="css/style.css?v=20261211a">
 </head>
 <body class="panel-body">
 
@@ -124,7 +124,7 @@
            ================================================================== -->
       <section class="hidden" id="dashboard-section" aria-label="Operasyon Yönetim Paneli">
 
-        <!-- 3.1 KPI ÖZET KARTLARI (GET /api/kargo/ozet) -->
+        <!-- 3.1 KPI ÖZET KARTLARI (GET /api/shipments/summary) -->
         <div class="kpi-grid" aria-label="Özet İstatistikler">
           <article class="kpi-card">
             <p class="kpi-label">Toplam Kargo</p>
@@ -154,9 +154,9 @@
 
         <!-- 3.2 PANEL SEKMELERİ -->
         <div class="panel-tabs" role="tablist" aria-label="Panel Sekmeleri">
-          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="kargolar">Kargolar</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="rotalar">Rotalar &amp; Seferler</button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="filo">Filo</button>
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="shipments">Kargolar</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="routes">Rotalar &amp; Seferler</button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="fleet">Filo</button>
           <!-- Sadece Admin rolündeki kullanıcılara görünür -->
           <button type="button" class="tab-btn hidden" id="admin-tab-btn" role="tab" aria-selected="false" data-tab="admin">Talepler &amp; Personel</button>
         </div>
@@ -164,31 +164,31 @@
         <!-- ================================================================
              SEKME 1: KARGOLAR (Filtreleme + Durum & PIN Güncelleme)
              ================================================================ -->
-        <div class="tab-panel" id="tab-kargolar" role="tabpanel">
+        <div class="tab-panel" id="tab-shipments" role="tabpanel">
           <div class="panel-toolbar">
             <div class="toolbar-group">
-              <label for="filter-durum" class="sr-only">Durum Filtresi</label>
-              <select id="filter-durum" class="form-select">
+              <label for="filter-status" class="sr-only">Durum Filtresi</label>
+              <select id="filter-status" class="form-select">
                 <option value="">Tüm Durumlar</option>
-                <option value="Alindi">Alındı</option>
-                <option value="Aktarmada">Aktarmada</option>
-                <option value="Dagitimda">Dağıtımda</option>
-                <option value="TeslimEdildi">Teslim Edildi</option>
-                <option value="IptalEdildi">İptal Edildi</option>
+                <option value="Received">Alındı</option>
+                <option value="InTransit">Aktarmada</option>
+                <option value="OutForDelivery">Dağıtımda</option>
+                <option value="Delivered">Teslim Edildi</option>
+                <option value="Cancelled">İptal Edildi</option>
               </select>
 
-              <label for="filter-koridor" class="sr-only">Koridor Filtresi</label>
-              <select id="filter-koridor" class="form-select">
+              <label for="filter-corridor" class="sr-only">Koridor Filtresi</label>
+              <select id="filter-corridor" class="form-select">
                 <option value="">Tüm Koridorlar</option>
-                <option value="Merkez">Merkez</option>
-                <option value="Kuzey">Kuzey</option>
-                <option value="Dogu">Doğu</option>
-                <option value="Guney">Güney</option>
-                <option value="Bati">Batı</option>
+                <option value="Central">Merkez</option>
+                <option value="North">Kuzey</option>
+                <option value="East">Doğu</option>
+                <option value="South">Güney</option>
+                <option value="West">Batı</option>
               </select>
             </div>
 
-            <button type="button" class="btn btn-secondary btn-sm" id="refresh-kargolar-btn">Yenile</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="refresh-shipments-btn">Yenile</button>
           </div>
 
           <div class="table-responsive">
@@ -203,7 +203,7 @@
                   <th>Durum Güncelle</th>
                 </tr>
               </thead>
-              <tbody id="kargolar-tbody">
+              <tbody id="shipments-tbody">
                 <tr>
                   <td colspan="6" style="text-align:center; color:var(--text-muted); padding:28px;">Kargolar yükleniyor...</td>
                 </tr>
@@ -215,7 +215,7 @@
         <!-- ================================================================
              SEKME 2: ROTALAR & SEFERLER (Koridor Seçip Otomatik Sefer Başlat)
              ================================================================ -->
-        <div class="tab-panel hidden" id="tab-rotalar" role="tabpanel">
+        <div class="tab-panel hidden" id="tab-routes" role="tabpanel">
           <div class="card" style="margin-bottom:24px;">
             <h2 style="font-size:1.1rem; margin-bottom:6px;">Otomatik Rota &amp; Araç Ata</h2>
             <p style="font-size:0.88rem; color:var(--text-body); margin-bottom:16px;">Seçtiğin koridordaki bekleyen kargoları ağırlık, palet ve soğuk zincir profiline göre en uygun müsait araca atayıp seferi başlatır.</p>
@@ -223,14 +223,14 @@
             <form id="create-route-form" class="toolbar-group">
               <label for="route-corridor-select" class="sr-only">Koridor Seç</label>
               <select id="route-corridor-select" class="form-select" required>
-                <option value="Merkez">Merkez Koridoru</option>
-                <option value="Kuzey">Kuzey Koridoru</option>
-                <option value="Dogu">Doğu Koridoru</option>
-                <option value="Guney">Güney Koridoru</option>
-                <option value="Bati">Batı Koridoru</option>
+                <option value="Central">Merkez Koridoru</option>
+                <option value="North">Kuzey Koridoru</option>
+                <option value="East">Doğu Koridoru</option>
+                <option value="South">Güney Koridoru</option>
+                <option value="West">Batı Koridoru</option>
               </select>
               <button type="submit" class="btn btn-primary" id="create-route-btn">Sefer başlat</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="refresh-rotalar-btn">Listeyi yenile</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="refresh-routes-btn">Listeyi yenile</button>
             </form>
           </div>
 
@@ -243,7 +243,7 @@
         <!-- ================================================================
              SEKME 3: FİLO YÖNETİMİ (Admin'e Özel Araç Ekleme & Müsaitlik)
              ================================================================ -->
-        <div class="tab-panel hidden" id="tab-filo" role="tabpanel">
+        <div class="tab-panel hidden" id="tab-fleet" role="tabpanel">
           <!-- Sadece Admin ise gösterilecek Yeni Araç Ekleme Formu -->
           <div class="card hidden" id="admin-add-vehicle-card" style="margin-bottom:24px;">
             <h2 style="font-size:1.1rem; margin-bottom:14px;">Filoya Yeni Araç Ekle</h2>
@@ -259,10 +259,10 @@
               <div class="form-group" style="margin-bottom:0;">
                 <label for="veh-type" class="form-label">Araç Tipi</label>
                 <select id="veh-type" class="form-select" required>
-                  <option value="Motokurye">Motokurye</option>
-                  <option value="Panelvan">Panelvan</option>
-                  <option value="Kamyonet">Kamyonet</option>
-                  <option value="Frigorifik">Frigorifik</option>
+                  <option value="Motorcycle">Motokurye</option>
+                  <option value="Van">Panelvan</option>
+                  <option value="Truck">Kamyonet</option>
+                  <option value="Refrigerated">Frigorifik</option>
                 </select>
               </div>
               <div class="form-group" style="margin-bottom:0;">
@@ -291,7 +291,7 @@
                   <th>Durum / İşlem</th>
                 </tr>
               </thead>
-              <tbody id="filo-tbody">
+              <tbody id="fleet-tbody">
                 <tr>
                   <td colspan="6" style="text-align:center; color:var(--text-muted); padding:28px;">Filo bilgileri yükleniyor...</td>
                 </tr>
@@ -309,7 +309,7 @@
             <div>
               <div class="panel-toolbar">
                 <h2 style="font-size:1.1rem;">İletişim Talepleri</h2>
-                <button type="button" class="btn btn-secondary btn-sm" id="refresh-iletisim-btn">Yenile</button>
+                <button type="button" class="btn btn-secondary btn-sm" id="refresh-contacts-btn">Yenile</button>
               </div>
               <div class="table-responsive">
                 <table class="data-table" style="min-width:460px;">
@@ -320,7 +320,7 @@
                       <th>Durum</th>
                     </tr>
                   </thead>
-                  <tbody id="iletisim-tbody">
+                  <tbody id="contacts-tbody">
                     <tr>
                       <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Talepler yükleniyor...</td>
                     </tr>
@@ -350,7 +350,7 @@
                     <div class="form-group" style="margin-bottom:0;">
                       <label for="staff-role" class="form-label">Rol</label>
                       <select id="staff-role" class="form-select">
-                        <option value="Personel">Personel</option>
+                        <option value="Staff">Personel</option>
                         <option value="Admin">Admin</option>
                       </select>
                     </div>
@@ -368,7 +368,7 @@
                       <th>Kayıt Tarihi</th>
                     </tr>
                   </thead>
-                  <tbody id="personel-tbody">
+                  <tbody id="staff-tbody">
                     <tr>
                       <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Personeller yükleniyor...</td>
                     </tr>
@@ -387,6 +387,6 @@
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js" defer></script>
+  <script src="js/panel.js?v=20261211a" defer></script>
 </body>
 </html>

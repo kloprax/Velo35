@@ -10,10 +10,9 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
-// Frontend'in farklı porttan istek atabilmesi için CORS
 builder.Services.AddCors(options =>
 {
-    options.AddPolicy("FrontendIzin", policy =>
+    options.AddPolicy("AllowFrontend", policy =>
     {
         policy.AllowAnyOrigin()
               .AllowAnyHeader()
@@ -21,16 +20,13 @@ builder.Services.AddCors(options =>
     });
 });
 
-// Veritabanı
 builder.Services.AddDbContext<VeloDbContext>(options =>
     options.UseSqlite("Data Source=velo35.db"));
 
-// Servisler
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddHttpClient<GeminiService>();
-builder.Services.AddScoped<LojistikMotoru>();
+builder.Services.AddScoped<LogisticsEngine>();
 
-// JWT Kimlik Doğrulama
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
     .AddJwtBearer(options =>
     {
@@ -63,7 +59,7 @@ app.UseHttpsRedirection();
 app.UseDefaultFiles();
 app.UseStaticFiles();
 
-app.UseCors("FrontendIzin");
+app.UseCors("AllowFrontend");
 
 app.UseAuthentication();
 app.UseAuthorization();

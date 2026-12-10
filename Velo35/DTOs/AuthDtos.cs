@@ -1,18 +1,18 @@
 ﻿namespace Velo35.DTOs;
 
-public record LoginRequest(string Eposta, string Sifre);
+public record LoginRequest(string Email, string Password);
 
 public record LoginResponse(
     string Token,
     int Id,
-    string AdSoyad,
-    string Eposta,
-    string Rol
+    string FullName,
+    string Email,
+    string Role
 );
 
-public record PersonelOlusturRequest(
-    string AdSoyad,
-    string Eposta,
-    string Sifre,
-    string Rol = "Personel" 
+public record CreateStaffRequest(
+    string FullName,
+    string Email,
+    string Password,
+    string Role = "Staff"
 );

@@ -10,64 +10,94 @@ const API_BASE = "";
 const THEME_STORAGE_KEY = "velo35_theme";
 const TOKEN_STORAGE_KEY = "velo35_jwt_token";
 
-// Giriş yapmış aktif kullanıcının bilgilerini tutar ({ id, adSoyad, eposta, rol })
+// Giriş yapmış aktif kullanıcının bilgilerini tutar ({ id, fullName, email, role })
 let currentUser = null;
 
 /* --------------------------------------------------------------------------
    1. YARDIMCI FONKSİYONLAR (ENUM ÇEVİRİ, TARİH, PARA, GÜVENLİK, BİLDİRİM)
    -------------------------------------------------------------------------- */
 
-// Backend'den gelen ASCII koridor değerlerini Türkçe gösterir
-function formatKoridor(koridor) {
+// Backend'den gelen koridor enum değerlerini Türkçe gösterir
+function formatCorridor(corridor) {
   const map = {
-    Merkez: "Merkez",
-    Kuzey: "Kuzey",
-    Dogu: "Doğu",
-    Guney: "Güney",
-    Bati: "Batı"
+    Central: "Merkez",
+    North: "Kuzey",
+    East: "Doğu",
+    South: "Güney",
+    West: "Batı"
   };
-  return map[koridor] || koridor || "—";
+  return map[corridor] || corridor || "—";
 }
 
-// Backend'den gelen ASCII kargo durumlarını Türkçe gösterir
-function formatDurum(durum) {
+// Backend'den gelen kargo durum enum değerlerini Türkçe gösterir
+function formatStatus(status) {
   const map = {
-    Alindi: "Alındı",
-    Aktarmada: "Aktarmada",
-    Dagitimda: "Dağıtımda",
-    TeslimEdildi: "Teslim Edildi",
-    IptalEdildi: "İptal Edildi"
+    Received: "Alındı",
+    InTransit: "Aktarmada",
+    OutForDelivery: "Dağıtımda",
+    Delivered: "Teslim Edildi",
+    Cancelled: "İptal Edildi"
   };
-  return map[durum] || durum || "—";
+  return map[status] || status || "—";
+}
+
+// Backend'den gelen paket tipi enum değerlerini Türkçe gösterir
+function formatPackageType(packageType) {
+  const map = {
+    Envelope: "Zarf",
+    Box: "Koli",
+    Pallet: "Palet"
+  };
+  return map[packageType] || packageType || "Koli";
+}
+
+// Backend'den gelen araç tipi enum değerlerini Türkçe gösterir
+function formatVehicleType(vehicleType) {
+  const map = {
+    Motorcycle: "Motokurye",
+    Van: "Panelvan",
+    Truck: "Kamyonet",
+    Refrigerated: "Frigorifik"
+  };
+  return map[vehicleType] || vehicleType || "—";
+}
+
+// Backend'den gelen rol enum değerlerini Türkçe gösterir
+function formatUserRole(role) {
+  const map = {
+    Admin: "Admin",
+    Staff: "Personel"
+  };
+  return map[role] || role || "Personel";
 }
 
 // Duruma göre rozet CSS sınıfı döner
-function durumBadgeClass(durum) {
-  if (durum === "TeslimEdildi") return "badge-success";
-  if (durum === "IptalEdildi") return "badge-error";
-  if (durum === "Dagitimda") return "badge-dark";
+function statusBadgeClass(status) {
+  if (status === "Delivered") return "badge-success";
+  if (status === "Cancelled") return "badge-error";
+  if (status === "OutForDelivery") return "badge-dark";
   return "";
 }
 
 // ISO tarih metnini Türkiye formatına çevirir (Örn: 30.11.2026 19:30)
-function formatTarih(isoString) {
+function formatDate(isoString) {
   if (!isoString) return "—";
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return "—";
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return "—";
 
-  const gun = String(d.getDate()).padStart(2, "0");
-  const ay = String(d.getMonth() + 1).padStart(2, "0");
-  const yil = d.getFullYear();
-  const saat = String(d.getHours()).padStart(2, "0");
-  const dk = String(d.getMinutes()).padStart(2, "0");
-  return `${gun}.${ay}.${yil} ${saat}:${dk}`;
+  const day = String(date.getDate()).padStart(2, "0");
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const year = date.getFullYear();
+  const hours = String(date.getHours()).padStart(2, "0");
+  const minutes = String(date.getMinutes()).padStart(2, "0");
+  return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
 
 // Ücret değerini Türk Lirası formatında gösterir
-function formatPara(tutar) {
-  const sayi = Number(tutar);
-  if (Number.isNaN(sayi)) return "0,00 ₺";
-  return `${sayi.toLocaleString("tr-TR", {
+function formatCurrency(amount) {
+  const value = Number(amount);
+  if (Number.isNaN(value)) return "0,00 ₺";
+  return `${value.toLocaleString("tr-TR", {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2
   })} ₺`;
@@ -140,8 +170,8 @@ async function authFetch(path, options = {}, requiresAuth = true) {
     }
 
     if (!response.ok) {
-      const hataMesaji = (data && data.mesaj) ? data.mesaj : `İşlem başarısız oldu (Kod: ${response.status}).`;
-      throw new Error(hataMesaji);
+      const errorMessage = (data && data.message) ? data.message : `İşlem başarısız oldu (Kod: ${response.status}).`;
+      throw new Error(errorMessage);
     }
 
     return data;
@@ -260,16 +290,16 @@ function initLoginForm() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
 
-    const eposta = emailInput.value.trim();
-    const sifre = passInput.value;
+    const email = emailInput.value.trim();
+    const password = passInput.value;
     let isValid = true;
 
-    if (!eposta) {
+    if (!email) {
       emailError.textContent = "E-posta alanı zorunludur.";
       emailInput.classList.add("is-invalid");
       isValid = false;
     }
-    if (!sifre) {
+    if (!password) {
       passError.textContent = "Şifre alanı zorunludur.";
       passInput.classList.add("is-invalid");
       isValid = false;
@@ -283,17 +313,17 @@ function initLoginForm() {
       const res = await authFetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ eposta, sifre })
+        body: JSON.stringify({ email, password })
       }, false);
 
       localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
       form.reset();
-      showToast(`Hoş geldin, ${res.adSoyad}.`, "success");
+      showToast(`Hoş geldin, ${res.fullName}.`, "success");
       enterDashboard({
         id: res.id,
-        adSoyad: res.adSoyad,
-        eposta: res.eposta,
-        rol: res.rol
+        fullName: res.fullName,
+        email: res.email,
+        role: res.role
       });
     } catch (err) {
       showToast(err.message, "error");
@@ -307,11 +337,11 @@ function initLoginForm() {
 // Giriş başarılı olunca Dashboard'u açar ve role göre Admin alanlarını gösterir
 function enterDashboard(user) {
   currentUser = user;
-  const isAdmin = currentUser.rol === "Admin";
+  const isAdmin = currentUser.role === "Admin";
 
   // Üst bar kullanıcı bilgisi
-  document.getElementById("user-display-name").textContent = currentUser.adSoyad || currentUser.eposta;
-  document.getElementById("user-role-badge").textContent = currentUser.rol || "Personel";
+  document.getElementById("user-display-name").textContent = currentUser.fullName || currentUser.email;
+  document.getElementById("user-role-badge").textContent = formatUserRole(currentUser.role);
   document.getElementById("panel-user-bar").classList.remove("hidden");
 
   // Giriş kartını gizle, Dashboard'u göster
@@ -324,12 +354,12 @@ function enterDashboard(user) {
 
   // İlk açılışta tüm temel verileri yükle
   loadKpiSummary();
-  loadKargolar();
-  loadRotalar();
-  loadFilo();
+  loadShipments();
+  loadRoutes();
+  loadFleet();
   if (isAdmin) {
-    loadIletisimTalepleri();
-    loadPersoneller();
+    loadContactRequests();
+    loadStaff();
   }
 }
 
@@ -357,29 +387,29 @@ function initTabs() {
       if (activePanel) activePanel.classList.remove("hidden");
 
       // İlgili sekmeye geçildiğinde güncel veriyi tazele
-      if (target === "kargolar") loadKargolar();
-      if (target === "rotalar") loadRotalar();
-      if (target === "filo") loadFilo();
-      if (target === "admin" && currentUser?.rol === "Admin") {
-        loadIletisimTalepleri();
-        loadPersoneller();
+      if (target === "shipments") loadShipments();
+      if (target === "routes") loadRoutes();
+      if (target === "fleet") loadFleet();
+      if (target === "admin" && currentUser?.role === "Admin") {
+        loadContactRequests();
+        loadStaff();
       }
     });
   });
 }
 
 /* --------------------------------------------------------------------------
-   5. KPI ÖZET KARTLARI (GET /api/kargo/ozet)
+   5. KPI ÖZET KARTLARI (GET /api/shipments/summary)
    -------------------------------------------------------------------------- */
 async function loadKpiSummary() {
   try {
-    const ozet = await authFetch("/api/kargo/ozet");
-    document.getElementById("kpi-total").textContent = ozet.toplamKargo ?? 0;
-    document.getElementById("kpi-pending").textContent = ozet.bekleyen ?? 0;
-    document.getElementById("kpi-transit").textContent = ozet.dagitimda ?? 0;
-    document.getElementById("kpi-delivered").textContent = ozet.teslimEdilen ?? 0;
-    document.getElementById("kpi-revenue").textContent = formatPara(ozet.toplamCiro ?? 0);
-    document.getElementById("kpi-fleet").textContent = `${ozet.musaitAracSayisi ?? 0} / ${ozet.toplamAracSayisi ?? 0}`;
+    const summary = await authFetch("/api/shipments/summary");
+    document.getElementById("kpi-total").textContent = summary.totalShipments ?? 0;
+    document.getElementById("kpi-pending").textContent = summary.pendingShipments ?? 0;
+    document.getElementById("kpi-transit").textContent = summary.outForDeliveryShipments ?? 0;
+    document.getElementById("kpi-delivered").textContent = summary.deliveredShipments ?? 0;
+    document.getElementById("kpi-revenue").textContent = formatCurrency(summary.totalRevenue ?? 0);
+    document.getElementById("kpi-fleet").textContent = `${summary.availableVehicleCount ?? 0} / ${summary.totalVehicleCount ?? 0}`;
   } catch (err) {
     showToast(err.message, "error");
   }
@@ -388,87 +418,87 @@ async function loadKpiSummary() {
 /* --------------------------------------------------------------------------
    6. SEKME 1: KARGOLAR (FİLTRELEME + DURUM & PIN GÜNCELLEME)
    -------------------------------------------------------------------------- */
-function initKargoControls() {
-  const durumSelect = document.getElementById("filter-durum");
-  const koridorSelect = document.getElementById("filter-koridor");
-  const refreshBtn = document.getElementById("refresh-kargolar-btn");
+function initShipmentControls() {
+  const statusSelect = document.getElementById("filter-status");
+  const corridorSelect = document.getElementById("filter-corridor");
+  const refreshBtn = document.getElementById("refresh-shipments-btn");
 
-  if (durumSelect) durumSelect.addEventListener("change", loadKargolar);
-  if (koridorSelect) koridorSelect.addEventListener("change", loadKargolar);
+  if (statusSelect) statusSelect.addEventListener("change", loadShipments);
+  if (corridorSelect) corridorSelect.addEventListener("change", loadShipments);
   if (refreshBtn) refreshBtn.addEventListener("click", () => {
     loadKpiSummary();
-    loadKargolar();
+    loadShipments();
   });
 }
 
-// GET /api/kargo?durum=&koridor=
-async function loadKargolar() {
-  const tbody = document.getElementById("kargolar-tbody");
+// GET /api/shipments?status=&corridor=
+async function loadShipments() {
+  const tbody = document.getElementById("shipments-tbody");
   if (!tbody) return;
 
-  const durum = document.getElementById("filter-durum")?.value || "";
-  const koridor = document.getElementById("filter-koridor")?.value || "";
+  const status = document.getElementById("filter-status")?.value || "";
+  const corridor = document.getElementById("filter-corridor")?.value || "";
 
   const params = new URLSearchParams();
-  if (durum) params.set("durum", durum);
-  if (koridor) params.set("koridor", koridor);
+  if (status) params.set("status", status);
+  if (corridor) params.set("corridor", corridor);
 
   const queryStr = params.toString() ? `?${params.toString()}` : "";
 
   try {
-    const kargolar = await authFetch(`/api/kargo${queryStr}`);
+    const shipments = await authFetch(`/api/shipments${queryStr}`);
 
-    if (!Array.isArray(kargolar) || kargolar.length === 0) {
+    if (!Array.isArray(shipments) || shipments.length === 0) {
       tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:28px;">Filtreye uygun kargo bulunamadı.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = "";
-    kargolar.forEach((k) => {
+    shipments.forEach((shipment) => {
       const tr = document.createElement("tr");
 
       // Özel taşıma rozetleri
       const flags = [];
-      if (k.kirilacakMi) flags.push("Kırılacak");
-      if (k.ekspresMi) flags.push("Ekspres");
-      if (k.sogukZincirMi) flags.push("Soğuk Zincir");
-      if (k.havaKargoVarisKodu) flags.push(`ADB→${k.havaKargoVarisKodu}`);
+      if (shipment.isFragile) flags.push("Kırılacak");
+      if (shipment.isExpress) flags.push("Ekspres");
+      if (shipment.isColdChain) flags.push("Soğuk Zincir");
+      if (shipment.airCargoDestinationCode) flags.push(`ADB→${shipment.airCargoDestinationCode}`);
 
       tr.innerHTML = `
         <td>
-          <div class="mono" style="font-weight:600;">${escapeHtml(k.takipKodu)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">PIN: ${escapeHtml(k.teslimatPin || "----")}</div>
+          <div class="mono" style="font-weight:600;">${escapeHtml(shipment.trackingCode)}</div>
+          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">PIN: ${escapeHtml(shipment.deliveryPin || "----")}</div>
           <div style="margin-top:6px;">
-            <span class="badge ${durumBadgeClass(k.durum)}">${escapeHtml(formatDurum(k.durum))}</span>
+            <span class="badge ${statusBadgeClass(shipment.status)}">${escapeHtml(formatStatus(shipment.status))}</span>
           </div>
         </td>
         <td>
-          <div style="font-weight:600;">${escapeHtml(k.aliciAd)}</div>
-          <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(k.acikAdres || "Adres belirtilmedi")}</div>
-          <div style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">Gönderici: ${escapeHtml(k.gondericiAd)}</div>
+          <div style="font-weight:600;">${escapeHtml(shipment.recipientName)}</div>
+          <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(shipment.streetAddress || "Adres belirtilmedi")}</div>
+          <div style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">Gönderici: ${escapeHtml(shipment.senderName)}</div>
         </td>
         <td>
-          <div><strong>${escapeHtml(k.ilce)}</strong> · ${escapeHtml(formatKoridor(k.koridor))}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(k.paketTipi)} · ${k.agirlikKg} kg · ${formatPara(k.ucret)}</div>
-          ${flags.length ? `<div style="margin-top:6px; display:flex; gap:4px; flex-wrap:wrap;">${flags.map((f) => `<span class="badge">${escapeHtml(f)}</span>`).join("")}</div>` : ""}
+          <div><strong>${escapeHtml(shipment.district)}</strong> · ${escapeHtml(formatCorridor(shipment.corridor))}</div>
+          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(formatPackageType(shipment.packageType))} · ${shipment.weightKg} kg · ${formatCurrency(shipment.fee)}</div>
+          ${flags.length ? `<div style="margin-top:6px; display:flex; gap:4px; flex-wrap:wrap;">${flags.map((flag) => `<span class="badge">${escapeHtml(flag)}</span>`).join("")}</div>` : ""}
         </td>
         <td>
-          ${k.seferKodu
-            ? `<div class="mono" style="font-weight:600;">${escapeHtml(k.seferKodu)}</div><div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(k.aracPlaka || "")}</div>`
+          ${shipment.dispatchCode
+            ? `<div class="mono" style="font-weight:600;">${escapeHtml(shipment.dispatchCode)}</div><div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(shipment.vehiclePlate || "")}</div>`
             : `<span style="color:var(--text-muted); font-size:0.82rem;">Sefer bekleniyor</span>`
           }
         </td>
         <td style="max-width:210px; font-size:0.82rem; color:var(--text-body);">
-          ${escapeHtml(k.aiOperasyonNotu || "—")}
+          ${escapeHtml(shipment.aiOperationNote || "—")}
         </td>
         <td>
           <div class="status-control">
             <select class="form-select row-status-select" aria-label="Yeni kargo durumu">
-              <option value="Alindi" ${k.durum === "Alindi" ? "selected" : ""}>Alındı</option>
-              <option value="Aktarmada" ${k.durum === "Aktarmada" ? "selected" : ""}>Aktarmada</option>
-              <option value="Dagitimda" ${k.durum === "Dagitimda" ? "selected" : ""}>Dağıtımda</option>
-              <option value="TeslimEdildi" ${k.durum === "TeslimEdildi" ? "selected" : ""}>Teslim Edildi</option>
-              <option value="IptalEdildi" ${k.durum === "IptalEdildi" ? "selected" : ""}>İptal Edildi</option>
+              <option value="Received" ${shipment.status === "Received" ? "selected" : ""}>Alındı</option>
+              <option value="InTransit" ${shipment.status === "InTransit" ? "selected" : ""}>Aktarmada</option>
+              <option value="OutForDelivery" ${shipment.status === "OutForDelivery" ? "selected" : ""}>Dağıtımda</option>
+              <option value="Delivered" ${shipment.status === "Delivered" ? "selected" : ""}>Teslim Edildi</option>
+              <option value="Cancelled" ${shipment.status === "Cancelled" ? "selected" : ""}>İptal Edildi</option>
             </select>
             <input type="text" class="form-input mono row-pin-input hidden" placeholder="Teslimat PIN (4 hane)" maxlength="6">
             <button type="button" class="btn btn-primary btn-sm row-update-btn">Güncelle</button>
@@ -476,37 +506,37 @@ async function loadKargolar() {
         </td>
       `;
 
-      // TeslimEdildi seçilince PIN giriş kutusunu aç
+      // Delivered seçilince PIN giriş kutusunu aç
       const selectEl = tr.querySelector(".row-status-select");
       const pinInput = tr.querySelector(".row-pin-input");
       const updateBtn = tr.querySelector(".row-update-btn");
 
       selectEl.addEventListener("change", () => {
-        pinInput.classList.toggle("hidden", selectEl.value !== "TeslimEdildi");
+        pinInput.classList.toggle("hidden", selectEl.value !== "Delivered");
       });
 
-      // PATCH /api/kargo/{id}/durum
+      // PATCH /api/shipments/{id}/status
       updateBtn.addEventListener("click", async () => {
-        const yeniDurum = selectEl.value;
-        const teslimatPin = yeniDurum === "TeslimEdildi" ? pinInput.value.trim() : null;
+        const newStatus = selectEl.value;
+        const deliveryPin = newStatus === "Delivered" ? pinInput.value.trim() : null;
 
         updateBtn.disabled = true;
         updateBtn.textContent = "Kaydediliyor...";
 
         try {
-          const res = await authFetch(`/api/kargo/${k.id}/durum`, {
+          const res = await authFetch(`/api/shipments/${shipment.id}/status`, {
             method: "PATCH",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
-              yeniDurum,
-              aciklama: null,
-              teslimatPin: teslimatPin || null
+              newStatus,
+              description: null,
+              deliveryPin: deliveryPin || null
             })
           });
 
-          showToast(res.mesaj || "Durum güncellendi.", "success");
+          showToast(res.message || "Durum güncellendi.", "success");
           loadKpiSummary();
-          loadKargolar();
+          loadShipments();
         } catch (err) {
           showToast(err.message, "error");
           updateBtn.disabled = false;
@@ -522,37 +552,37 @@ async function loadKargolar() {
 }
 
 /* --------------------------------------------------------------------------
-   7. SEKME 2: ROTALAR & SEFERLER (POST /api/rota/olustur, GET, PATCH tamamla)
+   7. SEKME 2: ROTALAR & SEFERLER (POST /api/routes, GET, PATCH complete)
    -------------------------------------------------------------------------- */
-function initRotaControls() {
+function initRouteControls() {
   const form = document.getElementById("create-route-form");
   const select = document.getElementById("route-corridor-select");
   const submitBtn = document.getElementById("create-route-btn");
-  const refreshBtn = document.getElementById("refresh-rotalar-btn");
+  const refreshBtn = document.getElementById("refresh-routes-btn");
 
-  if (refreshBtn) refreshBtn.addEventListener("click", loadRotalar);
+  if (refreshBtn) refreshBtn.addEventListener("click", loadRoutes);
   if (!form) return;
 
   // Seçilen koridordaki bekleyen kargolara tek tıkla araç atayıp sefer başlatır
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    const koridor = select.value;
+    const corridor = select.value;
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Oluşturuluyor...";
 
     try {
-      const rota = await authFetch("/api/rota/olustur", {
+      const route = await authFetch("/api/routes", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ koridor })
+        body: JSON.stringify({ corridor })
       });
 
-      showToast(`${rota.seferKodu} seferi ${rota.arac.plaka} ile başlatıldı!`, "success");
+      showToast(`${route.dispatchCode} seferi ${route.vehicle.licensePlate} ile başlatıldı!`, "success");
       loadKpiSummary();
-      loadRotalar();
-      loadKargolar();
-      loadFilo();
+      loadRoutes();
+      loadShipments();
+      loadFleet();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -562,67 +592,67 @@ function initRotaControls() {
   });
 }
 
-// GET /api/rota
-async function loadRotalar() {
+// GET /api/routes
+async function loadRoutes() {
   const grid = document.getElementById("routes-grid");
   if (!grid) return;
 
   try {
-    const rotalar = await authFetch("/api/rota");
+    const routes = await authFetch("/api/routes");
 
-    if (!Array.isArray(rotalar) || rotalar.length === 0) {
+    if (!Array.isArray(routes) || routes.length === 0) {
       grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--text-muted);">Henüz oluşturulmuş bir dağıtım seferi bulunmuyor.</div>`;
       return;
     }
 
     grid.innerHTML = "";
-    rotalar.forEach((r) => {
+    routes.forEach((route) => {
       const card = document.createElement("article");
       card.className = "route-card";
 
-      const duraklarHtml = (r.duraklar || []).map((d) => `
+      const stopsHtml = (route.stops || []).map((stop) => `
         <li class="route-stop-row">
-          <span class="mono">${escapeHtml(d.takipKodu)} · ${escapeHtml(d.ilce)}</span>
-          <span class="badge ${durumBadgeClass(d.durum)}">${escapeHtml(formatDurum(d.durum))}</span>
+          <span class="mono">${escapeHtml(stop.trackingCode)} · ${escapeHtml(stop.district)}</span>
+          <span class="badge ${statusBadgeClass(stop.status)}">${escapeHtml(formatStatus(stop.status))}</span>
         </li>
       `).join("");
 
       card.innerHTML = `
         <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
           <div>
-            <h3 class="mono" style="font-size:1.02rem;">${escapeHtml(r.seferKodu)}</h3>
-            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(formatTarih(r.olusturmaTarihi))}</p>
+            <h3 class="mono" style="font-size:1.02rem;">${escapeHtml(route.dispatchCode)}</h3>
+            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(formatDate(route.createdAt))}</p>
           </div>
-          <span class="badge ${r.tamamlandiMi ? "badge-success" : "badge-dark"}">
-            ${r.tamamlandiMi ? "Tamamlandı" : "Aktif Sefer"}
+          <span class="badge ${route.isCompleted ? "badge-success" : "badge-dark"}">
+            ${route.isCompleted ? "Tamamlandı" : "Aktif Sefer"}
           </span>
         </div>
 
         <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.84rem;">
-          <span class="badge">${escapeHtml(formatKoridor(r.koridor))} Koridoru</span>
-          <span class="badge mono">${escapeHtml(r.aracPlaka)} (${escapeHtml(r.aracModel)})</span>
-          <span class="badge mono">${r.toplamMesafeKm} km · ~${r.tahminiSureDakika} dk</span>
+          <span class="badge">${escapeHtml(formatCorridor(route.corridor))} Koridoru</span>
+          <span class="badge mono">${escapeHtml(route.vehiclePlate)} (${escapeHtml(route.vehicleModel)})</span>
+          <span class="badge mono">${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk</span>
         </div>
 
         <ul class="route-stops">
-          ${duraklarHtml || `<li style="color:var(--text-muted);">Durak bilgisi yok</li>`}
+          ${stopsHtml || `<li style="color:var(--text-muted);">Durak bilgisi yok</li>`}
         </ul>
 
-        ${!r.tamamlandiMi ? `<button type="button" class="btn btn-primary btn-sm complete-route-btn">Seferi Tamamla</button>` : ""}
+        ${!route.isCompleted ? `<button type="button" class="btn btn-primary btn-sm complete-route-btn">Seferi Tamamla</button>` : ""}
       `;
 
-      // PATCH /api/rota/{id}/tamamla
+      // PATCH /api/routes/{id}/complete
       const completeBtn = card.querySelector(".complete-route-btn");
       if (completeBtn) {
         completeBtn.addEventListener("click", async () => {
           completeBtn.disabled = true;
           completeBtn.textContent = "Tamamlanıyor...";
           try {
-            const res = await authFetch(`/api/rota/${r.id}/tamamla`, { method: "PATCH" });
-            showToast(res.mesaj || "Sefer tamamlandı.", "success");
+            const res = await authFetch(`/api/routes/${route.id}/complete`, { method: "PATCH" });
+            showToast(res.message || "Sefer tamamlandı.", "success");
             loadKpiSummary();
-            loadRotalar();
-            loadFilo();
+            loadRoutes();
+            loadFleet();
           } catch (err) {
             showToast(err.message, "error");
             completeBtn.disabled = false;
@@ -639,24 +669,24 @@ async function loadRotalar() {
 }
 
 /* --------------------------------------------------------------------------
-   8. SEKME 3: FİLO YÖNETİMİ (GET /api/arac + Admin POST & PATCH müsaitlik)
+   8. SEKME 3: FİLO YÖNETİMİ (GET /api/vehicles + Admin POST & PATCH availability)
    -------------------------------------------------------------------------- */
-function initFiloControls() {
+function initFleetControls() {
   const form = document.getElementById("add-vehicle-form");
   const submitBtn = document.getElementById("add-vehicle-btn");
   if (!form) return;
 
-  // POST /api/arac (Sadece Admin)
+  // POST /api/vehicles (Sadece Admin)
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
 
-    const plaka = document.getElementById("veh-plate").value.trim().toUpperCase();
-    const markaModel = document.getElementById("veh-model").value.trim();
-    const tip = document.getElementById("veh-type").value;
-    const kapasiteKg = Number(document.getElementById("veh-capacity").value);
-    const sogukZincirVarMi = document.getElementById("veh-cold").checked;
+    const licensePlate = document.getElementById("veh-plate").value.trim().toUpperCase();
+    const makeModel = document.getElementById("veh-model").value.trim();
+    const type = document.getElementById("veh-type").value;
+    const capacityKg = Number(document.getElementById("veh-capacity").value);
+    const hasColdChain = document.getElementById("veh-cold").checked;
 
-    if (!plaka || !markaModel || !kapasiteKg || kapasiteKg <= 0) {
+    if (!licensePlate || !makeModel || !capacityKg || capacityKg <= 0) {
       showToast("Lütfen plaka, marka/model ve geçerli bir kapasite girin.", "error");
       return;
     }
@@ -665,16 +695,16 @@ function initFiloControls() {
     submitBtn.textContent = "Ekleniyor...";
 
     try {
-      const res = await authFetch("/api/arac", {
+      const res = await authFetch("/api/vehicles", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ plaka, markaModel, tip, kapasiteKg, sogukZincirVarMi })
+        body: JSON.stringify({ licensePlate, makeModel, type, capacityKg, hasColdChain })
       });
 
-      showToast(res.mesaj || "Araç filoya eklendi.", "success");
+      showToast(res.message || "Araç filoya eklendi.", "success");
       form.reset();
       loadKpiSummary();
-      loadFilo();
+      loadFleet();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -684,49 +714,49 @@ function initFiloControls() {
   });
 }
 
-// GET /api/arac
-async function loadFilo() {
-  const tbody = document.getElementById("filo-tbody");
+// GET /api/vehicles
+async function loadFleet() {
+  const tbody = document.getElementById("fleet-tbody");
   if (!tbody) return;
 
-  const isAdmin = currentUser?.rol === "Admin";
+  const isAdmin = currentUser?.role === "Admin";
 
   try {
-    const araclar = await authFetch("/api/arac");
+    const vehicles = await authFetch("/api/vehicles");
 
-    if (!Array.isArray(araclar) || araclar.length === 0) {
+    if (!Array.isArray(vehicles) || vehicles.length === 0) {
       tbody.innerHTML = `<tr><td colspan="6" style="text-align:center; color:var(--text-muted); padding:24px;">Kayıtlı araç bulunamadı.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = "";
-    araclar.forEach((a) => {
+    vehicles.forEach((vehicle) => {
       const tr = document.createElement("tr");
       tr.innerHTML = `
-        <td class="mono" style="font-weight:600;">${escapeHtml(a.plaka)}</td>
-        <td>${escapeHtml(a.markaModel)}</td>
-        <td><span class="badge">${escapeHtml(a.tip)}</span></td>
-        <td class="mono">${a.kapasiteKg} kg</td>
-        <td>${a.sogukZincirVarMi ? `<span class="badge badge-dark">Var</span>` : `<span style="color:var(--text-muted);">Yok</span>`}</td>
+        <td class="mono" style="font-weight:600;">${escapeHtml(vehicle.licensePlate)}</td>
+        <td>${escapeHtml(vehicle.makeModel)}</td>
+        <td><span class="badge">${escapeHtml(formatVehicleType(vehicle.type))}</span></td>
+        <td class="mono">${vehicle.capacityKg} kg</td>
+        <td>${vehicle.hasColdChain ? `<span class="badge badge-dark">Var</span>` : `<span style="color:var(--text-muted);">Yok</span>`}</td>
         <td>
           <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
-            <span class="badge ${a.musaitMi ? "badge-success" : "badge-warn"}">${a.musaitMi ? "Müsait" : "Görevde"}</span>
-            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm toggle-avail-btn">${a.musaitMi ? "Görevde Yap" : "Müsait Yap"}</button>` : ""}
+            <span class="badge ${vehicle.isAvailable ? "badge-success" : "badge-warn"}">${vehicle.isAvailable ? "Müsait" : "Görevde"}</span>
+            ${isAdmin ? `<button type="button" class="btn btn-secondary btn-sm toggle-avail-btn">${vehicle.isAvailable ? "Görevde Yap" : "Müsait Yap"}</button>` : ""}
           </div>
         </td>
       `;
 
-      // PATCH /api/arac/{id}/musaitlik?musaitMi=true|false (Sadece Admin)
+      // PATCH /api/vehicles/{id}/availability?isAvailable=true|false (Sadece Admin)
       const toggleBtn = tr.querySelector(".toggle-avail-btn");
       if (toggleBtn) {
         toggleBtn.addEventListener("click", async () => {
-          const yeniDurum = !a.musaitMi;
+          const nextAvailability = !vehicle.isAvailable;
           toggleBtn.disabled = true;
           try {
-            const res = await authFetch(`/api/arac/${a.id}/musaitlik?musaitMi=${yeniDurum}`, { method: "PATCH" });
-            showToast(res.mesaj || "Araç durumu güncellendi.", "success");
+            const res = await authFetch(`/api/vehicles/${vehicle.id}/availability?isAvailable=${nextAvailability}`, { method: "PATCH" });
+            showToast(res.message || "Araç durumu güncellendi.", "success");
             loadKpiSummary();
-            loadFilo();
+            loadFleet();
           } catch (err) {
             showToast(err.message, "error");
             toggleBtn.disabled = false;
@@ -745,23 +775,23 @@ async function loadFilo() {
    9. SEKME 4: TALEPLER & PERSONEL (SADECE ADMİN)
    -------------------------------------------------------------------------- */
 function initAdminControls() {
-  const refreshIletisimBtn = document.getElementById("refresh-iletisim-btn");
+  const refreshContactsBtn = document.getElementById("refresh-contacts-btn");
   const staffForm = document.getElementById("add-staff-form");
   const staffBtn = document.getElementById("add-staff-btn");
 
-  if (refreshIletisimBtn) refreshIletisimBtn.addEventListener("click", loadIletisimTalepleri);
+  if (refreshContactsBtn) refreshContactsBtn.addEventListener("click", loadContactRequests);
   if (!staffForm) return;
 
-  // POST /api/auth/personel-ekle
+  // POST /api/auth/staff
   staffForm.addEventListener("submit", async (e) => {
     e.preventDefault();
 
-    const adSoyad = document.getElementById("staff-name").value.trim();
-    const eposta = document.getElementById("staff-email").value.trim();
-    const sifre = document.getElementById("staff-password").value;
-    const rol = document.getElementById("staff-role").value;
+    const fullName = document.getElementById("staff-name").value.trim();
+    const email = document.getElementById("staff-email").value.trim();
+    const password = document.getElementById("staff-password").value;
+    const role = document.getElementById("staff-role").value;
 
-    if (!adSoyad || !eposta || sifre.length < 6) {
+    if (!fullName || !email || password.length < 6) {
       showToast("Ad soyad, e-posta ve en az 6 karakterli şifre zorunludur.", "error");
       return;
     }
@@ -770,15 +800,15 @@ function initAdminControls() {
     staffBtn.textContent = "Oluşturuluyor...";
 
     try {
-      const res = await authFetch("/api/auth/personel-ekle", {
+      const res = await authFetch("/api/auth/staff", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ adSoyad, eposta, sifre, rol })
+        body: JSON.stringify({ fullName, email, password, role })
       });
 
-      showToast(res.mesaj || "Personel hesabı oluşturuldu.", "success");
+      showToast(res.message || "Personel hesabı oluşturuldu.", "success");
       staffForm.reset();
-      loadPersoneller();
+      loadStaff();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -788,46 +818,46 @@ function initAdminControls() {
   });
 }
 
-// GET /api/iletisim
-async function loadIletisimTalepleri() {
-  const tbody = document.getElementById("iletisim-tbody");
+// GET /api/contacts
+async function loadContactRequests() {
+  const tbody = document.getElementById("contacts-tbody");
   if (!tbody) return;
 
   try {
-    const talepler = await authFetch("/api/iletisim");
+    const requests = await authFetch("/api/contacts");
 
-    if (!Array.isArray(talepler) || talepler.length === 0) {
+    if (!Array.isArray(requests) || requests.length === 0) {
       tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Gelen iletişim talebi bulunmuyor.</td></tr>`;
       return;
     }
 
     tbody.innerHTML = "";
-    talepler.forEach((t) => {
+    requests.forEach((request) => {
       const tr = document.createElement("tr");
       tr.innerHTML = `
         <td>
-          <div style="font-weight:600;">${escapeHtml(t.adSoyadFirma)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(t.eposta)}</div>
-          <div class="mono" style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(formatTarih(t.olusturmaTarihi))}</div>
+          <div style="font-weight:600;">${escapeHtml(request.fullNameOrCompany)}</div>
+          <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(request.email)}</div>
+          <div class="mono" style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(formatDate(request.createdAt))}</div>
         </td>
-        <td style="font-size:0.84rem; color:var(--text-body);">${escapeHtml(t.mesaj)}</td>
+        <td style="font-size:0.84rem; color:var(--text-body);">${escapeHtml(request.message)}</td>
         <td>
-          ${t.okunduMu
+          ${request.isRead
             ? `<span class="badge badge-success">Okundu</span>`
             : `<button type="button" class="btn btn-primary btn-sm mark-read-btn">Okundu İşaretle</button>`
           }
         </td>
       `;
 
-      // PATCH /api/iletisim/{id}/okundu
+      // PATCH /api/contacts/{id}/read
       const readBtn = tr.querySelector(".mark-read-btn");
       if (readBtn) {
         readBtn.addEventListener("click", async () => {
           readBtn.disabled = true;
           try {
-            const res = await authFetch(`/api/iletisim/${t.id}/okundu`, { method: "PATCH" });
-            showToast(res.mesaj || "Okundu olarak işaretlendi.", "success");
-            loadIletisimTalepleri();
+            const res = await authFetch(`/api/contacts/${request.id}/read`, { method: "PATCH" });
+            showToast(res.message || "Okundu olarak işaretlendi.", "success");
+            loadContactRequests();
           } catch (err) {
             showToast(err.message, "error");
             readBtn.disabled = false;
@@ -842,27 +872,27 @@ async function loadIletisimTalepleri() {
   }
 }
 
-// GET /api/auth/personeller
-async function loadPersoneller() {
-  const tbody = document.getElementById("personel-tbody");
+// GET /api/auth/staff
+async function loadStaff() {
+  const tbody = document.getElementById("staff-tbody");
   if (!tbody) return;
 
   try {
-    const personeller = await authFetch("/api/auth/personeller");
+    const staff = await authFetch("/api/auth/staff");
 
-    if (!Array.isArray(personeller) || personeller.length === 0) {
+    if (!Array.isArray(staff) || staff.length === 0) {
       tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Kayıtlı personel yok.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = personeller.map((p) => `
+    tbody.innerHTML = staff.map((member) => `
       <tr>
         <td>
-          <div style="font-weight:600;">${escapeHtml(p.adSoyad)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(p.eposta)}</div>
+          <div style="font-weight:600;">${escapeHtml(member.fullName)}</div>
+          <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(member.email)}</div>
         </td>
-        <td><span class="badge ${p.rol === "Admin" ? "badge-dark" : ""}">${escapeHtml(p.rol)}</span></td>
-        <td class="mono" style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(formatTarih(p.olusturmaTarihi))}</td>
+        <td><span class="badge ${member.role === "Admin" ? "badge-dark" : ""}">${escapeHtml(formatUserRole(member.role))}</span></td>
+        <td class="mono" style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(formatDate(member.createdAt))}</td>
       </tr>
     `).join("");
   } catch (err) {
@@ -877,9 +907,9 @@ document.addEventListener("DOMContentLoaded", () => {
   initTheme();
   initLoginForm();
   initTabs();
-  initKargoControls();
-  initRotaControls();
-  initFiloControls();
+  initShipmentControls();
+  initRouteControls();
+  initFleetControls();
   initAdminControls();
   checkSessionOnLoad();
 });
