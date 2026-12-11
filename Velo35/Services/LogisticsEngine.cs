@@ -87,4 +87,13 @@ public class LogisticsEngine
         ShipmentStatus.Cancelled => "İptal Edildi",
         _ => status.ToString()
     };
+
+    public static string GetVehicleTypeLabel(VehicleType type) => type switch
+    {
+        VehicleType.Motorcycle => "Motokurye",
+        VehicleType.Van => "Panelvan",
+        VehicleType.Truck => "Kamyonet",
+        VehicleType.Refrigerated => "Frigorifik",
+        _ => type.ToString()
+    };
 }

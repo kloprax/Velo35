@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using System.Text.Json;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -14,162 +15,592 @@ namespace Velo35.Controllers;
 [Authorize]
 public class RoutesController : ControllerBase
 {
+    private const int ServiceMinutesPerStop = 5;
+
     private readonly VeloDbContext _context;
     private readonly LogisticsEngine _logisticsEngine;
+    private readonly OpenRouteService _openRouteService;
+    private readonly GeminiService _geminiService;
 
-    public RoutesController(VeloDbContext context, LogisticsEngine logisticsEngine)
+    public RoutesController(
+        VeloDbContext context,
+        LogisticsEngine logisticsEngine,
+        OpenRouteService openRouteService,
+        GeminiService geminiService)
     {
         _context = context;
         _logisticsEngine = logisticsEngine;
+        _openRouteService = openRouteService;
+        _geminiService = geminiService;
     }
 
-    // POST: api/routes
+    // GET: api/routes/pending-overview
+    [HttpGet("pending-overview")]
+    public async Task<IActionResult> GetPendingOverview(CancellationToken ct)
+    {
+        var pending = await _context.Shipments
+            .Include(s => s.District)
+            .Where(s => s.DeliveryRouteId == null
+                        && (s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit))
+            .ToListAsync(ct);
+
+        var vehicles = await _context.Vehicles.ToListAsync(ct);
+        var availableVehicles = vehicles.Where(v => v.IsAvailable).ToList();
+
+        var corridorOrder = new[]
+        {
+            CorridorType.North,
+            CorridorType.South,
+            CorridorType.Central,
+            CorridorType.East,
+            CorridorType.West
+        };
+
+        var corridors = corridorOrder.Select(c =>
+        {
+            var items = pending.Where(s => s.District.Corridor == c).ToList();
+            return new
+            {
+                Corridor = c.ToString(),
+                Label = LogisticsEngine.GetCorridorLabel(c),
+                PendingCount = items.Count,
+                TotalWeightKg = Math.Round(items.Sum(s => s.WeightKg), 1),
+                ExpressCount = items.Count(s => s.IsExpress),
+                ColdChainCount = items.Count(s => s.IsColdChain),
+                PalletCount = items.Count(s => s.PackageType == PackageType.Pallet),
+                Districts = items.Select(s => s.District.Name).Distinct().OrderBy(n => n).ToList()
+            };
+        }).ToList();
+
+        return Ok(new
+        {
+            TotalPendingShipments = pending.Count,
+            TotalPendingWeightKg = Math.Round(pending.Sum(s => s.WeightKg), 1),
+            AvailableVehicleCount = availableVehicles.Count,
+            AvailableColdChainVehicleCount = availableVehicles.Count(v => v.HasColdChain),
+            TotalVehicleCount = vehicles.Count,
+            OrsConfigured = _openRouteService.IsConfigured,
+            Hub = new
+            {
+                Name = OpenRouteService.HubLabel,
+                Latitude = OpenRouteService.HubLatitude,
+                Longitude = OpenRouteService.HubLongitude
+            },
+            Corridors = corridors
+        });
+    }
+
+    // POST: api/routes (Single corridor optimization & dispatch)
+    [Authorize(Roles = "Admin")]
     [HttpPost]
-    public async Task<IActionResult> CreateRoute([FromBody] CreateRouteRequest request)
+    public async Task<IActionResult> CreateRoute([FromBody] CreateRouteRequest request, CancellationToken ct)
     {
         if (!Enum.TryParse<CorridorType>(request.Corridor, true, out var corridor))
             return BadRequest(new { message = "Geçersiz koridor. (Merkez, Kuzey, Dogu, Guney, Bati)" });
 
-        var pendingShipments = await _context.Shipments
-            .Include(s => s.District)
-            .Where(s => s.District.Corridor == corridor
-                        && s.DeliveryRouteId == null
-                        && (s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit))
-            .OrderBy(s => s.District.DistanceFromKonakKm)
-            .ToListAsync();
+        var availableVehicles = await _context.Vehicles
+            .Where(v => v.IsAvailable)
+            .OrderBy(v => v.CapacityKg)
+            .ToListAsync(ct);
 
-        if (!pendingShipments.Any())
-            return BadRequest(new { message = $"{LogisticsEngine.GetCorridorLabel(corridor)} koridorunda dağıtım bekleyen kargo yok." });
+        int? userId = ParseCurrentUserId();
+        var (createdRoutes, errorStatus, errorMessage) = await OptimizeAndDispatchCorridorAsync(
+            corridor,
+            availableVehicles,
+            userId,
+            includeAiBrief: true,
+            ct);
 
-        double totalWeightKg = pendingShipments.Sum(s => s.WeightKg);
-        bool requiresColdChain = pendingShipments.Any(s => s.IsColdChain);
-        bool hasPallet = pendingShipments.Any(s => s.PackageType == PackageType.Pallet);
-
-        var vehicles = await _context.Vehicles.ToListAsync();
-        var selectedVehicle = _logisticsEngine.SelectSuitableVehicle(vehicles, totalWeightKg, requiresColdChain, hasPallet);
-
-        if (selectedVehicle == null)
-            return Conflict(new { message = "Bu yük profiline uygun müsait araç bulunamadı." });
-
-        // Approximate outbound distance and duration based on the farthest stop
-        double farthestKm = pendingShipments.Max(s => s.District.DistanceFromKonakKm);
-        double totalDistanceKm = Math.Round(farthestKm * 1.25 + (pendingShipments.Count * 1.5), 1);
-        int estimatedDurationMinutes = (int)Math.Round((totalDistanceKm / 35.0) * 60 + (pendingShipments.Count * 8));
-
-        int? userId = int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedUserId)
-            ? parsedUserId
-            : null;
-        var dispatchCode = $"SFR-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(100, 999)}";
-
-        var route = new DeliveryRoute
+        if (errorMessage != null)
         {
-            DispatchCode = dispatchCode,
-            Corridor = corridor,
-            TotalDistanceKm = totalDistanceKm,
-            EstimatedDurationMinutes = estimatedDurationMinutes,
-            VehicleId = selectedVehicle.Id,
-            CreatedByUserId = userId
-        };
+            return errorStatus == 409
+                ? Conflict(new { message = errorMessage })
+                : BadRequest(new { message = errorMessage });
+        }
 
-        selectedVehicle.IsAvailable = false;
-        _context.DeliveryRoutes.Add(route);
-        await _context.SaveChangesAsync();
+        var primary = createdRoutes[0];
+        return Ok(BuildRouteDto(primary));
+    }
 
-        foreach (var shipment in pendingShipments)
+    // POST: api/routes/morning-dispatch (One-click morning corridor optimization & vehicle assignment)
+    [Authorize(Roles = "Admin")]
+    [HttpPost("morning-dispatch")]
+    public async Task<IActionResult> CreateMorningDispatch([FromBody] MorningDispatchRequest? request, CancellationToken ct)
+    {
+        var requestedCorridors = new List<CorridorType>();
+        if (request?.Corridors != null && request.Corridors.Count > 0)
         {
-            shipment.DeliveryRouteId = route.Id;
-            shipment.Status = ShipmentStatus.OutForDelivery;
-            _context.ShipmentEvents.Add(new ShipmentEvent
+            foreach (var name in request.Corridors)
             {
-                ShipmentOrderId = shipment.Id,
-                Status = ShipmentStatus.OutForDelivery,
-                Description = $"{dispatchCode} seferiyle {selectedVehicle.LicensePlate} ({selectedVehicle.MakeModel}) aracına yüklendi, dağıtıma çıktı.",
-                PerformedByUserId = userId
+                if (!Enum.TryParse<CorridorType>(name, true, out var parsed))
+                    return BadRequest(new { message = $"Geçersiz koridor: {name}" });
+
+                if (!requestedCorridors.Contains(parsed))
+                    requestedCorridors.Add(parsed);
+            }
+        }
+        else
+        {
+            requestedCorridors.AddRange(new[]
+            {
+                CorridorType.North,
+                CorridorType.South,
+                CorridorType.Central,
+                CorridorType.East,
+                CorridorType.West
             });
         }
 
-        await _context.SaveChangesAsync();
+        var includeAiBrief = request?.IncludeAiBrief ?? true;
+        int? userId = ParseCurrentUserId();
+
+        // Check which corridors actually have pending shipments and prioritize express/cold-chain corridors first
+        var pendingByCorridor = await _context.Shipments
+            .Include(s => s.District)
+            .Where(s => s.DeliveryRouteId == null
+                        && (s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit)
+                        && requestedCorridors.Contains(s.District.Corridor))
+            .ToListAsync(ct);
+
+        if (pendingByCorridor.Count == 0)
+            return BadRequest(new { message = "Seçilen koridorlarda sabah dağıtımı bekleyen kargo bulunmuyor." });
+
+        var activeCorridors = requestedCorridors
+            .Where(c => pendingByCorridor.Any(s => s.District.Corridor == c))
+            .OrderByDescending(c => pendingByCorridor.Any(s => s.District.Corridor == c && s.IsColdChain))
+            .ThenByDescending(c => pendingByCorridor.Any(s => s.District.Corridor == c && s.IsExpress))
+            .ThenByDescending(c => pendingByCorridor.Count(s => s.District.Corridor == c))
+            .ToList();
+
+        var availableVehicles = await _context.Vehicles
+            .Where(v => v.IsAvailable)
+            .OrderBy(v => v.CapacityKg)
+            .ToListAsync(ct);
+
+        if (availableVehicles.Count == 0)
+            return Conflict(new { message = "Sabah dağıtımı için müsait araç bulunamadı." });
+
+        var createdRoutes = new List<DeliveryRoute>();
+        var skippedCorridors = new List<object>();
+
+        foreach (var corridor in activeCorridors)
+        {
+            var (routes, _, errorMessage) = await OptimizeAndDispatchCorridorAsync(
+                corridor,
+                availableVehicles,
+                userId,
+                includeAiBrief,
+                ct);
+
+            if (errorMessage != null)
+            {
+                skippedCorridors.Add(new
+                {
+                    Corridor = corridor.ToString(),
+                    Label = LogisticsEngine.GetCorridorLabel(corridor),
+                    Reason = errorMessage
+                });
+            }
+            else
+            {
+                createdRoutes.AddRange(routes);
+            }
+        }
+
+        if (createdRoutes.Count == 0)
+            return Conflict(new { message = "Bekleyen yük profillerine uygun müsait araç bulunamadığı için sefer oluşturulamadı.", skippedCorridors });
+
+        var totalAssigned = createdRoutes.Sum(r => r.Shipments.Count);
+        var corridorCount = createdRoutes.Select(r => r.Corridor).Distinct().Count();
 
         return Ok(new
         {
-            route.Id,
-            route.DispatchCode,
-            Corridor = route.Corridor.ToString(),
-            route.TotalDistanceKm,
-            route.EstimatedDurationMinutes,
-            TotalWeightKg = totalWeightKg,
-            Vehicle = new
-            {
-                selectedVehicle.LicensePlate,
-                selectedVehicle.MakeModel,
-                Type = selectedVehicle.Type.ToString(),
-                selectedVehicle.CapacityKg
-            },
-            Stops = pendingShipments.Select((s, index) => new
-            {
-                Sequence = index + 1,
-                s.TrackingCode,
-                s.RecipientName,
-                District = s.District.Name,
-                s.District.Latitude,
-                s.District.Longitude,
-                s.StreetAddress,
-                s.WeightKg
-            })
+            message = $"Sabah dağıtımı optimize edildi: {corridorCount} koridor için {createdRoutes.Count} sefer başlatıldı ({totalAssigned} kargo).",
+            createdRouteCount = createdRoutes.Count,
+            assignedShipmentCount = totalAssigned,
+            skippedCorridors,
+            routes = createdRoutes.Select(BuildRouteDto).ToList()
         });
     }
 
     // GET: api/routes
     [HttpGet]
-    public async Task<IActionResult> GetRoutes()
+    public async Task<IActionResult> GetRoutes(CancellationToken ct)
     {
         var routes = await _context.DeliveryRoutes
             .Include(r => r.Vehicle)
             .Include(r => r.Shipments).ThenInclude(s => s.District)
             .OrderByDescending(r => r.CreatedAt)
-            .Select(r => new
-            {
-                r.Id,
-                r.DispatchCode,
-                Corridor = r.Corridor.ToString(),
-                r.TotalDistanceKm,
-                r.EstimatedDurationMinutes,
-                r.IsCompleted,
-                r.CreatedAt,
-                VehiclePlate = r.Vehicle.LicensePlate,
-                VehicleModel = r.Vehicle.MakeModel,
-                ShipmentCount = r.Shipments.Count,
-                Stops = r.Shipments
-                    .OrderBy(s => s.District.DistanceFromKonakKm)
-                    .Select(s => new
-                    {
-                        s.TrackingCode,
-                        District = s.District.Name,
-                        s.District.Latitude,
-                        s.District.Longitude,
-                        Status = s.Status.ToString()
-                    })
-            })
-            .ToListAsync();
+            .ToListAsync(ct);
 
-        return Ok(routes);
+        return Ok(routes.Select(BuildRouteDto).ToList());
     }
 
     // PATCH: api/routes/5/complete
     [HttpPatch("{id}/complete")]
-    public async Task<IActionResult> CompleteRoute(int id)
+    public async Task<IActionResult> CompleteRoute(int id, CancellationToken ct)
     {
         var route = await _context.DeliveryRoutes
             .Include(r => r.Vehicle)
-            .FirstOrDefaultAsync(r => r.Id == id);
+            .FirstOrDefaultAsync(r => r.Id == id, ct);
 
         if (route == null)
             return NotFound(new { message = "Sefer bulunamadı." });
 
         route.IsCompleted = true;
         route.Vehicle.IsAvailable = true;
-        await _context.SaveChangesAsync();
+        await _context.SaveChangesAsync(ct);
 
         return Ok(new { message = $"{route.DispatchCode} seferi tamamlandı, {route.Vehicle.LicensePlate} tekrar filoya döndü." });
+    }
+
+    private async Task<(List<DeliveryRoute> Routes, int ErrorStatus, string? ErrorMessage)> OptimizeAndDispatchCorridorAsync(
+        CorridorType corridor,
+        List<Vehicle> availableVehicles,
+        int? userId,
+        bool includeAiBrief,
+        CancellationToken ct)
+    {
+        var pendingShipments = await _context.Shipments
+            .Include(s => s.District)
+            .Where(s => s.District.Corridor == corridor
+                        && s.DeliveryRouteId == null
+                        && (s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit))
+            .OrderBy(s => s.District.DistanceFromKonakKm)
+            .ToListAsync(ct);
+
+        if (pendingShipments.Count == 0)
+            return (new List<DeliveryRoute>(), 400, $"{LogisticsEngine.GetCorridorLabel(corridor)} koridorunda dağıtım bekleyen kargo yok.");
+
+        // 1. Resolve coordinates for each pending shipment via OpenRouteService Geocoding (cached on ShipmentOrder)
+        foreach (var shipment in pendingShipments)
+        {
+            if (shipment.GeocodedLatitude.HasValue && shipment.GeocodedLongitude.HasValue)
+                continue;
+
+            var geo = await _openRouteService.GeocodeAddressAsync(shipment.StreetAddress, shipment.District, ct);
+            shipment.GeocodedLatitude = geo.Latitude;
+            shipment.GeocodedLongitude = geo.Longitude;
+            shipment.GeocodeSource = geo.Source;
+        }
+
+        // 2. Choose minimal suitable vehicle pool for this corridor
+        double totalWeightKg = pendingShipments.Sum(s => s.WeightKg);
+        bool requiresColdChain = pendingShipments.Any(s => s.IsColdChain);
+        bool hasPallet = pendingShipments.Any(s => s.PackageType == PackageType.Pallet);
+
+        var candidateVehicles = SelectCandidateVehiclesForCorridor(
+            availableVehicles,
+            totalWeightKg,
+            requiresColdChain,
+            hasPallet);
+
+        if (candidateVehicles.Count == 0)
+            return (new List<DeliveryRoute>(), 409, $"{LogisticsEngine.GetCorridorLabel(corridor)} koridorundaki yük profiline uygun müsait araç bulunamadı.");
+
+        // 3. Optimize vehicle assignment & stop order via OpenRouteService VROOM
+        var stopInputs = pendingShipments.Select(s => new OptimizationStopInput(
+            s.Id,
+            s.GeocodedLatitude ?? s.District.Latitude,
+            s.GeocodedLongitude ?? s.District.Longitude,
+            s.WeightKg,
+            s.IsColdChain,
+            s.PackageType == PackageType.Pallet,
+            s.IsExpress
+        )).ToList();
+
+        var vehicleInputs = candidateVehicles.Select(v => new OptimizationVehicleInput(
+            v.Id,
+            v.CapacityKg,
+            v.HasColdChain,
+            v.Type == VehicleType.Truck || v.Type == VehicleType.Van
+        )).ToList();
+
+        var (plans, usedLiveOptimization) = await _openRouteService.OptimizeAssignmentsAsync(stopInputs, vehicleInputs, ct);
+        if (plans.Count == 0)
+            return (new List<DeliveryRoute>(), 409, $"{LogisticsEngine.GetCorridorLabel(corridor)} koridoru için araç kapasitesi yetersiz.");
+
+        var shipmentById = pendingShipments.ToDictionary(s => s.Id);
+        var vehicleById = candidateVehicles.ToDictionary(v => v.Id);
+        var corridorLabel = LogisticsEngine.GetCorridorLabel(corridor);
+        var createdRoutes = new List<DeliveryRoute>();
+
+        foreach (var plan in plans)
+        {
+            if (!vehicleById.TryGetValue(plan.VehicleId, out var vehicle))
+                continue;
+
+            var orderedShipments = plan.OrderedShipmentIds
+                .Where(id => shipmentById.ContainsKey(id))
+                .Select(id => shipmentById[id])
+                .ToList();
+
+            if (orderedShipments.Count == 0)
+                continue;
+
+            // 4. Compute real road polyline, distance, and duration via OpenRouteService Directions GeoJSON
+            var orderedCoords = orderedShipments
+                .Select(s => new GeoCoordinate(s.GeocodedLatitude ?? s.District.Latitude, s.GeocodedLongitude ?? s.District.Longitude))
+                .ToList();
+
+            var directions = await _openRouteService.GetDirectionsAsync(orderedCoords, ct);
+            var totalEstimatedMinutes = directions.DrivingDurationMinutes + (orderedShipments.Count * ServiceMinutesPerStop);
+            var routeWeightKg = Math.Round(orderedShipments.Sum(s => s.WeightKg), 1);
+
+            var dispatchCode = await GenerateUniqueDispatchCodeAsync(ct);
+
+            // 5. Generate Gemini Turkish courier dispatch brief alongside ORS route metrics
+            string? aiBrief = null;
+            if (includeAiBrief)
+            {
+                var stopSummaries = orderedShipments.Select((s, i) =>
+                {
+                    var flags = new List<string>();
+                    if (s.IsExpress) flags.Add("EKSPRES");
+                    if (s.IsFragile) flags.Add("KIRILACAK");
+                    if (s.IsColdChain) flags.Add("SOĞUK ZİNCİR");
+                    if (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)) flags.Add($"ADB→{s.AirCargoDestinationCode}");
+                    var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
+                    var noteText = !string.IsNullOrWhiteSpace(s.AiOperationNote) ? $" (Not: {s.AiOperationNote})" : "";
+                    return $"{i + 1}. {s.TrackingCode} | {s.District.Name} - {s.StreetAddress} | {s.RecipientName} | {s.WeightKg} kg{flagText}{noteText}";
+                }).ToList();
+
+                var vehicleSummary = $"{vehicle.LicensePlate} — {vehicle.MakeModel} ({LogisticsEngine.GetVehicleTypeLabel(vehicle.Type)}, {vehicle.CapacityKg} kg kapasite)";
+                aiBrief = await _geminiService.GenerateDispatchBriefAsync(
+                    corridorLabel,
+                    dispatchCode,
+                    vehicleSummary,
+                    routeWeightKg,
+                    directions.TotalDistanceKm,
+                    totalEstimatedMinutes,
+                    stopSummaries,
+                    ct);
+            }
+
+            aiBrief ??= BuildDeterministicBrief(corridorLabel, vehicle, orderedShipments, routeWeightKg, directions.TotalDistanceKm, totalEstimatedMinutes);
+
+            var providerLabel = (usedLiveOptimization || directions.UsedLiveOrs)
+                ? (includeAiBrief ? "OpenRouteService + Gemini" : "OpenRouteService")
+                : "Yerel Optimizasyon";
+
+            var route = new DeliveryRoute
+            {
+                DispatchCode = dispatchCode,
+                Corridor = corridor,
+                TotalDistanceKm = directions.TotalDistanceKm,
+                EstimatedDurationMinutes = totalEstimatedMinutes,
+                RouteGeometryJson = JsonSerializer.Serialize(directions.RoutePathLatLng),
+                AiDispatchBrief = aiBrief,
+                OptimizationProvider = providerLabel,
+                VehicleId = vehicle.Id,
+                Vehicle = vehicle,
+                CreatedByUserId = userId
+            };
+
+            vehicle.IsAvailable = false;
+            availableVehicles.Remove(vehicle);
+
+            _context.DeliveryRoutes.Add(route);
+            await _context.SaveChangesAsync(ct);
+
+            for (int i = 0; i < orderedShipments.Count; i++)
+            {
+                var shipment = orderedShipments[i];
+                var leg = i < directions.StopLegs.Count ? directions.StopLegs[i] : new LegMetric(0, 0);
+
+                shipment.DeliveryRouteId = route.Id;
+                shipment.Status = ShipmentStatus.OutForDelivery;
+                shipment.RouteStopOrder = i + 1;
+                shipment.LegDistanceKm = leg.DistanceKm;
+                shipment.LegDurationMinutes = leg.DurationMinutes;
+
+                _context.ShipmentEvents.Add(new ShipmentEvent
+                {
+                    ShipmentOrderId = shipment.Id,
+                    Status = ShipmentStatus.OutForDelivery,
+                    Description = $"{dispatchCode} seferiyle {vehicle.LicensePlate} ({vehicle.MakeModel}) aracına {i + 1}. durak olarak yüklendi, dağıtıma çıktı.",
+                    PerformedByUserId = userId
+                });
+            }
+
+            route.Shipments = orderedShipments;
+            await _context.SaveChangesAsync(ct);
+            createdRoutes.Add(route);
+        }
+
+        return (createdRoutes, 200, null);
+    }
+
+    private List<Vehicle> SelectCandidateVehiclesForCorridor(
+        List<Vehicle> availableVehicles,
+        double totalWeightKg,
+        bool requiresColdChain,
+        bool hasPallet)
+    {
+        if (availableVehicles.Count == 0)
+            return new List<Vehicle>();
+
+        // Ideal case: one right-sized vehicle handles the entire corridor cleanly
+        var singleVehicle = _logisticsEngine.SelectSuitableVehicle(
+            availableVehicles,
+            totalWeightKg,
+            requiresColdChain,
+            hasPallet);
+
+        if (singleVehicle != null)
+            return new List<Vehicle> { singleVehicle };
+
+        // Split case: e.g., mixed cold-chain + heavy load or total weight > largest single vehicle
+        var pool = new List<Vehicle>();
+        if (requiresColdChain)
+        {
+            pool.AddRange(availableVehicles.Where(v => v.HasColdChain).OrderBy(v => v.CapacityKg));
+            pool.AddRange(availableVehicles.Where(v => !v.HasColdChain).OrderByDescending(v => v.CapacityKg));
+        }
+        else
+        {
+            pool.AddRange(availableVehicles.Where(v => !v.HasColdChain).OrderByDescending(v => v.CapacityKg));
+            pool.AddRange(availableVehicles.Where(v => v.HasColdChain).OrderBy(v => v.CapacityKg));
+        }
+
+        return pool.Take(4).ToList();
+    }
+
+    private async Task<string> GenerateUniqueDispatchCodeAsync(CancellationToken ct)
+    {
+        string code;
+        do
+        {
+            code = $"SFR-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(100, 999)}";
+        } while (await _context.DeliveryRoutes.AnyAsync(r => r.DispatchCode == code, ct));
+
+        return code;
+    }
+
+    private static string BuildDeterministicBrief(
+        string corridorLabel,
+        Vehicle vehicle,
+        List<ShipmentOrder> stops,
+        double totalWeightKg,
+        double totalDistanceKm,
+        int estimatedMinutes)
+    {
+        var first = stops[0];
+        var last = stops[^1];
+        var specials = new List<string>();
+        if (stops.Any(s => s.IsExpress)) specials.Add("ekspres");
+        if (stops.Any(s => s.IsColdChain)) specials.Add("soğuk zincir");
+        if (stops.Any(s => s.IsFragile)) specials.Add("kırılacak");
+        if (stops.Any(s => !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode))) specials.Add("ADB hava kargo");
+
+        var specialText = specials.Count > 0
+            ? $" Özel öncelikler ({string.Join(", ", specials)}) için paketleri korumalı sabitleyin."
+            : "";
+
+        return $"{corridorLabel} Koridoru için {vehicle.LicensePlate} aracına {stops.Count} durak ({totalWeightKg:F1} kg, {totalDistanceKm:F1} km, ~{estimatedMinutes} dk) atandı. " +
+               $"Son durak ({last.District.Name}) iç kısma, ilk durak ({first.District.Name} — {first.TrackingCode}) kapıya yakın olacak şekilde yükleyin.{specialText}";
+    }
+
+    private static object BuildRouteDto(DeliveryRoute route)
+    {
+        var orderedShipments = route.Shipments
+            .OrderBy(s => s.RouteStopOrder ?? int.MaxValue)
+            .ThenBy(s => s.District.DistanceFromKonakKm)
+            .ToList();
+
+        var routePath = ParseRouteGeometry(route.RouteGeometryJson, orderedShipments);
+
+        return new
+        {
+            route.Id,
+            route.DispatchCode,
+            Corridor = route.Corridor.ToString(),
+            route.TotalDistanceKm,
+            route.EstimatedDurationMinutes,
+            route.IsCompleted,
+            route.CreatedAt,
+            route.AiDispatchBrief,
+            OptimizationProvider = route.OptimizationProvider ?? "Standart Rota",
+            VehiclePlate = route.Vehicle.LicensePlate,
+            VehicleModel = route.Vehicle.MakeModel,
+            VehicleType = route.Vehicle.Type.ToString(),
+            VehicleCapacityKg = route.Vehicle.CapacityKg,
+            HasColdChain = route.Vehicle.HasColdChain,
+            Vehicle = new
+            {
+                route.Vehicle.LicensePlate,
+                route.Vehicle.MakeModel,
+                Type = route.Vehicle.Type.ToString(),
+                route.Vehicle.CapacityKg,
+                route.Vehicle.HasColdChain
+            },
+            TotalWeightKg = Math.Round(orderedShipments.Sum(s => s.WeightKg), 1),
+            ShipmentCount = orderedShipments.Count,
+            DeliveredCount = orderedShipments.Count(s => s.Status == ShipmentStatus.Delivered),
+            Hub = new
+            {
+                Name = OpenRouteService.HubLabel,
+                Latitude = OpenRouteService.HubLatitude,
+                Longitude = OpenRouteService.HubLongitude
+            },
+            RoutePath = routePath,
+            Stops = orderedShipments.Select((s, index) => new
+            {
+                Sequence = s.RouteStopOrder ?? (index + 1),
+                ShipmentId = s.Id,
+                s.TrackingCode,
+                s.DeliveryPin,
+                s.RecipientName,
+                s.RecipientPhone,
+                District = s.District.Name,
+                s.StreetAddress,
+                Latitude = s.GeocodedLatitude ?? s.District.Latitude,
+                Longitude = s.GeocodedLongitude ?? s.District.Longitude,
+                GeocodeSource = s.GeocodeSource ?? "DistrictFallback",
+                s.WeightKg,
+                PackageType = s.PackageType.ToString(),
+                s.IsFragile,
+                s.IsExpress,
+                s.IsColdChain,
+                s.AirCargoDestinationCode,
+                s.AiOperationNote,
+                s.LegDistanceKm,
+                s.LegDurationMinutes,
+                Status = s.Status.ToString()
+            }).ToList()
+        };
+    }
+
+    private static List<double[]> ParseRouteGeometry(string? geometryJson, List<ShipmentOrder> orderedShipments)
+    {
+        if (!string.IsNullOrWhiteSpace(geometryJson))
+        {
+            try
+            {
+                var parsed = JsonSerializer.Deserialize<List<double[]>>(geometryJson);
+                if (parsed != null && parsed.Count > 0)
+                    return parsed;
+            }
+            catch
+            {
+                // Fall back to waypoint polyline below
+            }
+        }
+
+        var fallback = new List<double[]> { new[] { OpenRouteService.HubLatitude, OpenRouteService.HubLongitude } };
+        foreach (var s in orderedShipments)
+        {
+            fallback.Add(new[]
+            {
+                s.GeocodedLatitude ?? s.District.Latitude,
+                s.GeocodedLongitude ?? s.District.Longitude
+            });
+        }
+        return fallback;
+    }
+
+    private int? ParseCurrentUserId()
+    {
+        return int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var uid) ? uid : null;
     }
 }

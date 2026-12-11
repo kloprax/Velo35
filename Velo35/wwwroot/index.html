@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261211a">
+    <link rel="stylesheet" href="css/style.css?v=20261211j">
 </head>
 <body>
 
@@ -101,7 +101,7 @@
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-1-bg.jpg?v=20261210e" alt="">
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-1-bg-blur.jpg?v=20261210h" alt="">
                             </div>
-                            <img class="hero-layer hero-layer-fg" src="img/hero-1-fg.png?v=20261210e" alt="Velo35 hava kargo uçağı kalkış anında">
+                            <img class="hero-layer hero-layer-fg" src="img/hero-1-fg.png?v=20261211c" alt="Velo35 hava kargo uçağı kalkış anında">
                         </figure>
                         <figure class="hero-slide" data-slide="1">
                             <div class="hero-bg-wrap">
@@ -205,8 +205,8 @@
                     </div>
 
                     <!-- Müşteri uyarısı -->
-                    <div class="ai-alert-box hidden" id="tr-ai-warning">
-                        <strong style="flex-shrink:0;">AI Notu:</strong>
+                    <div class="ai-alert-box hidden" id="tr-ai-warning" role="alert">
+                        <strong class="warn-prefix"><span class="warn-dot" aria-hidden="true"></span>Uyarı:</strong>
                         <span id="tr-ai-warning-text"></span>
                     </div>
 
@@ -235,7 +235,7 @@
                                 <div class="ai-composer-box" id="ai-composer-box">
                                     <textarea id="ai-prompt-input"
                                               class="ai-textarea"
-                                              placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a acil 1 adet laptop göndereceğim.)"></textarea>
+                                              placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52 acil 1 adet laptop göndereceğim.)"></textarea>
 
                                     <!-- Aktif ses kaydı çubuğu -->
                                     <div class="ai-status-bar ai-recording-bar hidden" id="ai-recording-bar" role="status" aria-live="polite">
@@ -335,6 +335,29 @@
                                 <span class="field-error" id="ai-prompt-error"></span>
                             </div>
 
+                            <!-- Velo AI kart içi nazik yönlendirme / eksik bilgi alanı -->
+                            <div class="ai-missing-shell" id="ai-missing-card" role="status" aria-live="polite" aria-hidden="true">
+                                <div class="ai-missing-inner">
+                                    <div class="ai-missing-card">
+                                        <div class="ai-missing-head">
+                                            <span class="ai-missing-orb" aria-hidden="true">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                                    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
+                                                </svg>
+                                            </span>
+                                            <div class="ai-missing-copy">
+                                                <span class="ai-missing-eyebrow mono" id="ai-missing-eyebrow">Velo AI Asistan</span>
+                                                <p class="ai-missing-title" id="ai-missing-title">Gönderini tamamlamadan önce birkaç küçük detay</p>
+                                                <p class="ai-missing-desc" id="ai-missing-desc">Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.</p>
+                                            </div>
+                                            <button type="button" class="ai-missing-close" id="ai-missing-close-btn" aria-label="Uyarıyı kapat">×</button>
+                                        </div>
+                                        <div class="ai-missing-chips" id="ai-missing-chips"></div>
+                                        <div class="ai-missing-detected hidden" id="ai-missing-detected"></div>
+                                    </div>
+                                </div>
+                            </div>
+
                             <div class="ai-actions">
                                 <!-- Örnek gönderiler -->
                                 <div class="ai-sample-chips">
@@ -390,34 +413,45 @@
                         <div class="label-barcode" aria-hidden="true"></div>
 
                         <div class="label-row">
-                            <div>
+                            <div class="label-field-slot" data-label-field="senderName">
                                 <p class="label-key">Gönderici</p>
                                 <p class="label-val" id="lbl-sender">Örnek Gönderici</p>
                             </div>
-                            <div>
+                            <div class="label-field-slot" data-label-field="recipientName">
                                 <p class="label-key">Alıcı</p>
                                 <p class="label-val" id="lbl-receiver">Örnek Alıcı</p>
                             </div>
                         </div>
 
                         <div class="label-row">
-                            <div>
+                            <div class="label-field-slot" data-label-field="senderPhone">
+                                <p class="label-key">Gönderici Tel</p>
+                                <p class="label-val mono" id="lbl-sender-phone">—</p>
+                            </div>
+                            <div class="label-field-slot" data-label-field="recipientPhone">
+                                <p class="label-key">Alıcı Tel</p>
+                                <p class="label-val mono" id="lbl-receiver-phone">—</p>
+                            </div>
+                        </div>
+
+                        <div class="label-row">
+                            <div class="label-field-slot" data-label-field="district">
                                 <p class="label-key">Varış Noktası</p>
                                 <p class="label-val" id="lbl-district">Konak</p>
                             </div>
-                            <div>
+                            <div class="label-field-slot" data-label-field="corridor">
                                 <p class="label-key">Koridor</p>
                                 <p class="label-val mono" id="lbl-corridor">Merkez</p>
                             </div>
                         </div>
 
-                        <div class="label-row-full">
+                        <div class="label-row-full label-field-slot" data-label-field="streetAddress">
                             <p class="label-key">Açık Adres</p>
                             <p class="label-val" id="lbl-address">Yeni bir gönderi oluşturduğunda adres burada görünür.</p>
                         </div>
 
                         <div class="label-row">
-                            <div>
+                            <div class="label-field-slot" data-label-field="contentDescription">
                                 <p class="label-key">Paket / Ağırlık / Desi</p>
                                 <p class="label-val mono" id="lbl-specs">Koli · 1 kg · 1 desi</p>
                             </div>
@@ -427,11 +461,8 @@
                             </div>
                         </div>
 
-                        <!-- Gönderi etiketleri -->
-                        <div class="label-tags hidden" id="lbl-tags"></div>
-
-                        <!-- Müşteri uyarısı -->
-                        <div class="label-ai-warn hidden" id="lbl-ai-warn"></div>
+                        <!-- Müşteri uyarısı (operasyonel taşıma rozetleri yalnızca personel/admin panelinde görünür) -->
+                        <div class="label-ai-warn hidden" id="lbl-ai-warn" role="alert"></div>
 
                         <div class="label-footer">
                             <div>
@@ -495,44 +526,26 @@
 
                 <div class="features-grid">
                     <article class="feature-card" tabindex="0">
-                        <div>
+                        <div class="feature-card-content">
                             <span class="feature-num">01</span>
                             <h3 class="feature-title">Akıllı Eşleştirme</h3>
                             <p class="feature-desc">Serbest metinden ağırlık, desi, kırılacak eşya ve soğuk zincir ihtiyacını çıkarıp motokurye, panelvan, kamyonet veya frigorifik aracı otomatik belirler.</p>
                         </div>
-                        <div class="feature-visual">
-                            <div class="feature-pulse-bar" aria-hidden="true">
-                                <span></span><span></span><span></span><span></span>
-                            </div>
-                            <button type="button" class="feature-touch-btn" aria-label="Animasyonu oynat veya durdur">Oynat</button>
-                        </div>
                     </article>
 
                     <article class="feature-card" tabindex="0">
-                        <div>
+                        <div class="feature-card-content">
                             <span class="feature-num">02</span>
                             <h3 class="feature-title">İzmir Koridor Ağı &amp; ADB Aktarma</h3>
                             <p class="feature-desc">Merkez, Kuzey, Doğu, Güney ve Batı koridorlarında Konak'tan en yakından uzağa optimize durak sıralaması; şehir dışı için doğrudan ADB hava kargo çıkışı.</p>
                         </div>
-                        <div class="feature-visual">
-                            <div class="feature-pulse-bar" aria-hidden="true">
-                                <span></span><span></span><span></span><span></span>
-                            </div>
-                            <button type="button" class="feature-touch-btn" aria-label="Animasyonu oynat veya durdur">Oynat</button>
-                        </div>
                     </article>
 
                     <article class="feature-card" tabindex="0">
-                        <div>
+                        <div class="feature-card-content">
                             <span class="feature-num">03</span>
                             <h3 class="feature-title">7/24 Operasyon Desteği</h3>
                             <p class="feature-desc">Her gönderiye özel teslimat PIN kodu, anlık hareket geçmişi ve Konak merkez operasyon ekibiyle kurumsal ve bireysel tüm gönderilerde tam şeffaflık.</p>
-                        </div>
-                        <div class="feature-visual">
-                            <div class="feature-pulse-bar" aria-hidden="true">
-                                <span></span><span></span><span></span><span></span>
-                            </div>
-                            <button type="button" class="feature-touch-btn" aria-label="Animasyonu oynat veya durdur">Oynat</button>
                         </div>
                     </article>
                 </div>
@@ -716,6 +729,6 @@
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
     <!-- Sayfa JavaScript dosyası -->
-    <script src="js/app.js?v=20261211a" defer></script>
+    <script src="js/app.js?v=20261211j" defer></script>
 </body>
 </html>

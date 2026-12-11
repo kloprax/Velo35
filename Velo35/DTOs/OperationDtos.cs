@@ -2,6 +2,11 @@ namespace Velo35.DTOs;
 
 public record CreateRouteRequest(string Corridor); // Central, North, East, South, West
 
+public record MorningDispatchRequest(
+    List<string>? Corridors = null,
+    bool IncludeAiBrief = true
+);
+
 public record CreateVehicleRequest(
     string LicensePlate,
     string MakeModel,

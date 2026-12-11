@@ -75,6 +75,13 @@ function formatCurrency(amount) {
   })} ₺`;
 }
 
+// Müşteri uyarısının yüksek önemde olup olmadığını belirler (önemliyse sakin sarı yanıp sönme uygulanır)
+function isCriticalCustomerWarning(data) {
+  if (!data || !data.aiCustomerWarning) return false;
+  if (data.isFragile || data.isColdChain) return true;
+  return /sigortasız|elektronik|laptop|bilgisayar|telefon|monitör|tablet|kırıl|cam|porselen|seramik|ilaç|aşı|medikal|soğuk zincir|bozulabilir|sıvı|hasar|sorumluluğu/i.test(data.aiCustomerWarning);
+}
+
 // HTML enjeksiyonunu (XSS) önlemek için metinleri güvenli hale getirir
 function escapeHtml(text) {
   const div = document.createElement("div");
@@ -130,7 +137,10 @@ async function apiFetch(path, options = {}) {
         console.error("Velo35 API hatası:", path, data);
       }
       const errorMessage = (data && data.message) ? data.message : `İşlem başarısız oldu (Kod: ${response.status}).`;
-      throw new Error(errorMessage);
+      const error = new Error(errorMessage);
+      error.status = response.status;
+      error.payload = data;
+      throw error;
     }
 
     return data;
@@ -388,12 +398,14 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
     document.getElementById("tr-vehicle").textContent = shipment.assignedVehicle || "Atama bekleniyor";
     document.getElementById("tr-eta").textContent = formatDate(shipment.estimatedDeliveryAt);
 
-    // AI Müşteri Uyarısı varsa göster
+    // Müşteri uyarısı varsa önem derecesine göre göster
     const aiWarnBox = document.getElementById("tr-ai-warning");
     if (shipment.aiCustomerWarning) {
       document.getElementById("tr-ai-warning-text").textContent = shipment.aiCustomerWarning;
+      aiWarnBox.classList.toggle("is-critical", isCriticalCustomerWarning(shipment));
       aiWarnBox.classList.remove("hidden");
     } else {
+      aiWarnBox.classList.remove("is-critical");
       aiWarnBox.classList.add("hidden");
     }
 
@@ -513,6 +525,38 @@ function initAiShipment() {
   const mediaHintEl = document.getElementById("ai-media-hint");
   const summaryBox = document.getElementById("ai-detected-summary");
   const summaryText = document.getElementById("ai-detected-summary-text");
+  const missingCard = document.getElementById("ai-missing-card");
+  const missingEyebrow = document.getElementById("ai-missing-eyebrow");
+  const missingTitle = document.getElementById("ai-missing-title");
+  const missingDesc = document.getElementById("ai-missing-desc");
+  const missingChips = document.getElementById("ai-missing-chips");
+  const missingDetected = document.getElementById("ai-missing-detected");
+  const missingCloseBtn = document.getElementById("ai-missing-close-btn");
+  const shippingLabelEl = document.getElementById("shipping-label");
+
+  const LABEL_DEFAULTS = {
+    sender: "Örnek Gönderici",
+    senderPhone: "—",
+    receiver: "Örnek Alıcı",
+    receiverPhone: "—",
+    district: "Konak",
+    corridor: "Merkez",
+    address: "Yeni bir gönderi oluşturduğunda adres burada görünür.",
+    specs: "Koli · 1 kg · 1 desi"
+  };
+
+  const FIELD_SNIPPETS = {
+    senderName: "gönderici: ",
+    senderPhone: "gönderici tel: ",
+    recipientName: "alıcı: ",
+    recipientPhone: "alıcı tel: ",
+    district: "ilçe: ",
+    corridor: "ilçe: ",
+    streetAddress: "adres: ",
+    contentDescription: "içerik: "
+  };
+
+  let hasCompletedLabel = false;
 
   if (!form || !textarea) return;
 
@@ -521,9 +565,192 @@ function initAiShipment() {
   let selectedAudio = null; // { file: File, url: string } | null
   let isTranscribing = false;
 
+  function appendSnippetToPrompt(snippet) {
+    const current = textarea.value.trim();
+    const separator = !current ? "" : /[,.\n;:]$/.test(current) ? " " : ", ";
+    textarea.value = `${current}${separator}${snippet}`;
+    textarea.focus();
+    textarea.setSelectionRange(textarea.value.length, textarea.value.length);
+  }
+
+  function clearLabelMissingState(restoreDefaults = false) {
+    shippingLabelEl?.classList.remove("has-missing");
+    shippingLabelEl?.querySelectorAll(".label-field-slot").forEach((slot) => {
+      slot.classList.remove("is-missing", "is-detected");
+      slot.removeAttribute("title");
+    });
+
+    if (restoreDefaults && !hasCompletedLabel) {
+      document.getElementById("lbl-sender").textContent = LABEL_DEFAULTS.sender;
+      document.getElementById("lbl-sender-phone").textContent = LABEL_DEFAULTS.senderPhone;
+      document.getElementById("lbl-receiver").textContent = LABEL_DEFAULTS.receiver;
+      document.getElementById("lbl-receiver-phone").textContent = LABEL_DEFAULTS.receiverPhone;
+      document.getElementById("lbl-district").textContent = LABEL_DEFAULTS.district;
+      document.getElementById("lbl-corridor").textContent = LABEL_DEFAULTS.corridor;
+      document.getElementById("lbl-address").textContent = LABEL_DEFAULTS.address;
+      document.getElementById("lbl-specs").textContent = LABEL_DEFAULTS.specs;
+    }
+  }
+
+  function highlightLabelMissingFields(missingFields, detected) {
+    if (!shippingLabelEl) return;
+    clearLabelMissingState(false);
+
+    const missingKeys = new Set((missingFields || []).map((f) => f.key).filter(Boolean));
+    if (missingKeys.size === 0) return;
+
+    shippingLabelEl.classList.add("has-missing");
+    const d = detected || {};
+
+    const applySlot = (key, valueElId, detectedText, missingText) => {
+      const slot = shippingLabelEl.querySelector(`[data-label-field="${key}"]`);
+      const valEl = document.getElementById(valueElId);
+      if (!slot || !valEl) return;
+      if (missingKeys.has(key) || (key === "corridor" && missingKeys.has("district"))) {
+        slot.classList.add("is-missing");
+        slot.setAttribute("title", "Tıklayıp talimat kutusuna ekle");
+        valEl.textContent = missingText;
+      } else if (detectedText) {
+        slot.classList.add("is-detected");
+        valEl.textContent = detectedText;
+      }
+    };
+
+    const districtText = d.district
+      ? (d.airCargoDestinationCode ? `${d.district} → ${d.airCargoDestinationCode}` : d.district)
+      : null;
+    const corridorText = d.corridor ? formatCorridor(d.corridor) : null;
+    const specsText = d.contentDescription
+      ? `${d.contentDescription}${d.weightKg ? ` · ${d.weightKg} kg` : ""}`
+      : null;
+
+    applySlot("senderName", "lbl-sender", d.senderName, "Eksik · Ad Soyad");
+    applySlot("senderPhone", "lbl-sender-phone", d.senderPhone, "Eksik · Telefon");
+    applySlot("recipientName", "lbl-receiver", d.recipientName, "Eksik · Ad Soyad");
+    applySlot("recipientPhone", "lbl-receiver-phone", d.recipientPhone, "Eksik · Telefon");
+    applySlot("district", "lbl-district", districtText, "Eksik · İlçe / Şehir");
+    applySlot("corridor", "lbl-corridor", corridorText, "Bekleniyor");
+    applySlot("streetAddress", "lbl-address", d.streetAddress, "Eksik · Mahalle, cadde/sokak ve bina no");
+    applySlot("contentDescription", "lbl-specs", specsText, "Eksik · Somut ürün içeriği");
+  }
+
+  // Etikette kırmızı yanıp sönen herhangi bir alana tıklanınca talimat kutusuna ilgili şablonu ekle
+  shippingLabelEl?.querySelectorAll(".label-field-slot").forEach((slot) => {
+    slot.addEventListener("click", () => {
+      if (!slot.classList.contains("is-missing")) return;
+      const key = slot.getAttribute("data-label-field");
+      const snippet = FIELD_SNIPPETS[key];
+      if (snippet) {
+        appendSnippetToPrompt(snippet);
+      }
+    });
+  });
+
+  function hideMissingCard(restoreLabel = false) {
+    composerBox?.classList.remove("is-needs-info");
+    if (restoreLabel) clearLabelMissingState(true);
+    if (!missingCard) return;
+    missingCard.classList.remove("is-open", "is-error");
+    missingCard.setAttribute("aria-hidden", "true");
+  }
+
+  function showInlineNotice(message, isError = false) {
+    if (!missingCard || !missingChips) return;
+    clearLabelMissingState(false);
+    missingCard.classList.toggle("is-error", isError);
+    if (missingEyebrow) missingEyebrow.textContent = isError ? "Bağlantı / Analiz Uyarısı" : "Velo AI Asistan";
+    if (missingTitle) missingTitle.textContent = message;
+    if (missingDesc) {
+      missingDesc.textContent = isError
+        ? "Girdiğin metin ve ekli dosyalar korundu; birkaç saniye sonra tekrar deneyebilirsin."
+        : "";
+      missingDesc.classList.toggle("hidden", !isError);
+    }
+    missingChips.innerHTML = "";
+    missingChips.classList.add("hidden");
+    missingDetected?.classList.add("hidden");
+    missingCard.classList.add("is-open");
+    missingCard.setAttribute("aria-hidden", "false");
+  }
+
+  function showMissingCard(payload) {
+    if (!missingCard || !missingChips) return;
+
+    missingCard.classList.remove("is-error");
+    if (missingEyebrow) missingEyebrow.textContent = "Velo AI Asistan";
+    if (missingTitle) {
+      missingTitle.textContent = payload?.message || "Gönderini hazırlayabilmem için birkaç bilgiyi daha paylaşır mısın?";
+    }
+    if (missingDesc) {
+      missingDesc.textContent = "Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.";
+      missingDesc.classList.remove("hidden");
+    }
+
+    missingChips.innerHTML = "";
+    missingChips.classList.remove("hidden");
+    const fields = Array.isArray(payload?.missingFields) ? payload.missingFields : [];
+    fields.forEach((field, index) => {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "ai-missing-chip";
+      chip.style.setProperty("--delay", `${75 + index * 65}ms`);
+      chip.innerHTML = `
+        <span class="ai-missing-chip-plus" aria-hidden="true">+</span>
+        <span class="ai-missing-chip-label">${escapeHtml(field.label)}</span>
+        <span class="ai-missing-chip-hint">${escapeHtml(field.hint || "")}</span>
+      `;
+      chip.addEventListener("click", () => {
+        const snippet = field.snippet || FIELD_SNIPPETS[field.key] || `${field.label.toLowerCase("tr-TR")}: `;
+        appendSnippetToPrompt(snippet);
+        chip.classList.add("is-inserted");
+      });
+      missingChips.appendChild(chip);
+    });
+
+    if (missingDetected) {
+      const d = payload?.detected || {};
+      const found = [];
+      if (d.senderName) found.push({ label: "Gönderici", value: d.senderName });
+      if (d.senderPhone) found.push({ label: "Gönderici Tel", value: d.senderPhone });
+      if (d.recipientName) found.push({ label: "Alıcı", value: d.recipientName });
+      if (d.recipientPhone) found.push({ label: "Alıcı Tel", value: d.recipientPhone });
+      if (d.district) {
+        const dest = d.airCargoDestinationCode ? `${d.district} → ${d.airCargoDestinationCode}` : d.district;
+        found.push({ label: "Varış", value: dest });
+      }
+      if (d.streetAddress) found.push({ label: "Adres", value: d.streetAddress });
+      if (d.contentDescription) found.push({ label: "İçerik", value: d.contentDescription });
+
+      if (found.length > 0) {
+        missingDetected.innerHTML = found
+          .map((item) => `<span class="ai-missing-detected-item">✓ ${escapeHtml(item.label)}: <strong>${escapeHtml(item.value)}</strong></span>`)
+          .join("");
+        missingDetected.classList.remove("hidden");
+      } else {
+        missingDetected.innerHTML = "";
+        missingDetected.classList.add("hidden");
+      }
+    }
+
+    // Sağdaki termal gönderi etiketinde eksik alanları kırmızı yanıp söner hale getir
+    highlightLabelMissingFields(fields, payload?.detected);
+
+    // Tekrarlı eksik gönderimde yumuşak nefes efektini temizce baştan oynat
+    composerBox?.classList.remove("is-needs-info");
+    void composerBox?.offsetWidth;
+    composerBox?.classList.add("is-needs-info");
+
+    missingCard.classList.add("is-open");
+    missingCard.setAttribute("aria-hidden", "false");
+    missingCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  missingCloseBtn?.addEventListener("click", () => hideMissingCard(true));
+
   function clearValidation() {
     errorEl.textContent = "";
     composerBox?.classList.remove("is-invalid");
+    composerBox?.classList.remove("is-needs-info");
   }
 
   function setValidationError(message) {
@@ -758,16 +985,18 @@ function initAiShipment() {
   // Örnek taslak doldurma butonları (Hem İzmir içi hem ADB hava kargo)
   if (sampleIzmirBtn) {
     sampleIzmirBtn.addEventListener("click", () => {
-      textarea.value = "Ben Mert, Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a acil olarak 1 adet laptop göndereceğim. Kırılacak eşya.";
+      textarea.value = "Ben Mert Aydın (0532 486 71 29), Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a (0544 619 38 52) acil olarak 1 adet laptop göndereceğim. Kırılacak eşya.";
       clearValidation();
+      hideMissingCard(true);
       textarea.focus();
     });
   }
 
   if (sampleAirBtn) {
     sampleAirBtn.addEventListener("click", () => {
-      textarea.value = "İstanbul'a uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım. Alıcı Dr. Selin Kaya.";
+      textarea.value = "Ege Medikal A.Ş. (0232 464 82 15) tarafından İstanbul Kadıköy Bağdat Caddesi no 120'deki Dr. Selin Kaya'ya (0533 742 65 18) uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım.";
       clearValidation();
+      hideMissingCard(true);
       textarea.focus();
     });
   }
@@ -810,13 +1039,26 @@ function initAiShipment() {
     const text = textarea.value.trim();
     const hasMedia = selectedImages.length > 0 || selectedAudio !== null;
 
-    if (!hasMedia && text.length < 8) {
-      setValidationError("Lütfen kısa bir gönderi talimatı yazın, görsel ekleyin veya ses kaydı gönderin.");
+    if (!hasMedia && text.length === 0) {
+      showMissingCard({
+        message: "Gönderini hazırlayabilmem için gönderici ve alıcının ad-soyad ile telefon numaralarını, varış ilçesini, açık adresi ve paketin içindeki ürünü paylaşır mısın?",
+        missingFields: [
+          { key: "senderName", label: "Gönderici ad soyad", hint: "Örn: Mert Aydın", snippet: "gönderici: " },
+          { key: "senderPhone", label: "Gönderici telefonu", hint: "Örn: 0532 486 71 29", snippet: "gönderici tel: " },
+          { key: "recipientName", label: "Alıcı ad soyad", hint: "Örn: Ahmet Yılmaz", snippet: "alıcı: " },
+          { key: "recipientPhone", label: "Alıcı telefonu", hint: "Örn: 0544 619 38 52", snippet: "alıcı tel: " },
+          { key: "district", label: "Varış ilçesi / şehir", hint: "Örn: Karşıyaka veya İstanbul", snippet: "ilçe: " },
+          { key: "streetAddress", label: "Açık adres", hint: "Mahalle, cadde/sokak ve bina no", snippet: "adres: " },
+          { key: "contentDescription", label: "Paket içeriği", hint: "Somut ürün adı (yalnızca koli değil)", snippet: "içerik: " }
+        ]
+      });
       textarea.focus();
       return;
     }
 
     clearValidation();
+    hideMissingCard(false);
+    clearLabelMissingState(false);
     const formData = new FormData();
     if (text) formData.append("text", text);
     selectedImages.forEach((item) => formData.append("images", item.file, item.file.name));
@@ -832,6 +1074,8 @@ function initAiShipment() {
       });
 
       // Sağdaki beyaz termal etiketi dinamik doldur
+      hasCompletedLabel = true;
+      clearLabelMissingState(false);
       updateShippingLabel(result);
 
       // Görsel veya ses analiz edildiyse algılanan özeti göster
@@ -854,7 +1098,11 @@ function initAiShipment() {
 
       showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
     } catch (err) {
-      showToast(err.message, "error");
+      if (err?.status === 422 && err?.payload?.code === "MISSING_REQUIRED_FIELDS") {
+        showMissingCard(err.payload);
+      } else {
+        showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true);
+      }
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = "Gönderi oluştur";
@@ -1044,7 +1292,9 @@ function updateShippingLabel(data) {
   document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
   document.getElementById("lbl-pin").textContent = data.deliveryPin || "----";
   document.getElementById("lbl-sender").textContent = data.senderName || "—";
+  document.getElementById("lbl-sender-phone").textContent = data.senderPhone || "—";
   document.getElementById("lbl-receiver").textContent = data.recipientName || "—";
+  document.getElementById("lbl-receiver-phone").textContent = data.recipientPhone || "—";
   document.getElementById("lbl-district").textContent = data.airCargoDestinationCode
     ? `${data.district} → ${data.airCargoDestinationCode}`
     : (data.district || "—");
@@ -1054,34 +1304,18 @@ function updateShippingLabel(data) {
   document.getElementById("lbl-eta").textContent = formatDate(data.estimatedDeliveryAt);
   document.getElementById("lbl-price").textContent = formatCurrency(data.fee);
 
-  // Özel taşıma rozetleri (Kırılacak, Ekspres, Soğuk Zincir, Hava Kargo)
-  const tagsWrap = document.getElementById("lbl-tags");
-  tagsWrap.innerHTML = "";
-  const tags = [];
-  if (data.isFragile) tags.push("KIRILACAK");
-  if (data.isExpress) tags.push("EKSPRES");
-  if (data.isColdChain) tags.push("SOĞUK ZİNCİR");
-  if (data.airCargoDestinationCode) tags.push(`ADB → ${data.airCargoDestinationCode}`);
-
-  if (tags.length > 0) {
-    tags.forEach((tag) => {
-      const span = document.createElement("span");
-      span.className = "label-tag";
-      span.textContent = tag;
-      tagsWrap.appendChild(span);
-    });
-    tagsWrap.classList.remove("hidden");
-  } else {
-    tagsWrap.classList.add("hidden");
-  }
-
-  // AI müşteri uyarısı
+  // Müşteri uyarısı (operasyonel taşıma rozetleri yalnızca personel/admin panelinde gösterilir)
   const warnBox = document.getElementById("lbl-ai-warn");
-  if (data.aiCustomerWarning) {
-    warnBox.textContent = `AI Uyarısı: ${data.aiCustomerWarning}`;
-    warnBox.classList.remove("hidden");
-  } else {
-    warnBox.classList.add("hidden");
+  if (warnBox) {
+    if (data.aiCustomerWarning) {
+      warnBox.innerHTML = `<strong class="warn-prefix"><span class="warn-dot" aria-hidden="true"></span>Uyarı:</strong><span>${escapeHtml(data.aiCustomerWarning)}</span>`;
+      warnBox.classList.toggle("is-critical", isCriticalCustomerWarning(data));
+      warnBox.classList.remove("hidden");
+    } else {
+      warnBox.innerHTML = "";
+      warnBox.classList.remove("is-critical");
+      warnBox.classList.add("hidden");
+    }
   }
 }
 
@@ -1233,16 +1467,22 @@ function renderRecentShipments() {
 }
 
 /* --------------------------------------------------------------------------
-   8. NEDEN VELO35? KARTLARI (DOKUNMATİK OYNAT / DURDUR ETKİLEŞİMİ)
+   8. NEDEN VELO35? KARTLARI (HOVER ARKA PLAN IŞIĞI FARE TAKİBİ)
    -------------------------------------------------------------------------- */
 function initFeatureCards() {
   document.querySelectorAll(".feature-card").forEach((card) => {
-    const touchBtn = card.querySelector(".feature-touch-btn");
-    if (!touchBtn) return;
+    card.addEventListener("pointermove", (e) => {
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const x = ((e.clientX - rect.left) / rect.width) * 100;
+      const y = ((e.clientY - rect.top) / rect.height) * 100;
+      card.style.setProperty("--mx", `${x.toFixed(1)}%`);
+      card.style.setProperty("--my", `${y.toFixed(1)}%`);
+    });
 
-    touchBtn.addEventListener("click", () => {
-      const isPlaying = card.classList.toggle("is-playing");
-      touchBtn.textContent = isPlaying ? "Durdur" : "Oynat";
+    card.addEventListener("pointerleave", () => {
+      card.style.removeProperty("--mx");
+      card.style.removeProperty("--my");
     });
   });
 }

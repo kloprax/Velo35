@@ -13,6 +13,25 @@ const TOKEN_STORAGE_KEY = "velo35_jwt_token";
 // Giriş yapmış aktif kullanıcının bilgilerini tutar ({ id, fullName, email, role })
 let currentUser = null;
 
+// Rota optimizasyon ve Leaflet harita durumu
+const CORRIDOR_COLORS = {
+  North: "#2563EB",
+  South: "#EA580C",
+  Central: "#334155",
+  East: "#059669",
+  West: "#7C3AED"
+};
+const KONAK_HUB_COORDS = [38.4192, 27.1287];
+
+let allRoutes = [];
+let selectedRouteId = null;
+let routeFilter = "all";
+let showAllActiveOnMap = false;
+let selectedDispatchCorridors = new Set();
+let routeMap = null;
+let routeLayerGroup = null;
+let stopMarkersByShipmentId = new Map();
+
 /* --------------------------------------------------------------------------
    1. YARDIMCI FONKSİYONLAR (ENUM ÇEVİRİ, TARİH, PARA, GÜVENLİK, BİLDİRİM)
    -------------------------------------------------------------------------- */
@@ -348,13 +367,19 @@ function enterDashboard(user) {
   document.getElementById("login-section").classList.add("hidden");
   document.getElementById("dashboard-section").classList.remove("hidden");
 
-  // Sadece Admin rolüne özel alanları aç/kapat
+  // Sadece Admin rolüne özel alanları aç/kapat (rota planlama ileride personele de açılabilir)
+  const canPlanRoutes = isAdmin;
   document.getElementById("admin-tab-btn").classList.toggle("hidden", !isAdmin);
+  document.getElementById("admin-ai-tab-btn")?.classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-add-vehicle-card").classList.toggle("hidden", !isAdmin);
+  document.getElementById("route-planner-card")?.classList.toggle("hidden", !canPlanRoutes);
+  document.getElementById("purge-completed-shipments-btn")?.classList.toggle("hidden", !isAdmin);
+  document.getElementById("purge-all-shipments-btn")?.classList.toggle("hidden", !isAdmin);
 
   // İlk açılışta tüm temel verileri yükle
   loadKpiSummary();
   loadShipments();
+  loadPendingOverview();
   loadRoutes();
   loadFleet();
   if (isAdmin) {
@@ -388,7 +413,11 @@ function initTabs() {
 
       // İlgili sekmeye geçildiğinde güncel veriyi tazele
       if (target === "shipments") loadShipments();
-      if (target === "routes") loadRoutes();
+      if (target === "routes") {
+        loadPendingOverview();
+        loadRoutes();
+        refreshRouteMapLayout();
+      }
       if (target === "fleet") loadFleet();
       if (target === "admin" && currentUser?.role === "Admin") {
         loadContactRequests();
@@ -422,6 +451,8 @@ function initShipmentControls() {
   const statusSelect = document.getElementById("filter-status");
   const corridorSelect = document.getElementById("filter-corridor");
   const refreshBtn = document.getElementById("refresh-shipments-btn");
+  const purgeCompletedBtn = document.getElementById("purge-completed-shipments-btn");
+  const purgeAllBtn = document.getElementById("purge-all-shipments-btn");
 
   if (statusSelect) statusSelect.addEventListener("change", loadShipments);
   if (corridorSelect) corridorSelect.addEventListener("change", loadShipments);
@@ -429,6 +460,43 @@ function initShipmentControls() {
     loadKpiSummary();
     loadShipments();
   });
+
+  async function runBulkPurge(scope, confirmMessage, triggerBtn) {
+    if (!window.confirm(confirmMessage)) return;
+    const originalText = triggerBtn.textContent;
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "Siliniyor...";
+    try {
+      const res = await authFetch(`/api/shipments?scope=${scope}`, { method: "DELETE" });
+      showToast(res.message || "Kargolar temizlendi.", "success");
+      loadKpiSummary();
+      loadShipments();
+      loadPendingOverview();
+      loadRoutes();
+      loadFleet();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = originalText;
+    }
+  }
+
+  purgeCompletedBtn?.addEventListener("click", () =>
+    runBulkPurge(
+      "completed",
+      "Teslim edilmiş ve iptal edilmiş tüm kargo kayıtları kalıcı olarak silinsin mi?",
+      purgeCompletedBtn
+    )
+  );
+
+  purgeAllBtn?.addEventListener("click", () =>
+    runBulkPurge(
+      "all",
+      "Sistemdeki TÜM kargolar, hareket geçmişleri ve dağıtım seferleri kalıcı olarak silinecek, araçlar müsait duruma alınacak. Onaylıyor musunuz?",
+      purgeAllBtn
+    )
+  );
 }
 
 // GET /api/shipments?status=&corridor=
@@ -454,6 +522,7 @@ async function loadShipments() {
     }
 
     tbody.innerHTML = "";
+    const isAdmin = currentUser?.role === "Admin";
     shipments.forEach((shipment) => {
       const tr = document.createElement("tr");
 
@@ -501,7 +570,10 @@ async function loadShipments() {
               <option value="Cancelled" ${shipment.status === "Cancelled" ? "selected" : ""}>İptal Edildi</option>
             </select>
             <input type="text" class="form-input mono row-pin-input hidden" placeholder="Teslimat PIN (4 hane)" maxlength="6">
-            <button type="button" class="btn btn-primary btn-sm row-update-btn">Güncelle</button>
+            <div class="row-control-btns">
+              <button type="button" class="btn btn-primary btn-sm row-update-btn">Güncelle</button>
+              ${isAdmin ? `<button type="button" class="btn btn-danger-ghost btn-sm row-delete-btn" aria-label="${escapeHtml(shipment.trackingCode)} kargosunu sil">Sil</button>` : ""}
+            </div>
           </div>
         </td>
       `;
@@ -544,6 +616,29 @@ async function loadShipments() {
         }
       });
 
+      // DELETE /api/shipments/{id} (Sadece Admin)
+      const deleteBtn = tr.querySelector(".row-delete-btn");
+      if (deleteBtn) {
+        deleteBtn.addEventListener("click", async () => {
+          if (!window.confirm(`${shipment.trackingCode} takip kodlu gönderi kalıcı olarak silinsin mi?`)) return;
+          deleteBtn.disabled = true;
+          deleteBtn.textContent = "...";
+          try {
+            const res = await authFetch(`/api/shipments/${shipment.id}`, { method: "DELETE" });
+            showToast(res.message || "Gönderi silindi.", "success");
+            loadKpiSummary();
+            loadShipments();
+            loadPendingOverview();
+            loadRoutes();
+            loadFleet();
+          } catch (err) {
+            showToast(err.message, "error");
+            deleteBtn.disabled = false;
+            deleteBtn.textContent = "Sil";
+          }
+        });
+      }
+
       tbody.appendChild(tr);
     });
   } catch (err) {
@@ -552,24 +647,515 @@ async function loadShipments() {
 }
 
 /* --------------------------------------------------------------------------
-   7. SEKME 2: ROTALAR & SEFERLER (POST /api/routes, GET, PATCH complete)
+   7. SEKME 2: ROTALAR & SEFERLER (ORS + GEMINI OPTİMİZASYON & LEAFLET HARİTA)
    -------------------------------------------------------------------------- */
+function getCorridorColor(corridor) {
+  return CORRIDOR_COLORS[corridor] || "#18181B";
+}
+
+function ensureRouteMap() {
+  const container = document.getElementById("route-map");
+  if (!container) return null;
+
+  if (typeof window.L === "undefined") {
+    container.innerHTML = `<div style="display:flex; align-items:center; justify-content:center; height:100%; padding:20px; text-align:center; color:var(--text-muted); font-size:0.86rem;">Harita kütüphanesi (Leaflet) yüklenemedi. İnternet bağlantınızı kontrol edin; rota listesi aşağıda aktif olarak çalışmaktadır.</div>`;
+    return null;
+  }
+
+  if (!routeMap) {
+    routeMap = window.L.map(container, {
+      center: KONAK_HUB_COORDS,
+      zoom: 11,
+      zoomControl: true
+    });
+
+    window.L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      attribution: "&copy; OpenStreetMap",
+      maxZoom: 19
+    }).addTo(routeMap);
+
+    routeLayerGroup = window.L.layerGroup().addTo(routeMap);
+  }
+
+  return routeMap;
+}
+
+function refreshRouteMapLayout() {
+  setTimeout(() => {
+    const map = ensureRouteMap();
+    if (!map) return;
+    map.invalidateSize();
+    renderCurrentMapView();
+  }, 80);
+}
+
+function buildGoogleMapsUrl(route) {
+  const stops = route?.stops || [];
+  if (stops.length === 0) return "";
+
+  const origin = `${KONAK_HUB_COORDS[0]},${KONAK_HUB_COORDS[1]}`;
+  const last = stops[stops.length - 1];
+  const destination = `${last.latitude},${last.longitude}`;
+  const waypoints = stops.slice(0, -1).map((s) => `${s.latitude},${s.longitude}`);
+
+  const params = new URLSearchParams({
+    api: "1",
+    origin,
+    destination,
+    travelmode: "driving"
+  });
+  if (waypoints.length > 0) {
+    params.set("waypoints", waypoints.join("|"));
+  }
+  return `https://www.google.com/maps/dir/?${params.toString()}`;
+}
+
+function createHubIcon() {
+  return window.L.divIcon({
+    className: "",
+    html: `<div class="velo-map-hub">HUB · KONAK</div>`,
+    iconSize: [96, 26],
+    iconAnchor: [48, 13]
+  });
+}
+
+function createStopIcon(sequence, color, isDelivered) {
+  const bg = isDelivered ? "#15803D" : color;
+  const label = isDelivered ? "✓" : String(sequence);
+  return window.L.divIcon({
+    className: "",
+    html: `<div class="velo-map-pin" style="background:${bg};">${label}</div>`,
+    iconSize: [28, 28],
+    iconAnchor: [14, 14],
+    popupAnchor: [0, -14]
+  });
+}
+
+function renderCurrentMapView() {
+  const map = ensureRouteMap();
+  if (!map || !routeLayerGroup) return;
+
+  routeLayerGroup.clearLayers();
+  stopMarkersByShipmentId.clear();
+
+  const titleEl = document.getElementById("map-route-title");
+  const metaEl = document.getElementById("map-route-meta");
+  const gmapsLink = document.getElementById("map-gmaps-link");
+  const briefBox = document.getElementById("map-ai-brief");
+  const briefText = document.getElementById("map-ai-brief-text");
+  const providerBadge = document.getElementById("map-provider-badge");
+  const showAllBtn = document.getElementById("map-show-all-btn");
+
+  if (showAllBtn) {
+    showAllBtn.textContent = showAllActiveOnMap ? "Seçili Rotaya Odaklan" : "Tüm Aktif Rotalar";
+  }
+
+  // Konak Hub işaretçisi her zaman görünür
+  const hubMarker = window.L.marker(KONAK_HUB_COORDS, { icon: createHubIcon() })
+    .bindPopup(`<strong>Velo35 Konak Merkez Hub</strong><br>Sabah dağıtım çıkış noktası`);
+  routeLayerGroup.addLayer(hubMarker);
+
+  const bounds = [KONAK_HUB_COORDS];
+
+  if (showAllActiveOnMap) {
+    const activeRoutes = allRoutes.filter((r) => !r.isCompleted);
+    const routesToDraw = activeRoutes.length > 0 ? activeRoutes : allRoutes.slice(0, 5);
+
+    if (routesToDraw.length === 0) {
+      titleEl.textContent = "Aktif sefer bulunmuyor";
+      metaEl.textContent = "Sabah dağıtımını başlattığında tüm koridor rotaları burada görünür.";
+      gmapsLink?.classList.add("hidden");
+      briefBox?.classList.add("hidden");
+      map.setView(KONAK_HUB_COORDS, 11);
+      return;
+    }
+
+    routesToDraw.forEach((route) => {
+      const color = getCorridorColor(route.corridor);
+      const path = Array.isArray(route.routePath) && route.routePath.length > 1
+        ? route.routePath
+        : [KONAK_HUB_COORDS, ...(route.stops || []).map((s) => [s.latitude, s.longitude])];
+
+      const polyline = window.L.polyline(path, { color, weight: 4.5, opacity: 0.88 });
+      polyline.bindTooltip(`${route.dispatchCode} · ${formatCorridor(route.corridor)} (${route.vehiclePlate})`);
+      routeLayerGroup.addLayer(polyline);
+      path.forEach((pt) => bounds.push(pt));
+
+      (route.stops || []).forEach((stop) => {
+        const pt = [stop.latitude, stop.longitude];
+        const marker = window.L.marker(pt, {
+          icon: createStopIcon(stop.sequence, color, stop.status === "Delivered")
+        }).bindPopup(`
+          <div style="min-width:190px; font-family:Inter,sans-serif;">
+            <strong>${stop.sequence}. Durak · ${escapeHtml(stop.trackingCode)}</strong><br>
+            <span style="color:#525252;">${escapeHtml(route.dispatchCode)} (${escapeHtml(formatCorridor(route.corridor))})</span><br>
+            <span>${escapeHtml(stop.recipientName)} — ${escapeHtml(stop.district)}</span><br>
+            <small>${escapeHtml(stop.streetAddress || "Adres belirtilmedi")}</small>
+          </div>
+        `);
+        routeLayerGroup.addLayer(marker);
+        bounds.push(pt);
+      });
+    });
+
+    titleEl.textContent = `Tüm Aktif Seferler (${routesToDraw.length} araç)`;
+    const totalKm = routesToDraw.reduce((sum, r) => sum + Number(r.totalDistanceKm || 0), 0);
+    const totalStops = routesToDraw.reduce((sum, r) => sum + Number(r.shipmentCount || 0), 0);
+    metaEl.textContent = `Toplam ${totalStops} durak · ${totalKm.toFixed(1)} km · Koridor renkleriyle gösteriliyor`;
+    gmapsLink?.classList.add("hidden");
+    briefBox?.classList.add("hidden");
+
+    if (bounds.length > 1) {
+      map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    }
+    return;
+  }
+
+  const route = allRoutes.find((r) => r.id === selectedRouteId) || allRoutes[0] || null;
+  if (!route) {
+    titleEl.textContent = "Henüz seçili sefer yok";
+    metaEl.textContent = "Haritada görmek için yeni sabah dağıtımı başlatın.";
+    gmapsLink?.classList.add("hidden");
+    briefBox?.classList.add("hidden");
+    renderCourierManifest(null);
+    map.setView(KONAK_HUB_COORDS, 11);
+    return;
+  }
+
+  selectedRouteId = route.id;
+  const color = getCorridorColor(route.corridor);
+  const path = Array.isArray(route.routePath) && route.routePath.length > 1
+    ? route.routePath
+    : [KONAK_HUB_COORDS, ...(route.stops || []).map((s) => [s.latitude, s.longitude])];
+
+  // Çift katmanlı rota çizgisi (alt gölge + üst canlı koridor rengi)
+  routeLayerGroup.addLayer(window.L.polyline(path, { color: "#FFFFFF", weight: 7.5, opacity: 0.72 }));
+  routeLayerGroup.addLayer(window.L.polyline(path, { color, weight: 4.5, opacity: 0.96 }));
+  path.forEach((pt) => bounds.push(pt));
+
+  (route.stops || []).forEach((stop) => {
+    const pt = [stop.latitude, stop.longitude];
+    const legInfo = stop.legDistanceKm != null
+      ? `<br><small>Önceki noktadan: ${Number(stop.legDistanceKm).toFixed(1)} km · ~${stop.legDurationMinutes ?? 0} dk</small>`
+      : "";
+    const marker = window.L.marker(pt, {
+      icon: createStopIcon(stop.sequence, color, stop.status === "Delivered")
+    }).bindPopup(`
+      <div style="min-width:205px; font-family:Inter,sans-serif; line-height:1.45;">
+        <strong>${stop.sequence}. Durak · ${escapeHtml(stop.trackingCode)}</strong><br>
+        <span>${escapeHtml(stop.recipientName)}</span><br>
+        <small>${escapeHtml(stop.district)} — ${escapeHtml(stop.streetAddress || "Adres belirtilmedi")}</small><br>
+        <small>PIN: <strong>${escapeHtml(stop.deliveryPin || "----")}</strong> · ${stop.weightKg} kg · ${escapeHtml(formatStatus(stop.status))}</small>
+        ${legInfo}
+      </div>
+    `);
+    routeLayerGroup.addLayer(marker);
+    stopMarkersByShipmentId.set(stop.shipmentId, marker);
+    bounds.push(pt);
+  });
+
+  titleEl.textContent = `${route.dispatchCode} · ${formatCorridor(route.corridor)} Koridoru · ${route.vehiclePlate}`;
+  metaEl.textContent = `${route.vehicleModel} (${formatVehicleType(route.vehicleType)}) · ${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk · ${route.totalWeightKg ?? 0} kg`;
+
+  if (gmapsLink) {
+    const gmapsUrl = buildGoogleMapsUrl(route);
+    if (gmapsUrl) {
+      gmapsLink.href = gmapsUrl;
+      gmapsLink.classList.remove("hidden");
+    } else {
+      gmapsLink.classList.add("hidden");
+    }
+  }
+
+  if (briefBox && briefText) {
+    if (route.aiDispatchBrief) {
+      briefText.textContent = route.aiDispatchBrief;
+      if (providerBadge) providerBadge.textContent = route.optimizationProvider || "OpenRouteService";
+      briefBox.classList.remove("hidden");
+    } else {
+      briefBox.classList.add("hidden");
+    }
+  }
+
+  renderCourierManifest(route);
+
+  if (bounds.length > 1) {
+    map.fitBounds(bounds, { padding: [38, 38], maxZoom: 14 });
+  } else {
+    map.setView(KONAK_HUB_COORDS, 12);
+  }
+}
+
+function renderCourierManifest(route) {
+  const listEl = document.getElementById("courier-stops-list");
+  const titleEl = document.getElementById("manifest-title");
+  const progressEl = document.getElementById("manifest-progress");
+  if (!listEl) return;
+
+  if (!route || !Array.isArray(route.stops) || route.stops.length === 0) {
+    if (titleEl) titleEl.textContent = "Durak Listesi";
+    if (progressEl) progressEl.textContent = "0 / 0";
+    listEl.innerHTML = `<li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat PIN kodları burada görünür.</li>`;
+    return;
+  }
+
+  const color = getCorridorColor(route.corridor);
+  const deliveredCount = route.stops.filter((s) => s.status === "Delivered").length;
+  if (titleEl) titleEl.textContent = `${route.dispatchCode} · ${route.vehiclePlate}`;
+  if (progressEl) progressEl.textContent = `${deliveredCount} / ${route.stops.length} Teslim`;
+
+  listEl.innerHTML = "";
+  route.stops.forEach((stop) => {
+    const isDelivered = stop.status === "Delivered";
+    const flags = [];
+    if (stop.isExpress) flags.push("Ekspres");
+    if (stop.isFragile) flags.push("Kırılacak");
+    if (stop.isColdChain) flags.push("Soğuk Zincir");
+    if (stop.airCargoDestinationCode) flags.push(`ADB→${stop.airCargoDestinationCode}`);
+
+    const li = document.createElement("li");
+    li.className = `courier-stop-item${isDelivered ? " is-delivered" : ""}`;
+    li.innerHTML = `
+      <div class="courier-stop-top">
+        <div style="display:flex; align-items:center; gap:8px;">
+          <span class="courier-stop-num" style="background:${isDelivered ? "#15803D" : color};">${stop.sequence}</span>
+          <strong class="mono" style="font-size:0.86rem;">${escapeHtml(stop.trackingCode)}</strong>
+        </div>
+        <span class="badge ${statusBadgeClass(stop.status)}">${escapeHtml(formatStatus(stop.status))}</span>
+      </div>
+
+      <div style="font-weight:600; font-size:0.88rem;">
+        ${escapeHtml(stop.recipientName)}
+        ${stop.recipientPhone ? `<a href="tel:${escapeHtml(stop.recipientPhone)}" class="mono" style="margin-left:6px; font-size:0.78rem; color:var(--text-muted); text-decoration:underline;">${escapeHtml(stop.recipientPhone)}</a>` : ""}
+      </div>
+
+      <div class="courier-stop-address">
+        <strong>${escapeHtml(stop.district)}</strong> — ${escapeHtml(stop.streetAddress || "Adres belirtilmedi")}
+      </div>
+
+      <div class="courier-stop-meta mono">
+        <span>${escapeHtml(formatPackageType(stop.packageType))} · ${stop.weightKg} kg</span>
+        ${stop.legDistanceKm != null ? `<span>· +${Number(stop.legDistanceKm).toFixed(1)} km (${stop.legDurationMinutes ?? 0} dk)</span>` : ""}
+        <span>· ${stop.geocodeSource === "OpenRouteService" ? "Tam Konum" : "İlçe Merkezi"}</span>
+      </div>
+
+      ${flags.length ? `<div style="display:flex; flex-wrap:wrap; gap:4px;">${flags.map((f) => `<span class="badge">${escapeHtml(f)}</span>`).join("")}</div>` : ""}
+      ${stop.aiOperationNote ? `<div class="courier-stop-note">${escapeHtml(stop.aiOperationNote)}</div>` : ""}
+
+      <div class="courier-stop-actions">
+        <span class="mono" style="font-size:0.78rem; color:var(--text-muted);">PIN: <strong>${escapeHtml(stop.deliveryPin || "----")}</strong></span>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button type="button" class="btn btn-ghost btn-sm focus-stop-btn">Haritada gör</button>
+          ${!isDelivered ? `<button type="button" class="btn btn-primary btn-sm deliver-stop-btn">Teslim edildi</button>` : ""}
+        </div>
+      </div>
+    `;
+
+    const focusBtn = li.querySelector(".focus-stop-btn");
+    focusBtn?.addEventListener("click", () => {
+      if (showAllActiveOnMap) {
+        showAllActiveOnMap = false;
+        renderCurrentMapView();
+      }
+      const map = ensureRouteMap();
+      const marker = stopMarkersByShipmentId.get(stop.shipmentId);
+      if (map && marker) {
+        map.setView([stop.latitude, stop.longitude], 14, { animate: true });
+        marker.openPopup();
+      }
+    });
+
+    const deliverBtn = li.querySelector(".deliver-stop-btn");
+    deliverBtn?.addEventListener("click", async () => {
+      deliverBtn.disabled = true;
+      deliverBtn.textContent = "Kaydediliyor...";
+      try {
+        const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            newStatus: "Delivered",
+            description: `${route.dispatchCode} seferinde ${stop.sequence}. durakta teslim edildi.`,
+            deliveryPin: stop.deliveryPin || null
+          })
+        });
+        showToast(res.message || `${stop.trackingCode} teslim edildi.`, "success");
+        loadKpiSummary();
+        loadShipments();
+        await loadRoutes();
+      } catch (err) {
+        showToast(err.message, "error");
+        deliverBtn.disabled = false;
+        deliverBtn.textContent = "Teslim edildi";
+      }
+    });
+
+    listEl.appendChild(li);
+  });
+}
+
+// GET /api/routes/pending-overview
+async function loadPendingOverview() {
+  const grid = document.getElementById("pending-corridors-grid");
+  const badge = document.getElementById("pending-summary-badge");
+  const allBtn = document.getElementById("morning-dispatch-all-btn");
+  const selBtn = document.getElementById("morning-dispatch-selected-btn");
+  if (!grid) return;
+
+  try {
+    const overview = await authFetch("/api/routes/pending-overview");
+    if (badge) {
+      badge.textContent = `${overview.totalPendingShipments} bekleyen kargo (${overview.totalPendingWeightKg} kg) · ${overview.availableVehicleCount}/${overview.totalVehicleCount} müsait araç`;
+    }
+
+    // Bekleyen kargosu kalmayan koridorları seçimden temizle
+    const activeSet = new Set((overview.corridors || []).filter((c) => c.pendingCount > 0).map((c) => c.corridor));
+    selectedDispatchCorridors = new Set([...selectedDispatchCorridors].filter((c) => activeSet.has(c)));
+
+    grid.innerHTML = "";
+    (overview.corridors || []).forEach((c) => {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = `corridor-dispatch-chip${selectedDispatchCorridors.has(c.corridor) ? " is-selected" : ""}`;
+      btn.disabled = c.pendingCount === 0;
+
+      const tags = [];
+      if (c.expressCount > 0) tags.push(`${c.expressCount} Ekspres`);
+      if (c.coldChainCount > 0) tags.push(`${c.coldChainCount} Soğuk`);
+      if (c.palletCount > 0) tags.push(`${c.palletCount} Palet`);
+
+      btn.innerHTML = `
+        <div class="corridor-chip-top">
+          <span class="corridor-chip-name">
+            <span class="corridor-dot" style="background:${getCorridorColor(c.corridor)};"></span>
+            <span>${escapeHtml(c.label)}</span>
+          </span>
+          <span class="badge mono">${c.pendingCount} kargo</span>
+        </div>
+        <div class="corridor-chip-meta mono">${c.totalWeightKg} kg · ${c.districts.length > 0 ? escapeHtml(c.districts.slice(0, 2).join(", ")) : "Bekleyen yok"}</div>
+        ${tags.length ? `<div class="corridor-chip-tags">${tags.map((t) => `<span class="badge">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
+      `;
+
+      btn.addEventListener("click", () => {
+        if (selectedDispatchCorridors.has(c.corridor)) {
+          selectedDispatchCorridors.delete(c.corridor);
+          btn.classList.remove("is-selected");
+        } else {
+          selectedDispatchCorridors.add(c.corridor);
+          btn.classList.add("is-selected");
+        }
+        updateSelectedDispatchButton();
+      });
+
+      grid.appendChild(btn);
+    });
+
+    if (allBtn) allBtn.disabled = overview.totalPendingShipments === 0 || overview.availableVehicleCount === 0;
+    if (selBtn) updateSelectedDispatchButton();
+  } catch (err) {
+    if (badge) badge.textContent = "Bekleyen yük özeti alınamadı";
+    grid.innerHTML = `<p style="grid-column:1 / -1; color:var(--error-text); font-size:0.86rem;">${escapeHtml(err.message)}</p>`;
+  }
+}
+
+function updateSelectedDispatchButton() {
+  const selBtn = document.getElementById("morning-dispatch-selected-btn");
+  if (!selBtn) return;
+  const count = selectedDispatchCorridors.size;
+  selBtn.disabled = count === 0;
+  selBtn.textContent = count > 0 ? `Seçili Koridorları Başlat (${count})` : "Seçili Koridorları Başlat";
+}
+
 function initRouteControls() {
   const form = document.getElementById("create-route-form");
   const select = document.getElementById("route-corridor-select");
   const submitBtn = document.getElementById("create-route-btn");
   const refreshBtn = document.getElementById("refresh-routes-btn");
+  const refreshSecondaryBtn = document.getElementById("refresh-routes-secondary-btn");
+  const dispatchAllBtn = document.getElementById("morning-dispatch-all-btn");
+  const dispatchSelectedBtn = document.getElementById("morning-dispatch-selected-btn");
+  const showAllBtn = document.getElementById("map-show-all-btn");
+  const filterWrap = document.getElementById("route-filter-pills");
 
-  if (refreshBtn) refreshBtn.addEventListener("click", loadRoutes);
+  const reloadAll = () => {
+    loadKpiSummary();
+    loadPendingOverview();
+    loadRoutes();
+    loadShipments();
+    loadFleet();
+  };
+
+  refreshBtn?.addEventListener("click", reloadAll);
+  refreshSecondaryBtn?.addEventListener("click", reloadAll);
+
+  showAllBtn?.addEventListener("click", () => {
+    showAllActiveOnMap = !showAllActiveOnMap;
+    renderCurrentMapView();
+  });
+
+  filterWrap?.addEventListener("click", (e) => {
+    const pill = e.target.closest(".filter-pill");
+    if (!pill) return;
+    filterWrap.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("is-active"));
+    pill.classList.add("is-active");
+    routeFilter = pill.getAttribute("data-route-filter") || "all";
+    renderRouteCards();
+  });
+
+  async function runMorningDispatch(corridorsList, triggerBtn) {
+    const originalText = triggerBtn.textContent;
+    triggerBtn.disabled = true;
+    triggerBtn.textContent = "ORS + AI optimize ediliyor...";
+
+    try {
+      const res = await authFetch("/api/routes/morning-dispatch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          corridors: corridorsList && corridorsList.length > 0 ? corridorsList : null,
+          includeAiBrief: true
+        })
+      });
+
+      showToast(res.message || "Sabah dağıtımı optimize edildi!", "success");
+      selectedDispatchCorridors.clear();
+      if (Array.isArray(res.routes) && res.routes.length > 0) {
+        selectedRouteId = res.routes[0].id;
+        showAllActiveOnMap = res.routes.length > 1;
+      }
+
+      loadKpiSummary();
+      loadPendingOverview();
+      await loadRoutes();
+      loadShipments();
+      loadFleet();
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = originalText;
+      updateSelectedDispatchButton();
+    }
+  }
+
+  dispatchAllBtn?.addEventListener("click", () => runMorningDispatch(null, dispatchAllBtn));
+  dispatchSelectedBtn?.addEventListener("click", () => {
+    if (selectedDispatchCorridors.size === 0) {
+      showToast("Önce yukarıdan en az bir koridor seçin.", "error");
+      return;
+    }
+    runMorningDispatch([...selectedDispatchCorridors], dispatchSelectedBtn);
+  });
+
   if (!form) return;
 
-  // Seçilen koridordaki bekleyen kargolara tek tıkla araç atayıp sefer başlatır
+  // Tek koridor hızlı rota başlatma (POST /api/routes)
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     const corridor = select.value;
 
     submitBtn.disabled = true;
-    submitBtn.textContent = "Oluşturuluyor...";
+    submitBtn.textContent = "Optimize ediliyor...";
 
     try {
       const route = await authFetch("/api/routes", {
@@ -579,15 +1165,19 @@ function initRouteControls() {
       });
 
       showToast(`${route.dispatchCode} seferi ${route.vehicle.licensePlate} ile başlatıldı!`, "success");
+      selectedRouteId = route.id;
+      showAllActiveOnMap = false;
+
       loadKpiSummary();
-      loadRoutes();
+      loadPendingOverview();
+      await loadRoutes();
       loadShipments();
       loadFleet();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
       submitBtn.disabled = false;
-      submitBtn.textContent = "Sefer başlat";
+      submitBtn.textContent = "Tek koridor başlat";
     }
   });
 }
@@ -599,73 +1189,119 @@ async function loadRoutes() {
 
   try {
     const routes = await authFetch("/api/routes");
+    allRoutes = Array.isArray(routes) ? routes : [];
 
-    if (!Array.isArray(routes) || routes.length === 0) {
-      grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--text-muted);">Henüz oluşturulmuş bir dağıtım seferi bulunmuyor.</div>`;
-      return;
+    if (allRoutes.length > 0 && !allRoutes.some((r) => r.id === selectedRouteId)) {
+      const firstActive = allRoutes.find((r) => !r.isCompleted);
+      selectedRouteId = (firstActive || allRoutes[0]).id;
     }
 
-    grid.innerHTML = "";
-    routes.forEach((route) => {
-      const card = document.createElement("article");
-      card.className = "route-card";
-
-      const stopsHtml = (route.stops || []).map((stop) => `
-        <li class="route-stop-row">
-          <span class="mono">${escapeHtml(stop.trackingCode)} · ${escapeHtml(stop.district)}</span>
-          <span class="badge ${statusBadgeClass(stop.status)}">${escapeHtml(formatStatus(stop.status))}</span>
-        </li>
-      `).join("");
-
-      card.innerHTML = `
-        <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
-          <div>
-            <h3 class="mono" style="font-size:1.02rem;">${escapeHtml(route.dispatchCode)}</h3>
-            <p style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(formatDate(route.createdAt))}</p>
-          </div>
-          <span class="badge ${route.isCompleted ? "badge-success" : "badge-dark"}">
-            ${route.isCompleted ? "Tamamlandı" : "Aktif Sefer"}
-          </span>
-        </div>
-
-        <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.84rem;">
-          <span class="badge">${escapeHtml(formatCorridor(route.corridor))} Koridoru</span>
-          <span class="badge mono">${escapeHtml(route.vehiclePlate)} (${escapeHtml(route.vehicleModel)})</span>
-          <span class="badge mono">${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk</span>
-        </div>
-
-        <ul class="route-stops">
-          ${stopsHtml || `<li style="color:var(--text-muted);">Durak bilgisi yok</li>`}
-        </ul>
-
-        ${!route.isCompleted ? `<button type="button" class="btn btn-primary btn-sm complete-route-btn">Seferi Tamamla</button>` : ""}
-      `;
-
-      // PATCH /api/routes/{id}/complete
-      const completeBtn = card.querySelector(".complete-route-btn");
-      if (completeBtn) {
-        completeBtn.addEventListener("click", async () => {
-          completeBtn.disabled = true;
-          completeBtn.textContent = "Tamamlanıyor...";
-          try {
-            const res = await authFetch(`/api/routes/${route.id}/complete`, { method: "PATCH" });
-            showToast(res.message || "Sefer tamamlandı.", "success");
-            loadKpiSummary();
-            loadRoutes();
-            loadFleet();
-          } catch (err) {
-            showToast(err.message, "error");
-            completeBtn.disabled = false;
-            completeBtn.textContent = "Seferi Tamamla";
-          }
-        });
-      }
-
-      grid.appendChild(card);
-    });
+    renderRouteCards();
+    renderCurrentMapView();
   } catch (err) {
     grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--error-text);">${escapeHtml(err.message)}</div>`;
   }
+}
+
+function renderRouteCards() {
+  const grid = document.getElementById("routes-grid");
+  if (!grid) return;
+
+  const filtered = allRoutes.filter((r) => {
+    if (routeFilter === "active") return !r.isCompleted;
+    if (routeFilter === "all") return true;
+    return r.corridor === routeFilter;
+  });
+
+  if (filtered.length === 0) {
+    grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--text-muted);">Bu filtreye uygun dağıtım seferi bulunmuyor.</div>`;
+    return;
+  }
+
+  grid.innerHTML = "";
+  filtered.forEach((route) => {
+    const card = document.createElement("article");
+    const isSelected = route.id === selectedRouteId && !showAllActiveOnMap;
+    card.className = `route-card${isSelected ? " is-selected" : ""}`;
+
+    const color = getCorridorColor(route.corridor);
+    const stopsHtml = (route.stops || []).map((stop) => `
+      <li class="route-stop-row">
+        <span class="mono">${stop.sequence}. ${escapeHtml(stop.trackingCode)} · ${escapeHtml(stop.district)}</span>
+        <span class="badge ${statusBadgeClass(stop.status)}">${escapeHtml(formatStatus(stop.status))}</span>
+      </li>
+    `).join("");
+
+    card.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+        <div>
+          <h3 class="mono" style="font-size:1.02rem;">${escapeHtml(route.dispatchCode)}</h3>
+          <p style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">${escapeHtml(formatDate(route.createdAt))}</p>
+        </div>
+        <span class="badge ${route.isCompleted ? "badge-success" : "badge-dark"}">
+          ${route.isCompleted ? "Tamamlandı" : "Aktif Sefer"}
+        </span>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.84rem;">
+        <span class="badge" style="display:inline-flex; align-items:center; gap:6px;">
+          <span class="corridor-dot" style="background:${color};"></span>
+          ${escapeHtml(formatCorridor(route.corridor))} Koridoru
+        </span>
+        <span class="badge mono">${escapeHtml(route.vehiclePlate)} (${escapeHtml(route.vehicleModel)})</span>
+        <span class="badge mono">${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk</span>
+        <span class="badge mono">${route.deliveredCount ?? 0}/${route.shipmentCount ?? 0} Teslim</span>
+      </div>
+
+      <ul class="route-stops">
+        ${stopsHtml || `<li style="color:var(--text-muted);">Durak bilgisi yok</li>`}
+      </ul>
+
+      <div class="route-card-actions">
+        <button type="button" class="btn btn-secondary btn-sm show-on-map-btn">Haritada Göster</button>
+        ${!route.isCompleted ? `<button type="button" class="btn btn-primary btn-sm complete-route-btn">Seferi Tamamla</button>` : ""}
+      </div>
+    `;
+
+    const focusRoute = () => {
+      selectedRouteId = route.id;
+      showAllActiveOnMap = false;
+      renderRouteCards();
+      renderCurrentMapView();
+      document.getElementById("route-map")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    };
+
+    card.addEventListener("click", (e) => {
+      if (e.target.closest("button")) return;
+      focusRoute();
+    });
+
+    card.querySelector(".show-on-map-btn")?.addEventListener("click", focusRoute);
+
+    // PATCH /api/routes/{id}/complete
+    const completeBtn = card.querySelector(".complete-route-btn");
+    if (completeBtn) {
+      completeBtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        completeBtn.disabled = true;
+        completeBtn.textContent = "Tamamlanıyor...";
+        try {
+          const res = await authFetch(`/api/routes/${route.id}/complete`, { method: "PATCH" });
+          showToast(res.message || "Sefer tamamlandı.", "success");
+          loadKpiSummary();
+          loadPendingOverview();
+          await loadRoutes();
+          loadFleet();
+        } catch (err) {
+          showToast(err.message, "error");
+          completeBtn.disabled = false;
+          completeBtn.textContent = "Seferi Tamamla";
+        }
+      });
+    }
+
+    grid.appendChild(card);
+  });
 }
 
 /* --------------------------------------------------------------------------
@@ -901,7 +1537,450 @@ async function loadStaff() {
 }
 
 /* --------------------------------------------------------------------------
-   10. SAYFA BAŞLATICI
+   10. SEKME 5: YAPAY ZEKA TEST PANELİ (SADECE ADMİN — POST /api/shipments/ai/admin-test)
+   -------------------------------------------------------------------------- */
+function initAdminAiTest() {
+  const form = document.getElementById("admin-ai-form");
+  const composerBox = document.getElementById("admin-ai-composer-box");
+  const textarea = document.getElementById("admin-ai-prompt-input");
+  const saveCheckbox = document.getElementById("admin-ai-save-checkbox");
+  const submitBtn = document.getElementById("admin-ai-submit-btn");
+
+  const imageUploadBtn = document.getElementById("admin-image-upload-btn");
+  const imageInput = document.getElementById("admin-ai-image-input");
+  const imagePreviews = document.getElementById("admin-ai-image-previews");
+  const audioUploadBtn = document.getElementById("admin-audio-upload-btn");
+  const audioInput = document.getElementById("admin-ai-audio-input");
+  const audioPreview = document.getElementById("admin-ai-audio-preview");
+  const audioNameEl = document.getElementById("admin-ai-audio-name");
+  const audioSizeEl = document.getElementById("admin-ai-audio-size");
+  const audioPlayer = document.getElementById("admin-ai-audio-player");
+  const audioRemoveBtn = document.getElementById("admin-ai-audio-remove-btn");
+  const mediaHintEl = document.getElementById("admin-ai-media-hint");
+  const summaryBox = document.getElementById("admin-ai-summary");
+  const summaryText = document.getElementById("admin-ai-summary-text");
+  const jsonBox = document.getElementById("admin-ai-json-box");
+  const jsonPre = document.getElementById("admin-ai-json-pre");
+
+  const micBtn = document.getElementById("admin-mic-btn");
+  const micLabel = document.getElementById("admin-mic-btn-label");
+  const recBar = document.getElementById("admin-ai-recording-bar");
+  const recTimer = document.getElementById("admin-rec-timer");
+  const recStopBtn = document.getElementById("admin-rec-stop-btn");
+  const recCancelBtn = document.getElementById("admin-rec-cancel-btn");
+  const transcribingBar = document.getElementById("admin-ai-transcribing-bar");
+
+  if (!form || !textarea) return;
+
+  const MAX_IMAGES = 3;
+  const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+  const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
+  const IMAGE_EXTS = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".heic", ".heif"]);
+  const AUDIO_EXTS = new Set([".webm", ".ogg", ".oga", ".opus", ".m4a", ".mp4", ".mp3", ".wav", ".aac", ".flac"]);
+
+  let selectedImages = [];
+  let selectedAudio = null;
+  let isTranscribing = false;
+  let mediaRecorder = null;
+  let activeStream = null;
+  let chunks = [];
+  let timerInterval = null;
+  let elapsedSec = 0;
+  let cancelRequested = false;
+
+  const extOf = (name) => {
+    const dot = (name || "").lastIndexOf(".");
+    return dot >= 0 ? name.slice(dot).toLowerCase() : "";
+  };
+  const fmtSize = (b) => b < 1024 ? `${b || 0} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`;
+  const isImageFile = (f) => (f.type && f.type.startsWith("image/")) || IMAGE_EXTS.has(extOf(f.name));
+  const isAudioFile = (f) => (f.type && f.type.startsWith("audio/")) || AUDIO_EXTS.has(extOf(f.name));
+  const isRecording = () => Boolean(mediaRecorder && mediaRecorder.state === "recording");
+
+  function syncSubmitLabel() {
+    if (submitBtn.disabled) return;
+    submitBtn.textContent = saveCheckbox?.checked ? "Test gönderisi oluştur" : "Sadece analiz et (önizle)";
+  }
+  saveCheckbox?.addEventListener("change", syncSubmitLabel);
+
+  function updateMediaHint() {
+    if (!mediaHintEl) return;
+    const parts = [];
+    if (selectedImages.length > 0) parts.push(`${selectedImages.length}/${MAX_IMAGES} görsel`);
+    if (selectedAudio) parts.push("1 ses");
+    mediaHintEl.textContent = parts.length > 0 ? parts.join(" · ") : "Sürükle-bırak · Ctrl+V";
+  }
+
+  function renderImages() {
+    if (!imagePreviews) return;
+    imagePreviews.innerHTML = "";
+    if (selectedImages.length === 0) {
+      imagePreviews.classList.add("hidden");
+      updateMediaHint();
+      return;
+    }
+    selectedImages.forEach((item, index) => {
+      const chip = document.createElement("div");
+      chip.className = "ai-image-chip";
+      chip.innerHTML = `
+        <img class="ai-image-thumb" src="${item.url}" alt="${escapeHtml(item.file.name)}">
+        <div class="ai-image-info">
+          <span class="ai-image-name" title="${escapeHtml(item.file.name)}">${escapeHtml(item.file.name)}</span>
+          <span class="ai-image-size mono">${fmtSize(item.file.size)}</span>
+        </div>
+        <button type="button" class="ai-media-remove" aria-label="Görseli kaldır">×</button>
+      `;
+      chip.querySelector(".ai-media-remove")?.addEventListener("click", () => {
+        URL.revokeObjectURL(item.url);
+        selectedImages.splice(index, 1);
+        renderImages();
+      });
+      imagePreviews.appendChild(chip);
+    });
+    imagePreviews.classList.remove("hidden");
+    updateMediaHint();
+  }
+
+  function addImages(fileList) {
+    for (const file of Array.from(fileList || [])) {
+      if (selectedImages.length >= MAX_IMAGES) {
+        showToast(`En fazla ${MAX_IMAGES} görsel ekleyebilirsiniz.`, "error");
+        break;
+      }
+      if (!isImageFile(file) || file.size === 0 || file.size > MAX_IMAGE_BYTES) {
+        showToast(`Görsel eklenemedi: ${file.name}`, "error");
+        continue;
+      }
+      selectedImages.push({ file, url: URL.createObjectURL(file) });
+    }
+    renderImages();
+  }
+
+  function setAudio(file) {
+    if (!file) {
+      if (selectedAudio) {
+        URL.revokeObjectURL(selectedAudio.url);
+        selectedAudio = null;
+      }
+      if (audioPlayer) {
+        audioPlayer.pause();
+        audioPlayer.removeAttribute("src");
+        audioPlayer.load();
+      }
+      audioPreview?.classList.add("hidden");
+      updateMediaHint();
+      return;
+    }
+    if (!isAudioFile(file) || file.size === 0 || file.size > MAX_AUDIO_BYTES) {
+      showToast(`Ses dosyası eklenemedi: ${file.name}`, "error");
+      return;
+    }
+    if (selectedAudio) URL.revokeObjectURL(selectedAudio.url);
+    const url = URL.createObjectURL(file);
+    selectedAudio = { file, url };
+    if (audioNameEl) audioNameEl.textContent = file.name;
+    if (audioSizeEl) audioSizeEl.textContent = fmtSize(file.size);
+    if (audioPlayer) audioPlayer.src = url;
+    audioPreview?.classList.remove("hidden");
+    updateMediaHint();
+  }
+
+  function clearMedia() {
+    selectedImages.forEach((i) => URL.revokeObjectURL(i.url));
+    selectedImages = [];
+    renderImages();
+    setAudio(null);
+  }
+
+  imageUploadBtn?.addEventListener("click", () => imageInput?.click());
+  imageInput?.addEventListener("change", () => {
+    addImages(imageInput.files);
+    imageInput.value = "";
+  });
+
+  audioUploadBtn?.addEventListener("click", () => audioInput?.click());
+  audioInput?.addEventListener("change", () => {
+    const file = audioInput.files?.[0];
+    if (file) setAudio(file);
+    audioInput.value = "";
+  });
+  audioRemoveBtn?.addEventListener("click", () => setAudio(null));
+
+  if (composerBox) {
+    let dragDepth = 0;
+    composerBox.addEventListener("dragenter", (e) => {
+      if (e.dataTransfer?.types?.includes("Files")) {
+        e.preventDefault();
+        dragDepth++;
+        composerBox.classList.add("is-dragover");
+      }
+    });
+    composerBox.addEventListener("dragover", (e) => {
+      if (e.dataTransfer?.types?.includes("Files")) e.preventDefault();
+    });
+    composerBox.addEventListener("dragleave", () => {
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) composerBox.classList.remove("is-dragover");
+    });
+    composerBox.addEventListener("drop", (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      composerBox.classList.remove("is-dragover");
+      const files = Array.from(e.dataTransfer?.files || []);
+      const imgs = files.filter(isImageFile);
+      const aud = files.find(isAudioFile);
+      if (imgs.length) addImages(imgs);
+      if (aud) setAudio(aud);
+    });
+  }
+
+  textarea.addEventListener("paste", (e) => {
+    const pasted = Array.from(e.clipboardData?.items || [])
+      .filter((item) => item.kind === "file" && item.type.startsWith("image/"))
+      .map((item) => item.getAsFile())
+      .filter(Boolean);
+    if (pasted.length > 0) {
+      e.preventDefault();
+      addImages(pasted);
+      showToast("Panodaki görsel eklendi.");
+    }
+  });
+
+  document.querySelectorAll(".admin-quick-sample").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      textarea.value = btn.getAttribute("data-sample") || "";
+      textarea.focus();
+    });
+  });
+
+  function releaseMic() {
+    if (timerInterval) {
+      clearInterval(timerInterval);
+      timerInterval = null;
+    }
+    if (activeStream) {
+      activeStream.getTracks().forEach((t) => t.stop());
+      activeStream = null;
+    }
+    mediaRecorder = null;
+    micBtn?.classList.remove("is-listening");
+    micBtn?.setAttribute("aria-pressed", "false");
+    if (micLabel) micLabel.textContent = "Ses kaydet";
+    recBar?.classList.add("hidden");
+  }
+
+  async function transcribeRecording(file) {
+    isTranscribing = true;
+    submitBtn.disabled = true;
+    if (micBtn) micBtn.disabled = true;
+    transcribingBar?.classList.remove("hidden");
+    try {
+      const fd = new FormData();
+      fd.append("audio", file, file.name);
+      const data = await authFetch("/api/shipments/ai/transcribe", { method: "POST", body: fd }, false);
+      if (data?.text) {
+        const prev = textarea.value.trim();
+        textarea.value = prev ? `${prev} ${data.text}` : data.text;
+        showToast("Ses kaydı metne çevrildi.", "success");
+      } else {
+        setAudio(file);
+        showToast("Metin boş döndü; ses dosyası doğrudan eklendi.");
+      }
+    } catch (err) {
+      setAudio(file);
+      showToast(`${err.message} Ses dosyası eklendi.`, "error");
+    } finally {
+      isTranscribing = false;
+      transcribingBar?.classList.add("hidden");
+      if (micBtn) micBtn.disabled = false;
+      submitBtn.disabled = false;
+      syncSubmitLabel();
+    }
+  }
+
+  micBtn?.addEventListener("click", async () => {
+    if (isRecording()) {
+      cancelRequested = false;
+      mediaRecorder.stop();
+      return;
+    }
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === "undefined") {
+      showToast("Tarayıcınız canlı ses kaydını desteklemiyor.", "error");
+      return;
+    }
+    try {
+      activeStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus", "audio/mp4"]
+        .find((m) => MediaRecorder.isTypeSupported?.(m)) || "";
+      mediaRecorder = mimeType ? new MediaRecorder(activeStream, { mimeType }) : new MediaRecorder(activeStream);
+      chunks = [];
+      cancelRequested = false;
+      elapsedSec = 0;
+      if (recTimer) recTimer.textContent = "00:00";
+
+      mediaRecorder.addEventListener("dataavailable", (e) => {
+        if (e.data?.size > 0) chunks.push(e.data);
+      });
+      mediaRecorder.addEventListener("stop", async () => {
+        const cancelled = cancelRequested;
+        const mime = mediaRecorder?.mimeType || mimeType || "audio/webm";
+        const recorded = chunks;
+        chunks = [];
+        releaseMic();
+        if (cancelled) return;
+        const blob = new Blob(recorded, { type: mime });
+        if (blob.size < 400) {
+          showToast("Ses kaydı çok kısa.", "error");
+          return;
+        }
+        const ext = mime.includes("ogg") ? "ogg" : mime.includes("mp4") ? "m4a" : "webm";
+        await transcribeRecording(new File([blob], `voice-recording.${ext}`, { type: mime }));
+      });
+
+      mediaRecorder.start(250);
+      micBtn.classList.add("is-listening");
+      micBtn.setAttribute("aria-pressed", "true");
+      if (micLabel) micLabel.textContent = "Kaydı bitir";
+      recBar?.classList.remove("hidden");
+      timerInterval = setInterval(() => {
+        elapsedSec++;
+        const mm = String(Math.floor(elapsedSec / 60)).padStart(2, "0");
+        const ss = String(elapsedSec % 60).padStart(2, "0");
+        if (recTimer) recTimer.textContent = `${mm}:${ss}`;
+      }, 1000);
+    } catch {
+      releaseMic();
+      showToast("Mikrofon başlatılamadı.", "error");
+    }
+  });
+
+  recStopBtn?.addEventListener("click", () => {
+    if (isRecording()) {
+      cancelRequested = false;
+      mediaRecorder.stop();
+    }
+  });
+  recCancelBtn?.addEventListener("click", () => {
+    if (isRecording()) {
+      cancelRequested = true;
+      mediaRecorder.stop();
+    }
+  });
+
+  function renderAdminLabel(data, saved) {
+    const modeBadge = document.getElementById("admin-lbl-mode-badge");
+    if (modeBadge) {
+      modeBadge.textContent = saved ? "Kaydedildi" : "Önizleme";
+      modeBadge.className = `badge mono ${saved ? "badge-success" : "badge-warn"}`;
+    }
+    document.getElementById("admin-lbl-tracking").textContent = data.trackingCode || "—";
+    document.getElementById("admin-lbl-pin").textContent = data.deliveryPin || "----";
+    document.getElementById("admin-lbl-sender").textContent = data.senderName || "—";
+    document.getElementById("admin-lbl-sender-phone").textContent = data.senderPhone || "—";
+    document.getElementById("admin-lbl-receiver").textContent = data.recipientName || "—";
+    document.getElementById("admin-lbl-receiver-phone").textContent = data.recipientPhone || "—";
+    document.getElementById("admin-lbl-district").textContent = data.airCargoDestinationCode
+      ? `${data.district} → ${data.airCargoDestinationCode}`
+      : (data.district || "—");
+    document.getElementById("admin-lbl-corridor").textContent = formatCorridor(data.corridor);
+    document.getElementById("admin-lbl-address").textContent = data.streetAddress || "—";
+    document.getElementById("admin-lbl-specs").textContent = `${data.contentDescription || "Test"} · ${formatPackageType(data.packageType)} · ${data.weightKg} kg`;
+    document.getElementById("admin-lbl-eta").textContent = formatDate(data.estimatedDeliveryAt);
+    document.getElementById("admin-lbl-price").textContent = formatCurrency(data.fee);
+
+    const tagsWrap = document.getElementById("admin-lbl-tags");
+    tagsWrap.innerHTML = "";
+    const tags = [];
+    if (data.isFragile) tags.push("KIRILACAK");
+    if (data.isExpress) tags.push("EKSPRES");
+    if (data.isColdChain) tags.push("SOĞUK ZİNCİR");
+    if (data.airCargoDestinationCode) tags.push(`ADB → ${data.airCargoDestinationCode}`);
+    if (tags.length > 0) {
+      tags.forEach((t) => {
+        const span = document.createElement("span");
+        span.className = "label-tag";
+        span.textContent = t;
+        tagsWrap.appendChild(span);
+      });
+      tagsWrap.classList.remove("hidden");
+    } else {
+      tagsWrap.classList.add("hidden");
+    }
+
+    const warnBox = document.getElementById("admin-lbl-ai-warn");
+    if (data.aiCustomerWarning) {
+      warnBox.textContent = `AI Uyarısı: ${data.aiCustomerWarning}`;
+      warnBox.classList.remove("hidden");
+    } else {
+      warnBox.classList.add("hidden");
+    }
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    if (isRecording() || isTranscribing) {
+      showToast("Önce ses kaydının bitmesini bekleyin.", "error");
+      return;
+    }
+
+    const text = textarea.value.trim();
+    const hasMedia = selectedImages.length > 0 || selectedAudio !== null;
+    if (!text && !hasMedia) {
+      showToast("Test için kısa bir metin, görsel veya ses girin.", "error");
+      textarea.focus();
+      return;
+    }
+
+    const saveToDatabase = Boolean(saveCheckbox?.checked);
+    const fd = new FormData();
+    if (text) fd.append("text", text);
+    fd.append("saveToDatabase", String(saveToDatabase));
+    selectedImages.forEach((item) => fd.append("images", item.file, item.file.name));
+    if (selectedAudio) fd.append("audio", selectedAudio.file, selectedAudio.file.name);
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Test analiz ediliyor...";
+
+    try {
+      const res = await authFetch("/api/shipments/ai/admin-test", {
+        method: "POST",
+        body: fd
+      });
+
+      renderAdminLabel(res.shipment, res.saved);
+      if (summaryBox && summaryText) {
+        if (res.shipment?.transcribedSummary) {
+          summaryText.textContent = res.shipment.transcribedSummary;
+          summaryBox.classList.remove("hidden");
+        } else {
+          summaryBox.classList.add("hidden");
+        }
+      }
+      if (jsonBox && jsonPre) {
+        jsonPre.textContent = JSON.stringify(res.rawAnalysis, null, 2);
+        jsonBox.classList.remove("hidden");
+      }
+      if (hasMedia) clearMedia();
+
+      if (res.saved) {
+        showToast(`Test gönderisi kaydedildi: ${res.shipment.trackingCode}`, "success");
+        loadKpiSummary();
+        loadShipments();
+        loadPendingOverview();
+      } else {
+        showToast("Önizleme tamamlandı (veritabanına kaydedilmedi).", "success");
+      }
+    } catch (err) {
+      showToast(err.message, "error");
+    } finally {
+      submitBtn.disabled = false;
+      syncSubmitLabel();
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   11. SAYFA BAŞLATICI
    -------------------------------------------------------------------------- */
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
@@ -911,5 +1990,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initRouteControls();
   initFleetControls();
   initAdminControls();
+  initAdminAiTest();
   checkSessionOnLoad();
 });

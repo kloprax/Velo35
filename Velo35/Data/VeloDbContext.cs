@@ -126,6 +126,9 @@ public class VeloDbContext : DbContext
             entity.Property(r => r.EstimatedDurationMinutes).HasColumnName("TahminiSureDakika");
             entity.Property(r => r.IsCompleted).HasColumnName("TamamlandiMi");
             entity.Property(r => r.CreatedAt).HasColumnName("OlusturmaTarihi");
+            entity.Property(r => r.RouteGeometryJson).HasColumnName("RouteGeometryJson");
+            entity.Property(r => r.AiDispatchBrief).HasColumnName("AiDispatchBrief");
+            entity.Property(r => r.OptimizationProvider).HasColumnName("OptimizationProvider");
             entity.Property(r => r.VehicleId).HasColumnName("AracId");
             entity.Property(r => r.CreatedByUserId).HasColumnName("OlusturanKullaniciId");
 
@@ -171,6 +174,12 @@ public class VeloDbContext : DbContext
             entity.Property(s => s.RawAiInput).HasColumnName("HamAiMetni");
             entity.Property(s => s.AiCustomerWarning).HasColumnName("AiMusteriUyarisi");
             entity.Property(s => s.AiOperationNote).HasColumnName("AiOperasyonNotu");
+            entity.Property(s => s.GeocodedLatitude).HasColumnName("GeocodedLatitude");
+            entity.Property(s => s.GeocodedLongitude).HasColumnName("GeocodedLongitude");
+            entity.Property(s => s.GeocodeSource).HasColumnName("GeocodeSource");
+            entity.Property(s => s.RouteStopOrder).HasColumnName("RouteStopOrder");
+            entity.Property(s => s.LegDistanceKm).HasColumnName("LegDistanceKm");
+            entity.Property(s => s.LegDurationMinutes).HasColumnName("LegDurationMinutes");
             entity.Property(s => s.DistrictId).HasColumnName("IlceId");
             entity.Property(s => s.DeliveryRouteId).HasColumnName("DagitimRotasiId");
 

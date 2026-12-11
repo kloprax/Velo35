@@ -12,7 +12,10 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261211a">
+  <link rel="stylesheet" href="css/style.css?v=20261211i">
+
+  <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
 </head>
 <body class="panel-body">
 
@@ -159,6 +162,7 @@
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="fleet">Filo</button>
           <!-- Sadece Admin rolündeki kullanıcılara görünür -->
           <button type="button" class="tab-btn hidden" id="admin-tab-btn" role="tab" aria-selected="false" data-tab="admin">Talepler &amp; Personel</button>
+          <button type="button" class="tab-btn hidden" id="admin-ai-tab-btn" role="tab" aria-selected="false" data-tab="ai-test">Yapay Zeka Test</button>
         </div>
 
         <!-- ================================================================
@@ -188,7 +192,11 @@
               </select>
             </div>
 
-            <button type="button" class="btn btn-secondary btn-sm" id="refresh-shipments-btn">Yenile</button>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="purge-completed-shipments-btn">Tamamlananları temizle</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="purge-all-shipments-btn">Tümünü sil</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="refresh-shipments-btn">Yenile</button>
+            </div>
           </div>
 
           <div class="table-responsive">
@@ -213,25 +221,109 @@
         </div>
 
         <!-- ================================================================
-             SEKME 2: ROTALAR & SEFERLER (Koridor Seçip Otomatik Sefer Başlat)
+             SEKME 2: ROTALAR & SEFERLER (ORS + Gemini Optimizasyon & Dağıtıcı Haritası)
              ================================================================ -->
         <div class="tab-panel hidden" id="tab-routes" role="tabpanel">
-          <div class="card" style="margin-bottom:24px;">
-            <h2 style="font-size:1.1rem; margin-bottom:6px;">Otomatik Rota &amp; Araç Ata</h2>
-            <p style="font-size:0.88rem; color:var(--text-body); margin-bottom:16px;">Seçtiğin koridordaki bekleyen kargoları ağırlık, palet ve soğuk zincir profiline göre en uygun müsait araca atayıp seferi başlatır.</p>
+          <!-- Admin Sabah Dağıtım Optimizasyon Konsolu (İleride personele de açılabilir) -->
+          <div class="card route-planner-card hidden" id="route-planner-card">
+            <div class="route-planner-head">
+              <div>
+                <span class="section-eyebrow" style="margin-bottom:8px;">OpenRouteService + Velo AI</span>
+                <h2 style="font-size:1.18rem; margin-bottom:4px;">Sabah Dağıtım Optimizasyonu</h2>
+                <p style="font-size:0.88rem; color:var(--text-body);">
+                  Bekleyen gönderileri koridor bazında ayırır, açık adresleri koordinatlar, en uygun müsait araçlara atar ve dağıtıcılar için gerçek yol rotası ile yükleme brifingi oluşturur.
+                </p>
+              </div>
+              <div class="route-planner-status" id="ors-status-pill">
+                <span class="badge mono" id="pending-summary-badge">Bekleyen yükler yükleniyor...</span>
+              </div>
+            </div>
 
-            <form id="create-route-form" class="toolbar-group">
-              <label for="route-corridor-select" class="sr-only">Koridor Seç</label>
-              <select id="route-corridor-select" class="form-select" required>
-                <option value="Central">Merkez Koridoru</option>
-                <option value="North">Kuzey Koridoru</option>
-                <option value="East">Doğu Koridoru</option>
-                <option value="South">Güney Koridoru</option>
-                <option value="West">Batı Koridoru</option>
-              </select>
-              <button type="submit" class="btn btn-primary" id="create-route-btn">Sefer başlat</button>
-              <button type="button" class="btn btn-secondary btn-sm" id="refresh-routes-btn">Listeyi yenile</button>
-            </form>
+            <!-- Koridor bazlı bekleyen yük kartları (tıklanarak seçilebilir) -->
+            <div class="pending-corridors-grid" id="pending-corridors-grid" aria-label="Koridor Bazlı Bekleyen Kargolar"></div>
+
+            <!-- Tek tıkla sabah dağıtımı + tek koridor hızlı atama -->
+            <div class="route-planner-actions">
+              <div class="toolbar-group">
+                <button type="button" class="btn btn-primary" id="morning-dispatch-all-btn">
+                  Sabah Dağıtımını Optimize Et (Tüm Koridorlar)
+                </button>
+                <button type="button" class="btn btn-secondary" id="morning-dispatch-selected-btn">
+                  Seçili Koridorları Başlat
+                </button>
+                <button type="button" class="btn btn-ghost btn-sm" id="refresh-routes-btn">Yenile</button>
+              </div>
+
+              <form id="create-route-form" class="toolbar-group route-single-form">
+                <label for="route-corridor-select" class="sr-only">Tek Koridor Seç</label>
+                <select id="route-corridor-select" class="form-select" required>
+                  <option value="North">Kuzey Koridoru</option>
+                  <option value="South">Güney Koridoru</option>
+                  <option value="Central">Merkez Koridoru</option>
+                  <option value="East">Doğu Koridoru</option>
+                  <option value="West">Batı Koridoru</option>
+                </select>
+                <button type="submit" class="btn btn-secondary btn-sm" id="create-route-btn">Tek koridor başlat</button>
+              </form>
+            </div>
+          </div>
+
+          <!-- Canlı Harita + Dağıtıcı Durak Listesi (Admin ve Dağıtıcı Personel ortak görünüm) -->
+          <div class="route-workspace">
+            <div class="card route-map-card">
+              <div class="route-map-header">
+                <div>
+                  <p class="kpi-label" style="margin-bottom:3px;">Dağıtıcı Rota Haritası</p>
+                  <h3 class="mono" id="map-route-title" style="font-size:1.02rem;">Henüz seçili sefer yok</h3>
+                  <p id="map-route-meta" style="font-size:0.82rem; color:var(--text-muted); margin-top:2px;">Haritada görmek için aşağıdan bir sefer seçin veya yeni sabah dağıtımı başlatın.</p>
+                </div>
+                <div class="route-map-controls">
+                  <button type="button" class="btn btn-secondary btn-sm" id="map-show-all-btn">Tüm Aktif Rotalar</button>
+                  <a href="#" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm hidden" id="map-gmaps-link">
+                    Google Haritalar'da Aç
+                  </a>
+                </div>
+              </div>
+
+              <div class="route-map-canvas" id="route-map" aria-label="İzmir Dağıtım Rotası Haritası"></div>
+
+              <!-- Gemini + ORS Kurye Sefer Brifingi -->
+              <div class="route-ai-brief hidden" id="map-ai-brief">
+                <div class="route-ai-brief-head">
+                  <span class="mono">Velo AI Sefer Brifingi</span>
+                  <span class="badge mono" id="map-provider-badge">OpenRouteService</span>
+                </div>
+                <p id="map-ai-brief-text"></p>
+              </div>
+            </div>
+
+            <!-- Seçili Seferin Dağıtıcı Durak Manifestosu -->
+            <aside class="card courier-manifest-card" aria-label="Dağıtıcı Durak Sırası">
+              <div class="courier-manifest-head">
+                <div>
+                  <p class="kpi-label" style="margin-bottom:3px;">Dağıtıcı Teslimat Sırası</p>
+                  <h3 id="manifest-title" style="font-size:1rem;">Durak Listesi</h3>
+                </div>
+                <span class="badge mono" id="manifest-progress">0 / 0</span>
+              </div>
+              <ol class="courier-stops-list" id="courier-stops-list">
+                <li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat PIN kodları burada görünür.</li>
+              </ol>
+            </aside>
+          </div>
+
+          <!-- Sefer Filtreleri -->
+          <div class="panel-toolbar" style="margin-top:24px;">
+            <div class="filter-pills" id="route-filter-pills" role="group" aria-label="Sefer Filtreleri">
+              <button type="button" class="filter-pill is-active" data-route-filter="all">Tümü</button>
+              <button type="button" class="filter-pill" data-route-filter="active">Aktif Seferler</button>
+              <button type="button" class="filter-pill" data-route-filter="North">Kuzey</button>
+              <button type="button" class="filter-pill" data-route-filter="South">Güney</button>
+              <button type="button" class="filter-pill" data-route-filter="Central">Merkez</button>
+              <button type="button" class="filter-pill" data-route-filter="East">Doğu</button>
+              <button type="button" class="filter-pill" data-route-filter="West">Batı</button>
+            </div>
+            <button type="button" class="btn btn-secondary btn-sm" id="refresh-routes-secondary-btn">Listeyi yenile</button>
           </div>
 
           <!-- Aktif ve Geçmiş Sefer Kartları -->
@@ -379,6 +471,214 @@
           </div>
         </div>
 
+        <!-- ================================================================
+             SEKME 5: YAPAY ZEKA TEST (Sadece Admin — Kısıtlamasız AI Gönderi)
+             ================================================================ -->
+        <div class="tab-panel hidden" id="tab-ai-test" role="tabpanel">
+          <div class="card admin-ai-banner">
+            <div>
+              <span class="section-eyebrow" style="margin-bottom:6px;">Admin Test Modu · Kısıtlamalar Kapalı</span>
+              <h2 style="font-size:1.18rem; margin-bottom:4px;">Yapay Zeka Test Paneli</h2>
+              <p style="font-size:0.86rem; color:var(--text-body);">
+                Bu alan yalnızca <strong>Admin</strong> yetkisine açıktır ve ayrı bir esnek sistem talimatıyla çalışır. Telefon, soyad, açık adres veya somut içerik doğrulamasına takılmadan hızlı test kargoları (metin, görsel veya ses ile) üretebilir, istersen yalnızca analiz önizlemesi alabilirsin.
+              </p>
+            </div>
+            <label class="admin-ai-save-toggle">
+              <input type="checkbox" id="admin-ai-save-checkbox" checked>
+              <span>Veritabanına kaydet</span>
+            </label>
+          </div>
+
+          <div class="ai-grid">
+            <div class="ai-composer-card">
+              <form id="admin-ai-form" novalidate>
+                <div class="form-group">
+                  <label for="admin-ai-prompt-input" class="form-label">Test Gönderi Talimatı</label>
+                  <div class="ai-composer-box" id="admin-ai-composer-box">
+                    <textarea id="admin-ai-prompt-input"
+                              class="ai-textarea"
+                              placeholder="Kısa test metni yaz, görsel bırak veya ses kaydet... (Örn: Karşıyaka Bostanlı 2 kg koli / Torbalı soğuk zincir test)"></textarea>
+
+                    <div class="ai-status-bar ai-recording-bar hidden" id="admin-ai-recording-bar" role="status" aria-live="polite">
+                      <span class="rec-indicator">
+                        <span class="rec-dot" aria-hidden="true"></span>
+                        <span>Kaydediliyor</span>
+                        <span class="mono" id="admin-rec-timer">00:00</span>
+                      </span>
+                      <div class="rec-actions">
+                        <button type="button" class="btn btn-primary btn-sm" id="admin-rec-stop-btn">Bitir ve yaz</button>
+                        <button type="button" class="btn btn-ghost btn-sm" id="admin-rec-cancel-btn">İptal</button>
+                      </div>
+                    </div>
+
+                    <div class="ai-status-bar hidden" id="admin-ai-transcribing-bar" role="status" aria-live="polite">
+                      <span class="ai-spinner" aria-hidden="true"></span>
+                      <span>Ses kaydı Velo AI ile metne çevriliyor...</span>
+                    </div>
+
+                    <div class="ai-image-previews hidden" id="admin-ai-image-previews" aria-label="Eklenen test görselleri"></div>
+
+                    <div class="ai-audio-preview hidden" id="admin-ai-audio-preview">
+                      <div class="ai-audio-meta">
+                        <span class="ai-audio-name" id="admin-ai-audio-name">voice-recording.webm</span>
+                        <span class="mono ai-audio-size" id="admin-ai-audio-size"></span>
+                      </div>
+                      <div class="ai-audio-controls-row">
+                        <audio id="admin-ai-audio-player" controls preload="metadata"></audio>
+                        <button type="button" class="ai-media-remove" id="admin-ai-audio-remove-btn" aria-label="Ses kaydını kaldır">×</button>
+                      </div>
+                    </div>
+
+                    <div class="ai-media-toolbar">
+                      <input type="file" id="admin-ai-image-input" class="sr-only" accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif" multiple>
+                      <input type="file" id="admin-ai-audio-input" class="sr-only" accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac">
+
+                      <div class="ai-media-btns">
+                        <button type="button" id="admin-image-upload-btn" class="media-tool-btn">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                            <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                            <polyline points="21 15 16 10 5 21"></polyline>
+                          </svg>
+                          <span>Görsel ekle</span>
+                        </button>
+                        <button type="button" id="admin-mic-btn" class="media-tool-btn mic-tool-btn" aria-pressed="false">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                            <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                            <line x1="12" y1="19" x2="12" y2="23"></line>
+                            <line x1="8" y1="23" x2="16" y2="23"></line>
+                          </svg>
+                          <span id="admin-mic-btn-label">Ses kaydet</span>
+                        </button>
+                        <button type="button" id="admin-audio-upload-btn" class="media-tool-btn">
+                          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2 10v3"></path>
+                            <path d="M6 6v11"></path>
+                            <path d="M10 3v18"></path>
+                            <path d="M14 8v7"></path>
+                            <path d="M18 5v13"></path>
+                            <path d="M22 10v3"></path>
+                          </svg>
+                          <span>Ses dosyası</span>
+                        </button>
+                      </div>
+
+                      <span class="ai-media-hint mono" id="admin-ai-media-hint">Sürükle-bırak · Ctrl+V</span>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="ai-actions">
+                  <div class="ai-sample-chips">
+                    <button type="button" class="btn btn-secondary btn-sm admin-quick-sample" data-sample="Karşıyaka Bostanlı 2 kg koli test">Kuzey (Kısa)</button>
+                    <button type="button" class="btn btn-secondary btn-sm admin-quick-sample" data-sample="Gaziemir Akçay Caddesi 5 kg acil soğuk zincir test">Güney (Soğuk)</button>
+                    <button type="button" class="btn btn-secondary btn-sm admin-quick-sample" data-sample="Bornova Özkanlar 40 kg palet test">Doğu (Palet)</button>
+                    <button type="button" class="btn btn-secondary btn-sm admin-quick-sample" data-sample="Urla İskele 3 kg kırılacak test">Batı (Kırılacak)</button>
+                    <button type="button" class="btn btn-secondary btn-sm admin-quick-sample" data-sample="İstanbul hava kargo acil 1 kg test">ADB Hava</button>
+                  </div>
+
+                  <button type="submit" class="btn btn-primary" id="admin-ai-submit-btn">
+                    Test gönderisi oluştur
+                  </button>
+                </div>
+              </form>
+
+              <div class="ai-detected-summary hidden" id="admin-ai-summary" aria-live="polite">
+                <span class="ai-detected-label mono">Velo AI Özeti</span>
+                <p id="admin-ai-summary-text"></p>
+              </div>
+
+              <details class="admin-ai-json-box hidden" id="admin-ai-json-box">
+                <summary class="mono">Ham Gemini JSON Çıktısını Göster</summary>
+                <pre class="mono" id="admin-ai-json-pre"></pre>
+              </details>
+            </div>
+
+            <aside class="shipping-label" aria-label="Test Termal Etiketi">
+              <div class="label-header">
+                <div class="label-brand">
+                  <span>velo35</span>
+                  <span class="mono" style="font-size:0.74rem; color:#737373;">/ TEST ETİKETİ</span>
+                </div>
+                <span class="badge mono" id="admin-lbl-mode-badge">Hazır</span>
+              </div>
+
+              <div class="label-codes">
+                <div>
+                  <p class="label-key">Takip Kodu</p>
+                  <p class="label-tracking" id="admin-lbl-tracking">VL-00000</p>
+                </div>
+                <div class="label-pin-box">
+                  PIN: <span id="admin-lbl-pin">----</span>
+                </div>
+              </div>
+
+              <div class="label-barcode" aria-hidden="true"></div>
+
+              <div class="label-row">
+                <div>
+                  <p class="label-key">Gönderici</p>
+                  <p class="label-val" id="admin-lbl-sender">—</p>
+                </div>
+                <div>
+                  <p class="label-key">Alıcı</p>
+                  <p class="label-val" id="admin-lbl-receiver">—</p>
+                </div>
+              </div>
+
+              <div class="label-row">
+                <div>
+                  <p class="label-key">Gönderici Tel</p>
+                  <p class="label-val mono" id="admin-lbl-sender-phone">—</p>
+                </div>
+                <div>
+                  <p class="label-key">Alıcı Tel</p>
+                  <p class="label-val mono" id="admin-lbl-receiver-phone">—</p>
+                </div>
+              </div>
+
+              <div class="label-row">
+                <div>
+                  <p class="label-key">Varış Noktası</p>
+                  <p class="label-val" id="admin-lbl-district">—</p>
+                </div>
+                <div>
+                  <p class="label-key">Koridor</p>
+                  <p class="label-val mono" id="admin-lbl-corridor">—</p>
+                </div>
+              </div>
+
+              <div class="label-row-full">
+                <p class="label-key">Açık Adres</p>
+                <p class="label-val" id="admin-lbl-address">Kısa bir test cümlesi çalıştırdığında çıktı burada görünür.</p>
+              </div>
+
+              <div class="label-row">
+                <div>
+                  <p class="label-key">İçerik / Paket</p>
+                  <p class="label-val mono" id="admin-lbl-specs">—</p>
+                </div>
+                <div>
+                  <p class="label-key">Tahmini Teslimat</p>
+                  <p class="label-val mono" id="admin-lbl-eta">—</p>
+                </div>
+              </div>
+
+              <div class="label-tags hidden" id="admin-lbl-tags"></div>
+              <div class="label-ai-warn hidden" id="admin-lbl-ai-warn"></div>
+
+              <div class="label-footer">
+                <div>
+                  <p class="label-key">Toplam Ücret</p>
+                  <p class="label-price" id="admin-lbl-price">0,00 ₺</p>
+                </div>
+                <span class="mono" style="font-size:0.74rem; color:#737373;">ADMIN SANDBOX</span>
+              </div>
+            </aside>
+          </div>
+        </div>
+
       </section>
     </div>
   </main>
@@ -386,7 +686,10 @@
   <!-- Bildirim Kutuları (Toast) -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
+  <!-- Leaflet Harita JS -->
+  <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
+
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261211a" defer></script>
+  <script src="js/panel.js?v=20261211i" defer></script>
 </body>
 </html>

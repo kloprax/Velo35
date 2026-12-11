@@ -6,23 +6,26 @@ public record MediaAttachment(byte[] Data, string MimeType, string? FileName = n
 
 public class AiShipmentAnalysisResult
 {
-    public string SenderName { get; set; } = "Bireysel Gönderici";
+    public string? SenderName { get; set; }
     public string? SenderPhone { get; set; }
-    public string RecipientName { get; set; } = string.Empty;
+    public string? RecipientName { get; set; }
     public string? RecipientPhone { get; set; }
-    public string DistrictName { get; set; } = "Konak";
-    public string StreetAddress { get; set; } = string.Empty;
-    public string ContentDescription { get; set; } = string.Empty;
-    public string PackageType { get; set; } = "Box"; // Envelope, Box, Pallet
-    public double WeightKg { get; set; } = 1.0;
-    public double VolumetricWeight { get; set; } = 1.0;
-    public bool IsFragile { get; set; }
-    public bool IsExpress { get; set; }
-    public bool IsColdChain { get; set; }
+    public string? DistrictName { get; set; }
+    public string? StreetAddress { get; set; }
+    public string? ContentDescription { get; set; }
+    public string? PackageType { get; set; } // Envelope, Box, Pallet
+    public double? WeightKg { get; set; }
+    public double? VolumetricWeight { get; set; }
+    public bool? IsFragile { get; set; }
+    public bool? IsExpress { get; set; }
+    public bool? IsColdChain { get; set; }
     public string? AirCargoDestinationCode { get; set; } // e.g., IST, ESB, AYT
     public string? AiCustomerWarning { get; set; }       // Insurance / packaging warning
     public string? AiOperationNote { get; set; }         // Courier / missing-info note
     public string? TranscribedSummary { get; set; }      // Short Turkish summary extracted from image/audio input
+    public string? AssistantReply { get; set; }          // Polite contextual Turkish request when required fields are missing
+    public bool? IsSuspiciousOrFake { get; set; }        // True when public input appears to be gibberish, spam, or fabricated
+    public List<string>? InvalidFields { get; set; }     // Field keys rejected as fake/unrealistic (senderName, senderPhone, recipientName, recipientPhone, district, streetAddress, contentDescription)
 }
 
 public record UpdateStatusRequest(

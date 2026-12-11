@@ -31,6 +31,14 @@ public class ShipmentOrder
     public string? AiCustomerWarning { get; set; }
     public string? AiOperationNote { get; set; }
 
+    // Geocoding & optimized delivery stop metadata
+    public double? GeocodedLatitude { get; set; }
+    public double? GeocodedLongitude { get; set; }
+    public string? GeocodeSource { get; set; }
+    public int? RouteStopOrder { get; set; }
+    public double? LegDistanceKm { get; set; }
+    public int? LegDurationMinutes { get; set; }
+
     public int DistrictId { get; set; }
     public District District { get; set; } = null!;
 

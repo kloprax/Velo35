@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -63,20 +64,304 @@ public class ShipmentsController : ControllerBase
         }
     }
 
-    // POST: api/shipments/ai
+    // POST: api/shipments/ai (Public — strict validation & anti-spam)
     [HttpPost("ai")]
     [RequestSizeLimit(MaxRequestBytes)]
     [RequestFormLimits(MultipartBodyLengthLimit = MaxRequestBytes)]
     public async Task<IActionResult> CreateWithAi(CancellationToken ct)
     {
+        var (text, images, audio, _, readError) = await ReadAiSubmissionAsync(ct);
+        if (readError != null)
+            return BadRequest(new { message = readError });
+
+        AiShipmentAnalysisResult analysis;
+        try
+        {
+            analysis = await _geminiService.AnalyzeShipmentAsync(text, images, audio, relaxedAdminMode: false, ct);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(502, new { message = "AI analiz servisine ulaşılamadı.", detail = ex.Message });
+        }
+
+        var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+        var aiInvalidSet = new HashSet<string>(
+            (analysis.InvalidFields ?? new List<string>()).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()),
+            StringComparer.OrdinalIgnoreCase);
+
+        var airCargoCode = CleanAirCargoCode(analysis.AirCargoDestinationCode);
+        var districts = await _context.Districts.ToListAsync(ct);
+        var district = MatchDistrict(districts, CleanExtractedText(analysis.DistrictName), airCargoCode, turkishCulture);
+
+        var rawSenderName = CleanExtractedText(analysis.SenderName);
+        var rawRecipientName = CleanExtractedText(analysis.RecipientName);
+        var rawStreetAddress = CleanExtractedText(analysis.StreetAddress);
+        var rawContent = CleanExtractedText(analysis.ContentDescription);
+
+        var senderNameValid = IsValidPersonOrCompanyName(rawSenderName, out var senderNameReason)
+            && !aiInvalidSet.Contains("senderName");
+        var senderPhoneValid = TryNormalizeValidTurkishPhone(analysis.SenderPhone, out var senderPhone, out var senderPhoneReason)
+            && !aiInvalidSet.Contains("senderPhone");
+        var recipientNameValid = IsValidPersonOrCompanyName(rawRecipientName, out var recipientNameReason)
+            && !aiInvalidSet.Contains("recipientName");
+        var recipientPhoneValid = TryNormalizeValidTurkishPhone(analysis.RecipientPhone, out var recipientPhone, out var recipientPhoneReason)
+            && !aiInvalidSet.Contains("recipientPhone");
+        var districtValid = district != null && !aiInvalidSet.Contains("district") && !aiInvalidSet.Contains("districtName");
+        var addressValid = IsValidStreetAddress(rawStreetAddress, district, out var addressReason)
+            && !aiInvalidSet.Contains("streetAddress");
+        var contentValid = IsValidConcreteContent(rawContent, out var contentReason)
+            && !aiInvalidSet.Contains("contentDescription");
+
+        var missingFields = new List<object>();
+        var missingLabels = new List<string>();
+
+        if (!senderNameValid)
+        {
+            missingFields.Add(new
+            {
+                key = "senderName",
+                label = "Gönderici ad soyad",
+                hint = senderNameReason ?? "Gerçek ad ve soyad (Örn: Mert Aydın)",
+                snippet = "gönderici: "
+            });
+            missingLabels.Add("geçerli gönderici ad soyadını");
+        }
+        if (!senderPhoneValid)
+        {
+            missingFields.Add(new
+            {
+                key = "senderPhone",
+                label = "Gönderici telefonu",
+                hint = senderPhoneReason ?? "Geçerli TR numarası (Örn: 0532 486 71 29)",
+                snippet = "gönderici tel: "
+            });
+            missingLabels.Add("geçerli gönderici telefon numarasını");
+        }
+        if (!recipientNameValid)
+        {
+            missingFields.Add(new
+            {
+                key = "recipientName",
+                label = "Alıcı ad soyad",
+                hint = recipientNameReason ?? "Gerçek ad ve soyad (Örn: Ahmet Yılmaz)",
+                snippet = "alıcı: "
+            });
+            missingLabels.Add("geçerli alıcı ad soyadını");
+        }
+        if (!recipientPhoneValid)
+        {
+            missingFields.Add(new
+            {
+                key = "recipientPhone",
+                label = "Alıcı telefonu",
+                hint = recipientPhoneReason ?? "Geçerli TR numarası (Örn: 0544 619 38 52)",
+                snippet = "alıcı tel: "
+            });
+            missingLabels.Add("geçerli alıcı telefon numarasını");
+        }
+        if (!districtValid)
+        {
+            missingFields.Add(new
+            {
+                key = "district",
+                label = "Varış ilçesi / şehir",
+                hint = "Örn: Karşıyaka, Bornova veya İstanbul",
+                snippet = "ilçe: "
+            });
+            missingLabels.Add("varış ilçesini veya şehrini");
+        }
+        if (!addressValid)
+        {
+            missingFields.Add(new
+            {
+                key = "streetAddress",
+                label = "Açık adres",
+                hint = addressReason ?? "Mahalle, cadde/sokak ve bina no",
+                snippet = "adres: "
+            });
+            missingLabels.Add("açık ve gerçek adresi");
+        }
+        if (!contentValid)
+        {
+            missingFields.Add(new
+            {
+                key = "contentDescription",
+                label = "Ürün bilgisi",
+                hint = contentReason ?? "Somut ürün adı (yalnızca koli/paket değil)",
+                snippet = "ürün: "
+            });
+            missingLabels.Add("Ürün Bilgisi alanını (paketin içindeki somut ürünü)");
+        }
+
+        // If Gemini flagged the submission as fabricated/troll even without specific field keys, still block cleanly
+        if (analysis.IsSuspiciousOrFake == true && missingFields.Count == 0)
+        {
+            return UnprocessableEntity(new
+            {
+                code = "MISSING_REQUIRED_FIELDS",
+                message = SanitizeAssistantReply(analysis.AssistantReply) is { Length: >= 18 } reply
+                    ? reply
+                    : "Paylaştığın bilgilerde gerçekçi görünmeyen ifadeler tespit ettik. Gönderi kaydı açabilmemiz için lütfen doğrulanabilir ad-soyad, telefon, açık adres ve ürün bilgisi gir.",
+                missingFields = new object[]
+                {
+                    new { key = "senderName", label = "Gönderici ad soyad", hint = "Gerçek ad ve soyad", snippet = "gönderici: " },
+                    new { key = "recipientName", label = "Alıcı ad soyad", hint = "Gerçek ad ve soyad", snippet = "alıcı: " },
+                    new { key = "streetAddress", label = "Açık adres", hint = "Doğrulanabilir sokak/cadde ve bina no", snippet = "adres: " },
+                    new { key = "contentDescription", label = "Ürün bilgisi", hint = "Taşınacak gerçek ürün", snippet = "ürün: " }
+                },
+                detected = new { }
+            });
+        }
+
+        if (missingFields.Count > 0)
+        {
+            var politeFallback = BuildPoliteMissingMessage(
+                missingLabels,
+                districtValid ? district?.Name : null,
+                contentValid ? rawContent : null,
+                analysis.IsSuspiciousOrFake == true);
+
+            var aiReply = SanitizeAssistantReply(analysis.AssistantReply);
+            var aiReplyLower = aiReply.ToLower(turkishCulture);
+            var coversAllMissing = !string.IsNullOrWhiteSpace(aiReply) && aiReply.Length >= 18
+                && (senderNameValid || aiReplyLower.Contains("gönderici"))
+                && (senderPhoneValid || aiReplyLower.Contains("telefon") || aiReplyLower.Contains("numara"))
+                && (recipientNameValid || aiReplyLower.Contains("alıcı"))
+                && (recipientPhoneValid || aiReplyLower.Contains("telefon") || aiReplyLower.Contains("numara"))
+                && (districtValid || aiReplyLower.Contains("ilçe") || aiReplyLower.Contains("şehir") || aiReplyLower.Contains("varış"))
+                && (addressValid || aiReplyLower.Contains("adres"))
+                && (contentValid
+                    || aiReplyLower.Contains("ürün")
+                    || aiReplyLower.Contains("içeriğ")
+                    || aiReplyLower.Contains("içerik")
+                    || aiReplyLower.Contains("içinde ne")
+                    || aiReplyLower.Contains("içindeki")
+                    || aiReplyLower.Contains("ne olduğunu")
+                    || aiReplyLower.Contains("ne gönder"));
+            var finalMessage = coversAllMissing ? aiReply : politeFallback;
+
+            return UnprocessableEntity(new
+            {
+                code = "MISSING_REQUIRED_FIELDS",
+                message = finalMessage,
+                missingFields,
+                detected = new
+                {
+                    senderName = senderNameValid ? rawSenderName : null,
+                    senderPhone = senderPhoneValid ? senderPhone : null,
+                    recipientName = recipientNameValid ? rawRecipientName : null,
+                    recipientPhone = recipientPhoneValid ? recipientPhone : null,
+                    district = districtValid ? district?.Name : null,
+                    corridor = districtValid ? district?.Corridor.ToString() : null,
+                    airCargoDestinationCode = districtValid ? airCargoCode : null,
+                    streetAddress = addressValid ? rawStreetAddress : null,
+                    contentDescription = contentValid ? rawContent : null,
+                    packageType = Enum.TryParse<PackageType>(analysis.PackageType, true, out var detectedPkg)
+                        ? detectedPkg.ToString()
+                        : null,
+                    weightKg = analysis.WeightKg is > 0 ? Math.Round(analysis.WeightKg.Value, 2) : (double?)null,
+                    volumetricWeight = analysis.VolumetricWeight is > 0 ? Math.Round(analysis.VolumetricWeight.Value, 2) : (double?)null,
+                    transcribedSummary = string.IsNullOrWhiteSpace(analysis.TranscribedSummary) ? null : analysis.TranscribedSummary.Trim()
+                }
+            });
+        }
+
+        var responsePayload = await BuildAndOptionallySaveShipmentAsync(
+            analysis,
+            district!,
+            rawSenderName,
+            senderPhone,
+            rawRecipientName,
+            recipientPhone,
+            rawStreetAddress,
+            rawContent,
+            airCargoCode,
+            text,
+            images.Count,
+            audio != null,
+            isAdminTest: false,
+            saveToDatabase: true,
+            ct);
+
+        return Ok(responsePayload);
+    }
+
+    // POST: api/shipments/ai/admin-test (Admin only — relaxed prompt, no validation blockers)
+    [Authorize(Roles = "Admin")]
+    [HttpPost("ai/admin-test")]
+    [RequestSizeLimit(MaxRequestBytes)]
+    [RequestFormLimits(MultipartBodyLengthLimit = MaxRequestBytes)]
+    public async Task<IActionResult> CreateWithAiAdminTest(CancellationToken ct)
+    {
+        var (text, images, audio, saveToDatabase, readError) = await ReadAiSubmissionAsync(ct);
+        if (readError != null)
+            return BadRequest(new { message = readError });
+
+        AiShipmentAnalysisResult analysis;
+        try
+        {
+            analysis = await _geminiService.AnalyzeShipmentAsync(text, images, audio, relaxedAdminMode: true, ct);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(502, new { message = "AI analiz servisine ulaşılamadı.", detail = ex.Message });
+        }
+
+        var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+        var airCargoCode = CleanAirCargoCode(analysis.AirCargoDestinationCode);
+        var districts = await _context.Districts.ToListAsync(ct);
+        var district = MatchDistrict(districts, (analysis.DistrictName ?? string.Empty).Trim(), airCargoCode, turkishCulture)
+            ?? districts.First(d => d.Id == 1);
+
+        var senderName = string.IsNullOrWhiteSpace(analysis.SenderName) ? "Admin Test Gönderici" : analysis.SenderName.Trim();
+        var recipientName = string.IsNullOrWhiteSpace(analysis.RecipientName) ? "Test Alıcı" : analysis.RecipientName.Trim();
+        var senderPhone = string.IsNullOrWhiteSpace(analysis.SenderPhone) ? null : analysis.SenderPhone.Trim();
+        var recipientPhone = string.IsNullOrWhiteSpace(analysis.RecipientPhone) ? null : analysis.RecipientPhone.Trim();
+        var streetAddress = string.IsNullOrWhiteSpace(analysis.StreetAddress) ? $"{district.Name} Merkez Test Adresi" : analysis.StreetAddress.Trim();
+        var contentDescription = string.IsNullOrWhiteSpace(analysis.ContentDescription) ? "Test Gönderisi" : analysis.ContentDescription.Trim();
+
+        var shipmentPayload = await BuildAndOptionallySaveShipmentAsync(
+            analysis,
+            district,
+            senderName,
+            senderPhone,
+            recipientName,
+            recipientPhone,
+            streetAddress,
+            contentDescription,
+            airCargoCode,
+            text,
+            images.Count,
+            audio != null,
+            isAdminTest: true,
+            saveToDatabase,
+            ct);
+
+        return Ok(new
+        {
+            saved = saveToDatabase,
+            shipment = shipmentPayload,
+            rawAnalysis = analysis
+        });
+    }
+
+    private async Task<(string? Text, List<MediaAttachment> Images, MediaAttachment? Audio, bool SaveToDatabase, string? Error)> ReadAiSubmissionAsync(CancellationToken ct)
+    {
         string? text = null;
         var images = new List<MediaAttachment>();
         MediaAttachment? audio = null;
+        var saveToDatabase = true;
+
+        if (Request.Query.TryGetValue("save", out var saveQuery) && bool.TryParse(saveQuery.ToString(), out var parsedQuerySave))
+            saveToDatabase = parsedQuerySave;
 
         if (Request.HasFormContentType)
         {
             var form = await Request.ReadFormAsync(ct);
             text = form["text"].ToString().Trim();
+
+            if (form.TryGetValue("saveToDatabase", out var saveVal) && bool.TryParse(saveVal.ToString(), out var parsedFormSave))
+                saveToDatabase = parsedFormSave;
 
             var imageFiles = form.Files
                 .Where(f => string.Equals(f.Name, "images", StringComparison.OrdinalIgnoreCase) ||
@@ -84,19 +369,19 @@ public class ShipmentsController : ControllerBase
                 .ToList();
 
             if (imageFiles.Count > MaxImageCount)
-                return BadRequest(new { message = $"Tek gönderide en fazla {MaxImageCount} görsel yükleyebilirsiniz." });
+                return (null, images, null, saveToDatabase, $"Tek gönderide en fazla {MaxImageCount} görsel yükleyebilirsiniz.");
 
             foreach (var file in imageFiles)
             {
                 if (file.Length == 0)
-                    return BadRequest(new { message = "Boş görsel dosyası yüklenemez." });
+                    return (null, images, null, saveToDatabase, "Boş görsel dosyası yüklenemez.");
 
                 if (file.Length > MaxImageBytes)
-                    return BadRequest(new { message = $"'{file.FileName}' dosyası çok büyük. Görsel başına sınır 8 MB." });
+                    return (null, images, null, saveToDatabase, $"'{file.FileName}' dosyası çok büyük. Görsel başına sınır 8 MB.");
 
                 var mime = GeminiService.NormalizeImageMimeType(file.ContentType, file.FileName);
                 if (mime == null)
-                    return BadRequest(new { message = $"Desteklenmeyen görsel biçimi: '{file.FileName}'. JPG, PNG, WEBP, GIF veya HEIC yükleyin." });
+                    return (null, images, null, saveToDatabase, $"Desteklenmeyen görsel biçimi: '{file.FileName}'. JPG, PNG, WEBP, GIF veya HEIC yükleyin.");
 
                 images.Add(new MediaAttachment(await ReadFileBytesAsync(file, ct), mime, file.FileName));
             }
@@ -106,7 +391,7 @@ public class ShipmentsController : ControllerBase
             {
                 var (audioAttachment, audioError) = await ReadAudioFileAsync(audioFile, ct);
                 if (audioError != null)
-                    return BadRequest(new { message = audioError });
+                    return (null, images, null, saveToDatabase, audioError);
 
                 audio = audioAttachment;
             }
@@ -120,101 +405,97 @@ public class ShipmentsController : ControllerBase
             }
             catch (JsonException)
             {
-                return BadRequest(new { message = "Geçersiz JSON istek gövdesi." });
+                return (null, images, null, saveToDatabase, "Geçersiz JSON istek gövdesi.");
             }
         }
 
         if (string.IsNullOrWhiteSpace(text) && images.Count == 0 && audio == null)
-            return BadRequest(new { message = "Lütfen gönderi bilgilerini yazın, görsel ekleyin veya ses kaydı gönderin." });
+            return (null, images, null, saveToDatabase, "Lütfen gönderi bilgilerini yazın, görsel ekleyin veya ses kaydı gönderin.");
 
-        AiShipmentAnalysisResult analysis;
-        try
-        {
-            analysis = await _geminiService.AnalyzeShipmentAsync(text, images, audio, ct);
-        }
-        catch (Exception ex)
-        {
-            return StatusCode(502, new { message = "AI analiz servisine ulaşılamadı.", detail = ex.Message });
-        }
+        return (text, images, audio, saveToDatabase, null);
+    }
 
-        // Turkish culture-aware district matching (guarded against empty input matching first row)
-        var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
-        var requestedDistrict = (analysis.DistrictName ?? string.Empty).Trim();
-        var districts = await _context.Districts.ToListAsync(ct);
-        var district = !string.IsNullOrWhiteSpace(requestedDistrict)
-            ? districts.FirstOrDefault(d =>
-                string.Equals(d.Name, requestedDistrict, StringComparison.OrdinalIgnoreCase) ||
-                d.Name.ToLower(turkishCulture).Contains(requestedDistrict.ToLower(turkishCulture)))
-              ?? districts.First(d => d.Id == 1)
-            : districts.First(d => d.Id == 1);
-
+    private async Task<object> BuildAndOptionallySaveShipmentAsync(
+        AiShipmentAnalysisResult analysis,
+        District district,
+        string senderName,
+        string? senderPhone,
+        string recipientName,
+        string? recipientPhone,
+        string streetAddress,
+        string contentDescription,
+        string? airCargoCode,
+        string? rawText,
+        int imageCount,
+        bool hasAudio,
+        bool isAdminTest,
+        bool saveToDatabase,
+        CancellationToken ct)
+    {
         var packageType = Enum.TryParse<PackageType>(analysis.PackageType, true, out var parsedType)
             ? parsedType
             : PackageType.Box;
 
-        var weightKg = analysis.WeightKg > 0 ? Math.Round(analysis.WeightKg, 2) : 1.0;
-        var volumetricWeight = analysis.VolumetricWeight > 0 ? Math.Round(analysis.VolumetricWeight, 2) : 1.0;
+        var weightKg = analysis.WeightKg is > 0 ? Math.Round(analysis.WeightKg.Value, 2) : 1.0;
+        var volumetricWeight = analysis.VolumetricWeight is > 0 ? Math.Round(analysis.VolumetricWeight.Value, 2) : 1.0;
+        var isFragile = analysis.IsFragile ?? false;
+        var isExpress = analysis.IsExpress ?? false;
+        var isColdChain = analysis.IsColdChain ?? false;
 
         string trackingCode;
-        do
+        if (saveToDatabase)
         {
-            trackingCode = _logisticsEngine.GenerateTrackingCode();
-        } while (await _context.Shipments.AnyAsync(s => s.TrackingCode == trackingCode, ct));
+            do
+            {
+                trackingCode = _logisticsEngine.GenerateTrackingCode();
+            } while (await _context.Shipments.AnyAsync(s => s.TrackingCode == trackingCode, ct));
+        }
+        else
+        {
+            trackingCode = "VL-ONIZL";
+        }
 
         var fee = _logisticsEngine.CalculateFee(
             district,
             weightKg,
             volumetricWeight,
-            analysis.IsFragile,
-            analysis.IsExpress,
-            analysis.IsColdChain,
-            analysis.AirCargoDestinationCode
-        );
-
-        var isAddressMissing = string.IsNullOrWhiteSpace(analysis.StreetAddress);
-        var isRecipientMissing = string.IsNullOrWhiteSpace(analysis.RecipientName);
-        var operationNote = analysis.AiOperationNote?.Trim();
-        if (isAddressMissing || isRecipientMissing)
-        {
-            var missingFields = new List<string>();
-            if (isRecipientMissing) missingFields.Add("alıcı adı");
-            if (isAddressMissing) missingFields.Add("açık adres");
-            var additionalNote = $"Eksik bilgi ({string.Join(", ", missingFields)}): Kabul öncesinde göndericiyle teyit edilmeli.";
-            operationNote = string.IsNullOrWhiteSpace(operationNote) ? additionalNote : $"{operationNote} {additionalNote}";
-        }
+            isFragile,
+            isExpress,
+            isColdChain,
+            airCargoCode);
 
         var sourceParts = new List<string>();
-        if (images.Count > 0) sourceParts.Add($"[{images.Count} görsel]");
-        if (audio != null) sourceParts.Add("[Ses kaydı]");
-        if (!string.IsNullOrWhiteSpace(text)) sourceParts.Add(text);
+        if (isAdminTest) sourceParts.Add("[Admin Test]");
+        if (imageCount > 0) sourceParts.Add($"[{imageCount} görsel]");
+        if (hasAudio) sourceParts.Add("[Ses kaydı]");
+        if (!string.IsNullOrWhiteSpace(rawText)) sourceParts.Add(rawText);
         if (!string.IsNullOrWhiteSpace(analysis.TranscribedSummary)) sourceParts.Add($"AI Özeti: {analysis.TranscribedSummary.Trim()}");
-        var rawAiInput = string.Join(" ", sourceParts);
 
-        var airCargoCode = string.IsNullOrWhiteSpace(analysis.AirCargoDestinationCode)
-            ? null
-            : analysis.AirCargoDestinationCode.Trim().ToUpperInvariant();
+        var operationNote = string.IsNullOrWhiteSpace(analysis.AiOperationNote)
+            ? (isAdminTest ? "Admin test modu ile oluşturuldu." : null)
+            : analysis.AiOperationNote.Trim();
 
         var shipment = new ShipmentOrder
         {
             TrackingCode = trackingCode,
-            DeliveryPin = _logisticsEngine.GenerateDeliveryPin(),
-            SenderName = string.IsNullOrWhiteSpace(analysis.SenderName) ? "Bireysel Gönderici" : analysis.SenderName.Trim(),
-            SenderPhone = string.IsNullOrWhiteSpace(analysis.SenderPhone) ? null : analysis.SenderPhone.Trim(),
-            RecipientName = isRecipientMissing ? "Belirtilmedi" : analysis.RecipientName.Trim(),
-            RecipientPhone = string.IsNullOrWhiteSpace(analysis.RecipientPhone) ? null : analysis.RecipientPhone.Trim(),
-            StreetAddress = isAddressMissing ? "Belirtilmedi" : analysis.StreetAddress.Trim(),
-            ContentDescription = string.IsNullOrWhiteSpace(analysis.ContentDescription) ? "Paket içeriği belirtilmedi" : analysis.ContentDescription.Trim(),
+            DeliveryPin = saveToDatabase ? _logisticsEngine.GenerateDeliveryPin() : "0000",
+            SenderName = senderName,
+            SenderPhone = senderPhone,
+            RecipientName = recipientName,
+            RecipientPhone = recipientPhone,
+            StreetAddress = streetAddress,
+            ContentDescription = contentDescription,
             PackageType = packageType,
             WeightKg = weightKg,
             VolumetricWeight = volumetricWeight,
-            IsFragile = analysis.IsFragile,
-            IsExpress = analysis.IsExpress,
-            IsColdChain = analysis.IsColdChain,
+            IsFragile = isFragile,
+            IsExpress = isExpress,
+            IsColdChain = isColdChain,
             AirCargoDestinationCode = airCargoCode,
             Fee = fee,
             Status = ShipmentStatus.Received,
-            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, analysis.IsExpress),
-            RawAiInput = rawAiInput,
+            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, isExpress),
+            RawAiInput = string.Join(" ", sourceParts),
             AiCustomerWarning = string.IsNullOrWhiteSpace(analysis.AiCustomerWarning) ? null : analysis.AiCustomerWarning.Trim(),
             AiOperationNote = operationNote,
             DistrictId = district.Id,
@@ -230,16 +511,21 @@ public class ShipmentsController : ControllerBase
             }
         };
 
-        _context.Shipments.Add(shipment);
-        await _context.SaveChangesAsync(ct);
+        if (saveToDatabase)
+        {
+            _context.Shipments.Add(shipment);
+            await _context.SaveChangesAsync(ct);
+        }
 
-        return Ok(new
+        return new
         {
             shipment.Id,
             shipment.TrackingCode,
             shipment.DeliveryPin,
             shipment.SenderName,
+            shipment.SenderPhone,
             shipment.RecipientName,
+            shipment.RecipientPhone,
             District = district.Name,
             Corridor = district.Corridor.ToString(),
             shipment.StreetAddress,
@@ -257,7 +543,29 @@ public class ShipmentsController : ControllerBase
             shipment.AiCustomerWarning,
             shipment.AiOperationNote,
             TranscribedSummary = string.IsNullOrWhiteSpace(analysis.TranscribedSummary) ? null : analysis.TranscribedSummary.Trim()
-        });
+        };
+    }
+
+    private static string? CleanAirCargoCode(string? raw)
+    {
+        var trimmed = (raw ?? string.Empty).Trim().ToUpperInvariant();
+        return Regex.IsMatch(trimmed, "^[A-Z]{3}$") ? trimmed : null;
+    }
+
+    private static District? MatchDistrict(List<District> districts, string requestedDistrict, string? airCargoCode, CultureInfo culture)
+    {
+        District? district = null;
+        if (!string.IsNullOrWhiteSpace(requestedDistrict))
+        {
+            district = districts.FirstOrDefault(d =>
+                string.Equals(d.Name, requestedDistrict, StringComparison.OrdinalIgnoreCase) ||
+                d.Name.ToLower(culture).Contains(requestedDistrict.ToLower(culture)));
+        }
+        if (district == null && airCargoCode != null)
+        {
+            district = districts.FirstOrDefault(d => d.Id == 19);
+        }
+        return district;
     }
 
     private static async Task<(MediaAttachment? Data, string? Error)> ReadAudioFileAsync(IFormFile file, CancellationToken ct)
@@ -439,5 +747,581 @@ public class ShipmentsController : ControllerBase
             AvailableVehicleCount = availableVehicleCount,
             TotalVehicleCount = totalVehicleCount
         });
+    }
+
+    // DELETE: api/shipments/5
+    [Authorize(Roles = "Admin")]
+    [HttpDelete("{id}")]
+    public async Task<IActionResult> DeleteShipment(int id, CancellationToken ct)
+    {
+        var shipment = await _context.Shipments
+            .Include(s => s.Events)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Kargo bulunamadı." });
+
+        var routeId = shipment.DeliveryRouteId;
+        var trackingCode = shipment.TrackingCode;
+
+        if (shipment.Events.Count > 0)
+            _context.ShipmentEvents.RemoveRange(shipment.Events);
+
+        _context.Shipments.Remove(shipment);
+        await _context.SaveChangesAsync(ct);
+
+        if (routeId.HasValue)
+        {
+            await CleanupEmptyRoutesAsync(new[] { routeId.Value }, ct);
+        }
+
+        return Ok(new { message = $"{trackingCode} takip kodlu gönderi silindi.", trackingCode });
+    }
+
+    // DELETE: api/shipments?scope=completed|all
+    [Authorize(Roles = "Admin")]
+    [HttpDelete]
+    public async Task<IActionResult> DeleteShipments([FromQuery] string scope = "completed", CancellationToken ct = default)
+    {
+        var normalizedScope = (scope ?? "completed").Trim().ToLowerInvariant();
+        if (normalizedScope != "completed" && normalizedScope != "all")
+            return BadRequest(new { message = "Geçersiz temizleme kapsamı." });
+
+        if (normalizedScope == "all")
+        {
+            var shipmentCount = await _context.Shipments.CountAsync(ct);
+            var routeCount = await _context.DeliveryRoutes.CountAsync(ct);
+
+            if (shipmentCount == 0 && routeCount == 0)
+                return Ok(new { message = "Silinecek kargo veya sefer kaydı bulunmuyor.", deletedCount = 0 });
+
+            var allEvents = await _context.ShipmentEvents.ToListAsync(ct);
+            var allShipments = await _context.Shipments.ToListAsync(ct);
+            var allRoutes = await _context.DeliveryRoutes.ToListAsync(ct);
+            var vehicles = await _context.Vehicles.Where(v => !v.IsAvailable).ToListAsync(ct);
+
+            _context.ShipmentEvents.RemoveRange(allEvents);
+            _context.Shipments.RemoveRange(allShipments);
+            _context.DeliveryRoutes.RemoveRange(allRoutes);
+            foreach (var vehicle in vehicles)
+                vehicle.IsAvailable = true;
+
+            await _context.SaveChangesAsync(ct);
+            return Ok(new
+            {
+                message = $"{shipmentCount} kargo ve {routeCount} sefer kaydı temizlendi; tüm araçlar müsait duruma alındı.",
+                deletedCount = shipmentCount
+            });
+        }
+
+        var targets = await _context.Shipments
+            .Include(s => s.Events)
+            .Where(s => s.Status == ShipmentStatus.Delivered || s.Status == ShipmentStatus.Cancelled)
+            .ToListAsync(ct);
+
+        if (targets.Count == 0)
+            return Ok(new { message = "Temizlenecek teslim edilmiş veya iptal edilmiş kargo bulunmuyor.", deletedCount = 0 });
+
+        var affectedRouteIds = targets
+            .Where(s => s.DeliveryRouteId.HasValue)
+            .Select(s => s.DeliveryRouteId!.Value)
+            .Distinct()
+            .ToList();
+
+        foreach (var item in targets)
+        {
+            if (item.Events.Count > 0)
+                _context.ShipmentEvents.RemoveRange(item.Events);
+        }
+        _context.Shipments.RemoveRange(targets);
+        await _context.SaveChangesAsync(ct);
+
+        if (affectedRouteIds.Count > 0)
+            await CleanupEmptyRoutesAsync(affectedRouteIds, ct);
+
+        return Ok(new
+        {
+            message = $"{targets.Count} tamamlanmış/iptal edilmiş gönderi temizlendi.",
+            deletedCount = targets.Count
+        });
+    }
+
+    private async Task CleanupEmptyRoutesAsync(IEnumerable<int> routeIds, CancellationToken ct)
+    {
+        var idList = routeIds.Distinct().ToList();
+        if (idList.Count == 0) return;
+
+        var routes = await _context.DeliveryRoutes
+            .Include(r => r.Shipments)
+            .Include(r => r.Vehicle)
+            .Where(r => idList.Contains(r.Id))
+            .ToListAsync(ct);
+
+        var emptyRoutes = routes.Where(r => r.Shipments.Count == 0).ToList();
+        if (emptyRoutes.Count == 0) return;
+
+        foreach (var route in emptyRoutes)
+            route.Vehicle.IsAvailable = true;
+
+        _context.DeliveryRoutes.RemoveRange(emptyRoutes);
+        await _context.SaveChangesAsync(ct);
+    }
+
+    private static string CleanExtractedText(string? value)
+    {
+        var trimmed = (value ?? string.Empty).Trim();
+        if (string.IsNullOrEmpty(trimmed))
+            return string.Empty;
+
+        var placeholders = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "belirtilmedi",
+            "bilinmiyor",
+            "yok",
+            "null",
+            "none",
+            "n/a",
+            "-",
+            "—",
+            "adres belirtilmedi",
+            "belirsiz",
+            "unknown"
+        };
+
+        return placeholders.Contains(trimmed) ? string.Empty : trimmed;
+    }
+
+    private static bool IsGenericContent(string value)
+    {
+        var tr = CultureInfo.GetCultureInfo("tr-TR");
+        var normalized = value.Trim().ToLower(tr);
+        if (string.IsNullOrWhiteSpace(normalized))
+            return true;
+
+        // Split on whitespace and punctuation; reject descriptions made solely of quantities, packaging terms, or vague modifiers
+        var tokens = Regex.Split(normalized, @"[^\p{L}]+")
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .ToList();
+
+        if (tokens.Count == 0)
+            return true;
+
+        var nonSpecificTokens = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            // Packaging / containers
+            "koli", "kolisi", "koliler", "koliyi", "kolide",
+            "kutu", "kutusu", "kutular", "kutuyu", "kutuda",
+            "paket", "paketi", "paketler", "paketiyle", "pakette",
+            "zarf", "zarfı", "zarflar", "zarfta",
+            "palet", "paleti", "paletler", "paletli",
+            "poşet", "poşeti", "poşetler",
+            "torba", "torbası", "çuval", "çuvalı",
+            "kasa", "kasası", "sandık", "sandığı", "ambalaj", "ambalajlı", "çanta",
+            // Vague nouns
+            "kargo", "kargosu", "kargolar", "gönderi", "gönderisi", "gönderilecek",
+            "yük", "yükü", "eşya", "eşyası", "eşyalar", "eşyaları",
+            "ürün", "ürünü", "ürünler", "ürünleri",
+            "mal", "mallar", "malzeme", "malzemesi", "malzemeler",
+            "şey", "şeyler", "parça", "hediye", "hediyelik", "emanet", "sipariş",
+            // Quantities / units / fillers
+            "adet", "tane", "kg", "kilo", "kilogram", "gr", "gram", "mg", "ton", "lt", "litre", "ml", "desi", "cm", "mm",
+            "bir", "iki", "üç", "dört", "beş", "altı", "yedi", "sekiz", "dokuz", "on", "kaç", "birkaç", "az", "çok",
+            "ve", "ile", "ya", "da", "de", "bu", "şu", "o", "tüm", "olan", "dolu", "boş", "içinde", "içerisinde",
+            // Generic handling / size / placeholder adjectives
+            "küçük", "ufak", "mini", "orta", "boy", "büyük", "iri", "dev", "ağır", "hafif", "ince", "kalın",
+            "kapalı", "açık", "sarılmış", "bantlı", "korumalı", "normal", "standart", "özel", "kişisel", "şahsi",
+            "çeşitli", "muhtelif", "karışık", "genel", "farklı", "bazı", "diğer", "sıradan",
+            "acil", "ekspres", "hızlı", "ivedi", "kırılacak", "kırılır", "kırılgan", "hassas",
+            "soğuk", "zincir", "zincirli", "hava", "uçak",
+            "içerik", "içeriği", "belirtilmedi", "belirtilmemiş", "bilinmiyor", "bilinmeyen", "belirsiz", "yok", "falan", "filan", "vb", "vs",
+            // ASCII & English packaging/generic variants
+            "poset", "cuval", "sandik", "canta", "gonderi", "yuk", "esya", "esyalar", "urun", "urunler",
+            "parca", "siparis", "kucuk", "buyuk", "agir", "kapali", "acik", "ozel", "kisisel", "sahsi",
+            "cesitli", "karisik", "farkli", "bazi", "diger", "siradan", "hizli", "kirilacak", "kirilgan",
+            "soguk", "ucak", "icerik", "icerigi", "box", "package", "parcel", "envelope", "pallet", "cargo", "item", "items", "goods"
+        };
+
+        // Also accept explicit two-word compound terms like "yedek parça" (because "yedek" is not in nonSpecificTokens)
+        return tokens.All(t => nonSpecificTokens.Contains(t));
+    }
+
+    private static readonly HashSet<string> FakeOrTestWords = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "test", "deneme", "demo", "sample", "ornek", "örnek", "dummy", "fake", "sahte",
+        "random", "rastgele", "sallama", "dumen", "dümen", "falan", "filan", "blabla", "bla",
+        "abc", "abcd", "abcde", "xyz", "xxx", "yyy", "zzz", "foo", "bar", "baz",
+        "isim", "soyisim", "soyad", "anonim", "gizli", "admin", "user", "kullanici", "kullanıcı",
+        "musteri", "müşteri", "bireysel", "gonderici", "gönderici", "alici", "alıcı",
+        "mars", "uzay", "venus", "jupiter", "gotham", "hogwarts", "narnia",
+        "spiderman", "batman", "superman", "mickey", "vader", "ivedik", "shrek", "joker"
+    };
+
+    private static readonly HashSet<string> FakeFullNames = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "ali veli", "ayse fatma", "ayşe fatma", "ahmet mehmet", "john doe", "jane doe",
+        "ad soyad", "isim soyisim", "falan filan", "deneme test", "test test", "test deneme",
+        "bireysel gönderici", "bireysel gonderici", "admin test", "recep ivedik"
+    };
+
+    private static readonly string[] KeyboardRows =
+    {
+        "qwertyuiopğü",
+        "asdfghjklşi",
+        "zxcvbnmöç",
+        "fgğıodrnhpqwx",
+        "uieaütkmlyş",
+        "jövcçzsb",
+        "abcdefghijklmnopqrstuvwxyz"
+    };
+
+    private static readonly HashSet<char> Vowels = new("aeıioöuüAEIİOÖUÜ");
+
+    private static readonly HashSet<string> AddressMarkers = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "mah", "mahalle", "mahallesi", "mh", "cad", "cadde", "caddesi", "cd",
+        "sok", "sokak", "sokağı", "sokagi", "sk", "bulvar", "bulvarı", "bulvari", "blv",
+        "site", "sitesi", "apt", "apartman", "apartmanı", "apartmani", "blok", "plaza",
+        "han", "merkezi", "rezidans", "no", "numara", "kat", "daire", "meydan", "meydanı",
+        "küme", "kume", "evleri", "osb", "sanayi", "çarşı", "carsi", "pasaj", "pasajı",
+        "hastane", "hastanesi", "üniversite", "universite", "üniversitesi", "kampüs", "kampüsü",
+        "havalimanı", "havalimani", "terminal", "terminali", "lojman", "lojmanları",
+        "kordon", "sahil", "yolu", "köyü", "koyu", "mevkii", "bölgesi", "avm", "işhanı"
+    };
+
+    private static bool IsValidPersonOrCompanyName(string value, out string? reason)
+    {
+        reason = null;
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var tr = CultureInfo.GetCultureInfo("tr-TR");
+        var normalizedSpace = Regex.Replace(value.Trim(), @"\s+", " ");
+        if (normalizedSpace.Length < 4 || normalizedSpace.Length > 90)
+        {
+            reason = "Ad ve soyad en az 4 karakter olmalı";
+            return false;
+        }
+
+        if (FakeFullNames.Contains(normalizedSpace.ToLower(tr)))
+        {
+            reason = "Lütfen gerçek ad ve soyad girin";
+            return false;
+        }
+
+        // Disallow random digits or symbols inside personal names (except A.Ş. / Ltd. / Dr. / &)
+        if (Regex.IsMatch(normalizedSpace, @"[0-9@#$%^*_+=<>?/~\\\[\]{}|]"))
+        {
+            reason = "Geçerli ad soyad veya firma adı girin";
+            return false;
+        }
+
+        var parts = Regex.Split(normalizedSpace, @"[^\p{L}]+")
+            .Where(p => !string.IsNullOrWhiteSpace(p))
+            .ToList();
+
+        var significantParts = parts.Where(p => p.Length >= 2).ToList();
+        if (significantParts.Count < 2)
+        {
+            reason = "Ad ve soyad birlikte girilmeli (Örn: Mert Aydın)";
+            return false;
+        }
+
+        // Reject duplicated identical words (e.g. "Ahmet Ahmet")
+        if (significantParts.Distinct(StringComparer.OrdinalIgnoreCase).Count() == 1)
+        {
+            reason = "Lütfen geçerli ad ve soyad girin";
+            return false;
+        }
+
+        var allowedShortTitles = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "dr", "av", "prof", "doç", "dt", "ecz", "ltd", "şti", "sti", "tic", "san", "müh", "mim"
+        };
+
+        foreach (var part in significantParts)
+        {
+            var lower = part.ToLower(tr);
+            if (allowedShortTitles.Contains(lower))
+                continue;
+
+            if (FakeOrTestWords.Contains(lower) || LooksLikeGibberishToken(lower))
+            {
+                reason = "Lütfen gerçek ve doğrulanabilir ad soyad girin";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryNormalizeValidTurkishPhone(string? raw, out string formatted, out string? reason)
+    {
+        formatted = string.Empty;
+        reason = null;
+
+        if (string.IsNullOrWhiteSpace(raw))
+            return false;
+
+        var digits = Regex.Replace(raw, @"\D", string.Empty);
+        if (digits.StartsWith("0090", StringComparison.Ordinal) && digits.Length == 14)
+            digits = "0" + digits[4..];
+        else if (digits.StartsWith("90", StringComparison.Ordinal) && digits.Length == 12)
+            digits = "0" + digits[2..];
+        else if (digits.Length == 10 && "23458".Contains(digits[0]))
+            digits = "0" + digits;
+
+        if (digits.Length != 11 || digits[0] != '0')
+        {
+            reason = "11 haneli geçerli TR numarası girin (05XX XXX XX XX)";
+            return false;
+        }
+
+        var area3 = digits.Substring(1, 3);
+        var isMobile = digits[1] == '5' && (area3.StartsWith("50") || area3.StartsWith("53") || area3.StartsWith("54") || area3.StartsWith("55") || area3.StartsWith("56"));
+        var isLandline = digits[1] is '2' or '3' or '4';
+        var isNonGeo = area3 == "850";
+
+        if (!isMobile && !isLandline && !isNonGeo)
+        {
+            reason = "Geçerli bir Türkiye alan/operatör kodu girin";
+            return false;
+        }
+
+        var tail7 = digits.Substring(4, 7);
+        if (tail7.Distinct().Count() <= 2)
+        {
+            reason = "Tekrarlayan/sahte telefon numarası kabul edilmez";
+            return false;
+        }
+
+        if (Regex.IsMatch(digits, @"(\d)\1{4,}"))
+        {
+            reason = "Geçerli bir telefon numarası girin";
+            return false;
+        }
+
+        if (HasSequentialDigits(digits[2..], 5))
+        {
+            reason = "Ardışık/uydurma telefon numarası kabul edilmez";
+            return false;
+        }
+
+        // Catch repeating 2-digit or 3-digit patterns across the last 6-7 digits (e.g. 1231231, 454545)
+        if ((tail7[0] == tail7[2] && tail7[2] == tail7[4] && tail7[1] == tail7[3] && tail7[3] == tail7[5]) ||
+            (tail7[0] == tail7[3] && tail7[1] == tail7[4] && tail7[2] == tail7[5]))
+        {
+            reason = "Gerçek ve ulaşılabilir bir numara girin";
+            return false;
+        }
+
+        formatted = $"{digits[..4]} {digits.Substring(4, 3)} {digits.Substring(7, 2)} {digits.Substring(9, 2)}";
+        return true;
+    }
+
+    private static bool HasSequentialDigits(string digits, int runLength)
+    {
+        int asc = 1;
+        int desc = 1;
+        for (int i = 1; i < digits.Length; i++)
+        {
+            var diff = digits[i] - digits[i - 1];
+            asc = diff == 1 ? asc + 1 : 1;
+            desc = diff == -1 ? desc + 1 : 1;
+            if (asc >= runLength || desc >= runLength)
+                return true;
+        }
+        return false;
+    }
+
+    private static bool IsValidStreetAddress(string value, District? district, out string? reason)
+    {
+        reason = null;
+        if (string.IsNullOrWhiteSpace(value))
+            return false;
+
+        var tr = CultureInfo.GetCultureInfo("tr-TR");
+        var trimmed = value.Trim();
+        var lower = trimmed.ToLower(tr);
+
+        if (district != null && string.Equals(trimmed.Trim(',', '.', ' '), district.Name, StringComparison.OrdinalIgnoreCase))
+        {
+            reason = "Sadece ilçe değil, açık sokak/cadde ve no girin";
+            return false;
+        }
+
+        var wordTokens = Regex.Split(lower, @"[^\p{L}]+")
+            .Where(t => t.Length >= 2)
+            .ToList();
+
+        if (trimmed.Length < 10 || wordTokens.Count < 2)
+        {
+            reason = "Mahalle, cadde/sokak ve bina numarasını yazın";
+            return false;
+        }
+
+        var hasDigit = trimmed.Any(char.IsDigit);
+        var hasMarker = wordTokens.Any(t => AddressMarkers.Contains(t));
+        if (!hasDigit && !hasMarker)
+        {
+            reason = "Cadde/sokak/mahalle veya kapı numarası belirtin";
+            return false;
+        }
+
+        var gibberishCount = 0;
+        foreach (var token in wordTokens)
+        {
+            if (FakeOrTestWords.Contains(token))
+            {
+                reason = "Lütfen gerçek ve ulaşılabilir bir açık adres girin";
+                return false;
+            }
+            if (!AddressMarkers.Contains(token) && LooksLikeGibberishToken(token))
+                gibberishCount++;
+        }
+
+        if (gibberishCount > 0)
+        {
+            reason = "Lütfen anlamlı ve doğrulanabilir bir açık adres girin";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool IsValidConcreteContent(string value, out string? reason)
+    {
+        reason = null;
+        if (string.IsNullOrWhiteSpace(value) || IsGenericContent(value))
+        {
+            reason = "Somut ürün adı yazın (yalnızca koli/paket değil)";
+            return false;
+        }
+
+        var tr = CultureInfo.GetCultureInfo("tr-TR");
+        var tokens = Regex.Split(value.Trim().ToLower(tr), @"[^\p{L}]+")
+            .Where(t => !string.IsNullOrWhiteSpace(t))
+            .ToList();
+
+        if (tokens.Count == 0 || tokens.All(t => t.Length < 2))
+        {
+            reason = "Paketin içindeki ürünü açıkça belirtin";
+            return false;
+        }
+
+        if (tokens.Any(t => FakeOrTestWords.Contains(t) || LooksLikeGibberishToken(t)))
+        {
+            reason = "Lütfen taşınacak gerçek ürün bilgisini yazın";
+            return false;
+        }
+
+        return true;
+    }
+
+    private static bool LooksLikeGibberishToken(string lowerToken)
+    {
+        if (lowerToken.Length < 2)
+            return false;
+
+        // 3+ identical consecutive letters (e.g., "aaaa", "kssss")
+        if (Regex.IsMatch(lowerToken, @"(\p{L})\1{2,}"))
+            return true;
+
+        // Very low unique character ratio on longer words (e.g., "ababab", "kjkjkj")
+        if (lowerToken.Length >= 6 && lowerToken.Distinct().Count() <= 2)
+            return true;
+
+        // Keyboard walk runs of length 4+ (forward or reverse)
+        if (lowerToken.Length >= 4)
+        {
+            foreach (var row in KeyboardRows)
+            {
+                var reversed = new string(row.Reverse().ToArray());
+                for (int i = 0; i <= lowerToken.Length - 4; i++)
+                {
+                    var slice = lowerToken.Substring(i, 4);
+                    if (row.Contains(slice, StringComparison.Ordinal) || reversed.Contains(slice, StringComparison.Ordinal))
+                        return true;
+                }
+            }
+        }
+
+        // Long word without any vowel (excluding short acronyms up to 4 chars)
+        if (lowerToken.Length >= 5 && !lowerToken.Any(c => Vowels.Contains(c)))
+            return true;
+
+        // 5+ consecutive consonants
+        int consonantRun = 0;
+        foreach (var ch in lowerToken)
+        {
+            if (char.IsLetter(ch) && !Vowels.Contains(ch))
+            {
+                consonantRun++;
+                if (consonantRun >= 5)
+                    return true;
+            }
+            else
+            {
+                consonantRun = 0;
+            }
+        }
+
+        return false;
+    }
+
+    private static string SanitizeAssistantReply(string? rawReply)
+    {
+        var text = CleanExtractedText(rawReply);
+        if (string.IsNullOrEmpty(text))
+            return string.Empty;
+
+        var fieldReplacements = new (string Key, string Label)[]
+        {
+            ("contentDescription", "Ürün Bilgisi"),
+            ("senderName", "Gönderici Ad Soyad"),
+            ("senderPhone", "Gönderici Telefonu"),
+            ("recipientName", "Alıcı Ad Soyad"),
+            ("recipientPhone", "Alıcı Telefonu"),
+            ("districtName", "Varış İlçesi"),
+            ("streetAddress", "Açık Adres"),
+            ("packageType", "Paket Tipi"),
+            ("weightKg", "Ağırlık"),
+            ("volumetricWeight", "Desi"),
+            ("airCargoDestinationCode", "Hava Kargo Varış Kodu")
+        };
+
+        foreach (var (key, label) in fieldReplacements)
+        {
+            text = Regex.Replace(text, $@"['""`*]?\b{key}\b['""`*]?", label, RegexOptions.IgnoreCase);
+        }
+
+        // Fall back to deterministic Turkish message if internal schema jargon still leaked
+        if (Regex.IsMatch(text, @"\b(invalidFields|isSuspiciousOrFake|assistantReply|transcribedSummary|aiOperationNote|aiCustomerWarning|json|null)\b", RegexOptions.IgnoreCase))
+            return string.Empty;
+
+        return text.Trim();
+    }
+
+    private static string BuildPoliteMissingMessage(List<string> missingAccusativeLabels, string? districtName, string? contentDescription, bool isSuspiciousOrFake)
+    {
+        var formattedList = missingAccusativeLabels.Count switch
+        {
+            0 => "eksik bilgileri",
+            1 => missingAccusativeLabels[0],
+            _ => $"{string.Join(", ", missingAccusativeLabels[..^1])} ve {missingAccusativeLabels[^1]}"
+        };
+
+        if (isSuspiciousOrFake)
+            return $"Güvenli teslimat için yalnızca gerçek ve doğrulanabilir bilgilerle kayıt açabiliyoruz. Devam edebilmemiz için {formattedList} doğru şekilde paylaşır mısın?";
+
+        if (!string.IsNullOrWhiteSpace(districtName) && !string.IsNullOrWhiteSpace(contentDescription))
+            return $"{districtName} varışlı {contentDescription.ToLower(CultureInfo.GetCultureInfo("tr-TR"))} gönderini not aldım. Etiketini hazırlayabilmem için {formattedList} de girer misin?";
+
+        if (!string.IsNullOrWhiteSpace(districtName))
+            return $"{districtName} yönündeki gönderini not aldım. Etiketini hemen oluşturabilmem için {formattedList} de paylaşır mısın?";
+
+        if (!string.IsNullOrWhiteSpace(contentDescription))
+            return $"{contentDescription} gönderini not aldım. Kaydı tamamlayabilmem için {formattedList} de girer misin?";
+
+        return $"Gönderini eksiksiz oluşturabilmem için {formattedList} de paylaşır mısın?";
     }
 }

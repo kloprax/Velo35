@@ -10,6 +10,11 @@ public class DeliveryRoute
     public bool IsCompleted { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
+    // OpenRouteService + Gemini route optimization metadata
+    public string? RouteGeometryJson { get; set; }
+    public string? AiDispatchBrief { get; set; }
+    public string? OptimizationProvider { get; set; }
+
     public int VehicleId { get; set; }
     public Vehicle Vehicle { get; set; } = null!;
 
