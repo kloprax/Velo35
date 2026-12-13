@@ -1,4 +1,4 @@
-﻿using System.Text;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Velo35.DTOs;
@@ -187,7 +187,7 @@ public class GeminiService
         var systemInstruction = """
         Sen Velo35 kargo platformu için Türkçe konuşma-metin dönüştürme asistanısın.
         Ekli ses kaydındaki insan konuşmasını anlamını bozmadan, doğru Türkçe yazım ve noktalama ile birebir yazıya dök ve SADECE {"text": "..."} biçiminde geçerli JSON döndür.
-        Sık geçebilecek yer adları: İzmir, Konak, Bayraklı, Karşıyaka, Bostanlı, Çiğli, Menemen, Aliağa, Buca, Bornova, Kemalpaşa, Karabağlar, Gaziemir, Menderes, Torbalı, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, Adnan Menderes Havalimanı, ADB, İstanbul, Ankara, Antalya.
+        Sık geçebilecek yer adları: İzmir, Konak, Bayraklı, Karşıyaka, Bostanlı, Çiğli, Menemen, Aliağa, Foça, Bergama, Dikili, Kınık, Buca, Bornova, Kemalpaşa, Bayındır, Ödemiş, Beydağ, Kiraz, Karabağlar, Gaziemir, Menderes, Torbalı, Selçuk, Tire, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, Çeşme, Alaçatı, Karaburun, Mordoğan, Adnan Menderes Havalimanı, ADB, İstanbul, Ankara, Antalya.
         Sık geçebilecek terimler: koli, zarf, palet, desi, kilogram, kırılacak, soğuk zincir, ekspres, acil, hava kargo.
         Kural: Ses kaydı sessizse, yalnızca gürültü varsa veya anlaşılır insan konuşması yoksa kesinlikle {"text": ""} döndür; kullanıcı yönergesini asla metin olarak tekrarlama.
         """;
@@ -408,8 +408,8 @@ public class GeminiService
         Sen İzmir merkezli Velo35 lojistik firmasının çok modlu (metin, görsel ve ses) yapay zeka kargo kabul asistanısın.
         Kullanıcıdan gelen Türkçe metin, fotoğraf(lar) (ürün/paket fotoğrafı, el yazısı adres notu, fatura, ekran görüntüsü veya kargo etiketi) ve/veya Türkçe ses kaydını birlikte analiz edip SADECE geçerli bir JSON nesnesi döndür.
 
-        Geçerli İzmir ilçeleri listesi:
-        Konak, Bayraklı, Karşıyaka, Çiğli, Menemen, Aliağa, Buca, Bornova, Kemalpaşa, Karabağlar, Gaziemir, Menderes, Torbalı, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, ADB Havalimanı Kargo Terminali.
+        Geçerli İzmir ilçeleri listesi (30 ilçe + ADB):
+        Konak, Bayraklı, Karşıyaka, Çiğli, Menemen, Aliağa, Foça, Bergama, Dikili, Kınık, Buca, Bornova, Kemalpaşa, Bayındır, Ödemiş, Beydağ, Kiraz, Karabağlar, Gaziemir, Menderes, Torbalı, Selçuk, Tire, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, Çeşme, Karaburun, ADB Havalimanı Kargo Terminali.
 
         KATI KABUL VE DOĞRULUK KURALLARI:
         0. ASLA BİLGİ UYDURMA: Kullanıcının metninde, görselinde veya ses kaydında açıkça bulunmayan `senderName`, `senderPhone`, `recipientName`, `recipientPhone`, `districtName`, `streetAddress` veya `contentDescription` alanlarını tahmin edip doldurma; eksikse kesinlikle "" (telefonlar için null) döndür. Varsayılan olarak "Bireysel Gönderici" veya "Konak" yazma.
@@ -470,8 +470,8 @@ public class GeminiService
         Admin, hızlı simülasyon ve rota/koridor optimizasyonu testi yapmak için kısa, eksik veya örnek veriler (telefon olmadan, tek isimle, kısa adresle veya "test koli" gibi içeriklerle) girebilir.
         Hiçbir gönderiyi eksik bilgi veya test verisi gerekçesiyle reddetme; verilen metin, görsel ve/veya ses kaydından çıkarabildiğin tüm alanları doldur, eksik kalanları makul/kısa test değerleriyle tamamla ve SADECE geçerli bir JSON nesnesi döndür.
 
-        Geçerli İzmir ilçeleri listesi:
-        Konak, Bayraklı, Karşıyaka, Çiğli, Menemen, Aliağa, Buca, Bornova, Kemalpaşa, Karabağlar, Gaziemir, Menderes, Torbalı, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, ADB Havalimanı Kargo Terminali.
+        Geçerli İzmir ilçeleri listesi (30 ilçe + ADB):
+        Konak, Bayraklı, Karşıyaka, Çiğli, Menemen, Aliağa, Foça, Bergama, Dikili, Kınık, Buca, Bornova, Kemalpaşa, Bayındır, Ödemiş, Beydağ, Kiraz, Karabağlar, Gaziemir, Menderes, Torbalı, Selçuk, Tire, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, Çeşme, Karaburun, ADB Havalimanı Kargo Terminali.
 
         Kurallar:
         1. Metin, görsel ve ses kaydındaki tüm gerçek bilgileri (gönderici, alıcı, telefon, ilçe, adres, içerik, ağırlık, desi, kırılacak, ekspres, soğuk zincir, hava kargo) öncelikli olarak çıkar.

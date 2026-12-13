@@ -2,11 +2,58 @@ using Velo35.Models;
 
 namespace Velo35.Services;
 
+public record FeeBreakdown(
+    decimal BaseFee,
+    decimal DistanceFee,
+    decimal VolumeFee,
+    decimal BillableWeight,
+    decimal FragileFee,
+    decimal ExpressExtraFee,
+    decimal ColdChainFee,
+    decimal AirCargoFee,
+    decimal TotalFee
+);
+
 public class LogisticsEngine
 {
     public string GenerateTrackingCode() => $"VL-{Random.Shared.Next(10000, 99999)}";
 
     public string GenerateDeliveryPin() => Random.Shared.Next(1000, 9999).ToString();
+
+    public FeeBreakdown CalculateFeeBreakdown(
+        District district,
+        double weightKg,
+        double volumetricWeight,
+        bool isFragile,
+        bool isExpress,
+        bool isColdChain,
+        string? airCargoDestinationCode)
+    {
+        decimal baseFee = 85m;
+        decimal billableWeight = Math.Round((decimal)Math.Max(weightKg, volumetricWeight), 2);
+        decimal distanceFee = Math.Round((decimal)district.DistanceFromKonakKm * 3.5m, 2);
+        decimal volumeFee = Math.Round(billableWeight * 18m, 2);
+        decimal fragileFee = isFragile ? 45m : 0m;
+
+        decimal subtotalBeforeExpress = baseFee + distanceFee + volumeFee + fragileFee;
+        decimal expressExtraFee = isExpress ? Math.Round(subtotalBeforeExpress * 0.4m, 2) : 0m;
+        decimal coldChainFee = isColdChain ? 120m : 0m;
+        decimal airCargoFee = !string.IsNullOrWhiteSpace(airCargoDestinationCode) ? 250m : 0m;
+
+        decimal total = Math.Round(subtotalBeforeExpress + expressExtraFee + coldChainFee + airCargoFee, 2);
+
+        return new FeeBreakdown(
+            baseFee,
+            distanceFee,
+            volumeFee,
+            billableWeight,
+            fragileFee,
+            expressExtraFee,
+            coldChainFee,
+            airCargoFee,
+            total
+        );
+    }
 
     public decimal CalculateFee(
         District district,
@@ -17,19 +64,32 @@ public class LogisticsEngine
         bool isColdChain,
         string? airCargoDestinationCode)
     {
-        decimal baseFee = 85m;
-        decimal billableWeight = (decimal)Math.Max(weightKg, volumetricWeight);
-        decimal distanceFee = (decimal)district.DistanceFromKonakKm * 3.5m;
-        decimal volumeFee = billableWeight * 18m;
+        return CalculateFeeBreakdown(
+            district,
+            weightKg,
+            volumetricWeight,
+            isFragile,
+            isExpress,
+            isColdChain,
+            airCargoDestinationCode).TotalFee;
+    }
 
-        decimal total = baseFee + distanceFee + volumeFee;
+    public VehicleType RecommendVehicleType(
+        double weightKg,
+        double volumetricWeight,
+        PackageType packageType,
+        bool isColdChain)
+    {
+        if (isColdChain)
+            return VehicleType.Refrigerated;
 
-        if (isFragile) total += 45m;
-        if (isExpress) total *= 1.4m;
-        if (isColdChain) total += 120m;
-        if (!string.IsNullOrWhiteSpace(airCargoDestinationCode)) total += 250m;
+        if (packageType == PackageType.Pallet || weightKg > 1200 || volumetricWeight > 1200)
+            return VehicleType.Truck;
 
-        return Math.Round(total, 2);
+        if (weightKg <= 25 && volumetricWeight <= 20 && packageType != PackageType.Pallet)
+            return VehicleType.Motorcycle;
+
+        return VehicleType.Van;
     }
 
     public DateTime CalculateEstimatedDelivery(District district, bool isExpress)
@@ -80,6 +140,7 @@ public class LogisticsEngine
 
     public static string GetStatusLabel(ShipmentStatus status) => status switch
     {
+        ShipmentStatus.PendingApproval => "Onay Bekliyor",
         ShipmentStatus.Received => "Alındı",
         ShipmentStatus.InTransit => "Aktarmada",
         ShipmentStatus.OutForDelivery => "Dağıtımda",

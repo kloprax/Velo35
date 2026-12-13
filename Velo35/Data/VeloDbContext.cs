@@ -1,4 +1,4 @@
-﻿using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore;
 using Velo35.Models;
 
 namespace Velo35.Data;
@@ -47,7 +47,7 @@ public class VeloDbContext : DbContext
             entity.Property(d => d.Latitude).HasColumnName("Enlem");
             entity.Property(d => d.Longitude).HasColumnName("Boylam");
 
-            // 18 İzmir districts + ADB Airport Cargo Terminal
+            // All 30 İzmir districts + ADB Airport Cargo Terminal (31 service points)
             entity.HasData(
                 // Central
                 new District { Id = 1, Name = "Konak", City = "İzmir", Corridor = CorridorType.Central, DistanceFromKonakKm = 1.5, Latitude = 38.4192, Longitude = 27.1287 },
@@ -58,17 +58,27 @@ public class VeloDbContext : DbContext
                 new District { Id = 4, Name = "Çiğli", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 18.5, Latitude = 38.4962, Longitude = 27.0616 },
                 new District { Id = 5, Name = "Menemen", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 32.0, Latitude = 38.6067, Longitude = 27.0706 },
                 new District { Id = 6, Name = "Aliağa", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 58.0, Latitude = 38.7994, Longitude = 26.9722 },
+                new District { Id = 20, Name = "Foça", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 69.0, Latitude = 38.6703, Longitude = 26.7564 },
+                new District { Id = 21, Name = "Bergama", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 105.0, Latitude = 39.1214, Longitude = 27.1799 },
+                new District { Id = 22, Name = "Dikili", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 119.0, Latitude = 39.0736, Longitude = 26.8897 },
+                new District { Id = 23, Name = "Kınık", City = "İzmir", Corridor = CorridorType.North, DistanceFromKonakKm = 124.0, Latitude = 39.0867, Longitude = 27.3814 },
 
                 // East Corridor
                 new District { Id = 7, Name = "Buca", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 9.6, Latitude = 38.3887, Longitude = 27.1753 },
                 new District { Id = 8, Name = "Bornova", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 10.8, Latitude = 38.4697, Longitude = 27.2138 },
                 new District { Id = 9, Name = "Kemalpaşa", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 29.5, Latitude = 38.4264, Longitude = 27.4172 },
+                new District { Id = 24, Name = "Bayındır", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 78.0, Latitude = 38.2186, Longitude = 27.6481 },
+                new District { Id = 25, Name = "Ödemiş", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 113.0, Latitude = 38.2289, Longitude = 27.9711 },
+                new District { Id = 26, Name = "Beydağ", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 140.0, Latitude = 38.0844, Longitude = 28.2094 },
+                new District { Id = 27, Name = "Kiraz", City = "İzmir", Corridor = CorridorType.East, DistanceFromKonakKm = 142.0, Latitude = 38.2308, Longitude = 28.2044 },
 
                 // South Corridor & Air Cargo Transfer
                 new District { Id = 10, Name = "Karabağlar", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 5.8, Latitude = 38.3746, Longitude = 27.1338 },
                 new District { Id = 11, Name = "Gaziemir", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 13.8, Latitude = 38.3228, Longitude = 27.1280 },
                 new District { Id = 12, Name = "Menderes", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 23.0, Latitude = 38.2547, Longitude = 27.1333 },
                 new District { Id = 13, Name = "Torbalı", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 46.0, Latitude = 38.1558, Longitude = 27.3622 },
+                new District { Id = 28, Name = "Selçuk", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 75.0, Latitude = 37.9508, Longitude = 27.3686 },
+                new District { Id = 29, Name = "Tire", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 84.0, Latitude = 38.0894, Longitude = 27.7347 },
 
                 // West (Peninsula) Corridor
                 new District { Id = 14, Name = "Balçova", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 9.2, Latitude = 38.3911, Longitude = 27.0439 },
@@ -76,6 +86,8 @@ public class VeloDbContext : DbContext
                 new District { Id = 16, Name = "Güzelbahçe", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 24.5, Latitude = 38.3711, Longitude = 26.8906 },
                 new District { Id = 17, Name = "Urla", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 38.5, Latitude = 38.3229, Longitude = 26.7640 },
                 new District { Id = 18, Name = "Seferihisar", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 47.0, Latitude = 38.1969, Longitude = 26.8389 },
+                new District { Id = 30, Name = "Çeşme", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 85.0, Latitude = 38.3236, Longitude = 26.3028 },
+                new District { Id = 31, Name = "Karaburun", City = "İzmir", Corridor = CorridorType.West, DistanceFromKonakKm = 102.0, Latitude = 38.6383, Longitude = 26.5128 },
 
                 // Air Cargo Transfer Hub
                 new District { Id = 19, Name = "ADB Havalimanı Kargo Terminali", City = "İzmir", Corridor = CorridorType.South, DistanceFromKonakKm = 18.2, Latitude = 38.2924, Longitude = 27.1570 }
@@ -174,6 +186,10 @@ public class VeloDbContext : DbContext
             entity.Property(s => s.RawAiInput).HasColumnName("HamAiMetni");
             entity.Property(s => s.AiCustomerWarning).HasColumnName("AiMusteriUyarisi");
             entity.Property(s => s.AiOperationNote).HasColumnName("AiOperasyonNotu");
+            entity.Property(s => s.SubmissionSource).HasColumnName("SubmissionSource");
+            entity.Property(s => s.RequesterIp).HasColumnName("RequesterIp");
+            entity.Property(s => s.ApprovedAt).HasColumnName("ApprovedAt");
+            entity.Property(s => s.ApprovedByUserId).HasColumnName("ApprovedByUserId");
             entity.Property(s => s.GeocodedLatitude).HasColumnName("GeocodedLatitude");
             entity.Property(s => s.GeocodedLongitude).HasColumnName("GeocodedLongitude");
             entity.Property(s => s.GeocodeSource).HasColumnName("GeocodeSource");

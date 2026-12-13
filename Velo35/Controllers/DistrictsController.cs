@@ -20,7 +20,9 @@ public class DistrictsController : ControllerBase
     public async Task<IActionResult> GetDistricts()
     {
         var districts = await _context.Districts
-            .OrderBy(d => d.Id)
+            .OrderBy(d => d.Id == 19 ? 1 : 0)
+            .ThenBy(d => d.Corridor)
+            .ThenBy(d => d.DistanceFromKonakKm)
             .Select(d => new
             {
                 d.Id,

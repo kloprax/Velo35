@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261211i">
+  <link rel="stylesheet" href="css/style.css?v=20261213a">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -157,7 +157,9 @@
 
         <!-- 3.2 PANEL SEKMELERİ -->
         <div class="panel-tabs" role="tablist" aria-label="Panel Sekmeleri">
-          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="shipments">Kargolar</button>
+          <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-tab="shipments">
+            Kargolar <span class="tab-count-badge hidden" id="tab-pending-approval-badge">0</span>
+          </button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="routes">Rotalar &amp; Seferler</button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-tab="fleet">Filo</button>
           <!-- Sadece Admin rolündeki kullanıcılara görünür -->
@@ -166,14 +168,30 @@
         </div>
 
         <!-- ================================================================
-             SEKME 1: KARGOLAR (Filtreleme + Durum & PIN Güncelleme)
+             SEKME 1: KARGOLAR (Onay Kuyruğu + Filtreleme + Düzenleme + Durum)
              ================================================================ -->
         <div class="tab-panel" id="tab-shipments" role="tabpanel">
+          <!-- Admin Onayı Bekleyen Manuel Talepler Şeridi -->
+          <div class="pending-approval-banner hidden" id="pending-approval-banner" role="status">
+            <div class="pending-approval-copy">
+              <span class="badge badge-warn">Admin Onayı Bekliyor</span>
+              <span>Manuel formdan gelen <strong class="mono" id="pending-approval-count">0</strong> gönderi talebi adres ve içerik kontrolü bekliyor. Onaylanmadan sabah dağıtımına dahil edilmezler.</span>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-primary btn-sm" id="filter-pending-approval-btn">Onay bekleyenleri filtrele</button>
+              <button type="button" class="btn btn-ghost btn-sm hidden" id="purge-expired-pending-btn">48 saat+ onaysızları temizle</button>
+            </div>
+          </div>
+
           <div class="panel-toolbar">
             <div class="toolbar-group">
+              <label for="filter-search" class="sr-only">Kargo Ara</label>
+              <input type="search" id="filter-search" class="form-input panel-search-input" placeholder="Takip kodu, alıcı, adres ara...">
+
               <label for="filter-status" class="sr-only">Durum Filtresi</label>
               <select id="filter-status" class="form-select">
                 <option value="">Tüm Durumlar</option>
+                <option value="PendingApproval">Onay Bekliyor</option>
                 <option value="Received">Alındı</option>
                 <option value="InTransit">Aktarmada</option>
                 <option value="OutForDelivery">Dağıtımda</option>
@@ -193,6 +211,7 @@
             </div>
 
             <div class="toolbar-group">
+              <button type="button" class="btn btn-primary btn-sm" id="open-staff-manual-btn">+ Manuel kargo ekle</button>
               <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="purge-completed-shipments-btn">Tamamlananları temizle</button>
               <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="purge-all-shipments-btn">Tümünü sil</button>
               <button type="button" class="btn btn-secondary btn-sm" id="refresh-shipments-btn">Yenile</button>
@@ -207,8 +226,8 @@
                   <th>Alıcı &amp; Adres</th>
                   <th>Koridor / Paket</th>
                   <th>Sefer &amp; Araç</th>
-                  <th>AI Operasyon Notu</th>
-                  <th>Durum Güncelle</th>
+                  <th>AI / Operasyon Notu</th>
+                  <th>İşlem / Durum</th>
                 </tr>
               </thead>
               <tbody id="shipments-tbody">
@@ -683,6 +702,155 @@
     </div>
   </main>
 
+  <!-- Admin Kargo İnceleme, Düzenleme, Onay ve Manuel Oluşturma Modalı -->
+  <div class="modal-backdrop hidden" id="shipment-modal" role="dialog" aria-modal="true" aria-labelledby="shipment-modal-title">
+    <div class="modal-dialog card">
+      <div class="modal-header">
+        <div>
+          <span class="section-eyebrow" id="shipment-modal-eyebrow" style="margin-bottom:4px;">Yönetici İncelemesi</span>
+          <h2 id="shipment-modal-title" style="font-size:1.22rem;">Gönderiyi İncele &amp; Onayla</h2>
+        </div>
+        <button type="button" class="icon-btn" id="shipment-modal-close" aria-label="Pencereyi kapat">×</button>
+      </div>
+
+      <div class="modal-meta-bar hidden" id="shipment-modal-meta"></div>
+
+      <form id="shipment-modal-form" novalidate>
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="sm-sender-name" class="form-label">Gönderici Ad Soyad / Firma</label>
+            <input type="text" id="sm-sender-name" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label for="sm-sender-phone" class="form-label">Gönderici Telefonu</label>
+            <input type="tel" id="sm-sender-phone" class="form-input mono" placeholder="0532 000 00 00">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="sm-recipient-name" class="form-label">Alıcı Ad Soyad / Firma</label>
+            <input type="text" id="sm-recipient-name" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label for="sm-recipient-phone" class="form-label">Alıcı Telefonu</label>
+            <input type="tel" id="sm-recipient-phone" class="form-input mono" placeholder="0544 000 00 00">
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="sm-delivery-mode" class="form-label">Teslimat Türü</label>
+            <select id="sm-delivery-mode" class="form-select">
+              <option value="izmir">İzmir İçi (30 İlçe)</option>
+              <option value="air">Şehir Dışı (ADB Hava Kargo)</option>
+            </select>
+          </div>
+
+          <div class="form-group" id="sm-district-wrap">
+            <label for="sm-district" class="form-label">Varış İlçesi</label>
+            <select id="sm-district" class="form-select" required></select>
+          </div>
+
+          <div class="form-group hidden" id="sm-air-wrap">
+            <label for="sm-air-code" class="form-label">Hava Kargo Hedef (IATA)</label>
+            <select id="sm-air-code" class="form-select">
+              <option value="IST">İstanbul (IST)</option>
+              <option value="ESB">Ankara (ESB)</option>
+              <option value="AYT">Antalya (AYT)</option>
+              <option value="COV">Adana / Mersin (COV)</option>
+              <option value="TZX">Trabzon (TZX)</option>
+              <option value="GZT">Gaziantep (GZT)</option>
+              <option value="DIY">Diyarbakır (DIY)</option>
+              <option value="ASR">Kayseri (ASR)</option>
+              <option value="SZF">Samsun (SZF)</option>
+              <option value="BJV">Bodrum (BJV)</option>
+              <option value="DLM">Dalaman (DLM)</option>
+              <option value="VAN">Van (VAN)</option>
+              <option value="ERZ">Erzurum (ERZ)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="sm-address" class="form-label">Açık Teslimat Adresi</label>
+          <input type="text" id="sm-address" class="form-input" placeholder="Mahalle, cadde/sokak ve bina/daire no" required>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="sm-content" class="form-label">Paket İçeriği</label>
+            <input type="text" id="sm-content" class="form-input" required>
+          </div>
+          <div class="form-group">
+            <label for="sm-pkg-type" class="form-label">Paket Tipi</label>
+            <select id="sm-pkg-type" class="form-select">
+              <option value="Envelope">Zarf</option>
+              <option value="Box">Koli</option>
+              <option value="Pallet">Palet</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="sm-weight" class="form-label">Ağırlık (kg)</label>
+            <input type="number" id="sm-weight" class="form-input mono" min="0.1" max="3500" step="0.5" value="2" required>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="sm-desi" class="form-label">Desi</label>
+            <input type="number" id="sm-desi" class="form-input mono" min="0.1" max="5000" step="0.5" value="2" required>
+          </div>
+          <div class="form-group">
+            <span class="form-label">Özel Taşıma</span>
+            <div class="option-chips-row">
+              <label class="option-chip-check">
+                <input type="checkbox" id="sm-fragile">
+                <span>Kırılacak</span>
+              </label>
+              <label class="option-chip-check">
+                <input type="checkbox" id="sm-express">
+                <span>Ekspres</span>
+              </label>
+              <label class="option-chip-check">
+                <input type="checkbox" id="sm-cold">
+                <span>Soğuk Zincir</span>
+              </label>
+            </div>
+          </div>
+        </div>
+
+        <div class="form-grid-2" id="sm-notes-row">
+          <div class="form-group">
+            <label for="sm-op-note" class="form-label">Operasyon / Kurye Notu</label>
+            <input type="text" id="sm-op-note" class="form-input" placeholder="İç ekip talimatı">
+          </div>
+          <div class="form-group" id="sm-cust-warn-wrap">
+            <label for="sm-cust-warn" class="form-label">Müşteri Uyarısı</label>
+            <input type="text" id="sm-cust-warn" class="form-input" placeholder="Paketleme / sigorta uyarısı">
+          </div>
+        </div>
+
+        <div class="form-group hidden" id="sm-approval-note-wrap">
+          <label for="sm-approval-note" class="form-label">Onay / Düzenleme Açıklaması (İsteğe Bağlı)</label>
+          <input type="text" id="sm-approval-note" class="form-input" placeholder="Örn: Adres ve ağırlık teyit edildi, onaylandı.">
+        </div>
+
+        <div class="modal-footer">
+          <div class="manual-fee-pill">
+            <span class="manual-fee-label">Hesaplanan Ücret</span>
+            <strong class="mono" id="sm-live-fee">— ₺</strong>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-danger-ghost btn-sm hidden" id="sm-reject-btn">Reddet &amp; Sil</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="sm-cancel-btn">İptal</button>
+            <button type="submit" class="btn btn-primary" id="sm-submit-btn">Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <!-- Bildirim Kutuları (Toast) -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
@@ -690,6 +858,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261211i" defer></script>
+  <script src="js/panel.js?v=20261213a" defer></script>
 </body>
 </html>

@@ -50,10 +50,10 @@ public class OpenRouteService
     private const string GeocodeUrl = "https://api.heigit.org/pelias/v1/search";
     private const string OptimizationUrl = "https://api.heigit.org/vroom/v0";
     private const string DirectionsUrl = "https://api.heigit.org/openrouteservice/v2/directions/driving-car/geojson";
-    private const double MinIzmirLat = 37.90;
-    private const double MaxIzmirLat = 39.05;
-    private const double MinIzmirLon = 26.30;
-    private const double MaxIzmirLon = 27.70;
+    private const double MinIzmirLat = 37.80;
+    private const double MaxIzmirLat = 39.40;
+    private const double MinIzmirLon = 26.15;
+    private const double MaxIzmirLon = 28.45;
 
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _config;

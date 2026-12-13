@@ -1,5 +1,7 @@
 using System.Text;
+using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Velo35.Data;
@@ -9,6 +11,55 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, ct) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        context.HttpContext.Response.ContentType = "application/json; charset=utf-8";
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            message = "Çok fazla istek gönderdiniz. Güvenlik ve spam koruması nedeniyle lütfen kısa bir süre bekleyip tekrar deneyin."
+        }, ct);
+    };
+
+    static string GetClientIp(HttpContext http) =>
+        http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    options.AddPolicy("public-quote", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 45,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("public-ai", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 12,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("public-manual", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 6,
+            Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("public-contact", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 5,
+            Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0
+        }));
+});
 
 builder.Services.AddCors(options =>
 {
@@ -75,6 +126,7 @@ app.UseStaticFiles(new StaticFileOptions
 });
 
 app.UseCors("AllowFrontend");
+app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();

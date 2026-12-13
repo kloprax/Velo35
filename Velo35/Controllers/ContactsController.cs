@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.EntityFrameworkCore;
 using Velo35.Data;
 using Velo35.DTOs;
@@ -20,6 +21,7 @@ public class ContactsController : ControllerBase
 
     // POST: api/contacts
     [HttpPost]
+    [EnableRateLimiting("public-contact")]
     public async Task<IActionResult> SubmitRequest([FromBody] CreateContactRequest request)
     {
         if (string.IsNullOrWhiteSpace(request.FullNameOrCompany) || string.IsNullOrWhiteSpace(request.Email))

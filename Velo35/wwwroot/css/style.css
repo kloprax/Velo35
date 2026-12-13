@@ -3276,6 +3276,457 @@ button {
 }
 
 /* --------------------------------------------------------------------------
+   13B. HIZLI FİYAT TEKLİFİ, MANUEL FORM, ONAY KUYRUĞU VE ADMİN MODALI
+   -------------------------------------------------------------------------- */
+.quote-grid {
+  display: grid;
+  grid-template-columns: 1.08fr 0.92fr;
+  gap: 24px;
+  align-items: start;
+}
+
+.segmented-switch {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 6px;
+  padding: 5px;
+  background: var(--bg-secondary);
+  border: 1px solid var(--border-thin);
+  border-radius: var(--radius-md);
+}
+
+.segmented-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 10px 14px;
+  border-radius: calc(var(--radius-md) - 4px);
+  font-size: 0.88rem;
+  font-weight: 600;
+  color: var(--text-body);
+  background: transparent;
+  transition: background-color 0.2s ease, color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.segmented-btn:hover {
+  color: var(--text-main);
+}
+
+.segmented-btn.is-active {
+  background: var(--bg-card);
+  color: var(--text-main);
+  box-shadow: var(--shadow-sm);
+}
+
+.composer-mode-switch {
+  margin-bottom: 18px;
+}
+
+.mode-pill-tag {
+  font-size: 0.7rem;
+  padding: 2px 7px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border: 1px solid var(--warn-border);
+}
+
+.form-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+
+.form-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.label-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.link-inline-btn {
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--text-body);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.link-inline-btn:hover {
+  color: var(--text-main);
+}
+
+.quote-dims-box {
+  margin-top: 12px;
+  padding: 12px 14px;
+  background: var(--bg-soft);
+  border: 1px dashed var(--border-mid);
+  border-radius: var(--radius-sm);
+}
+
+.quote-dims-hint {
+  font-size: 0.75rem;
+  color: var(--text-muted);
+  margin-bottom: 10px;
+}
+
+.option-chips-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.option-chip-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-thin);
+  border-radius: var(--radius-pill);
+  font-size: 0.84rem;
+  font-weight: 500;
+  color: var(--text-main);
+  cursor: pointer;
+  transition: border-color 0.2s ease, background-color 0.2s ease;
+}
+
+.option-chip-check:hover {
+  border-color: var(--border-strong);
+}
+
+.option-chip-check input {
+  accent-color: var(--btn-bg);
+  width: 15px;
+  height: 15px;
+}
+
+.option-chip-check small {
+  color: var(--text-muted);
+  font-size: 0.76rem;
+}
+
+.quote-result-card {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  position: sticky;
+  top: 90px;
+}
+
+.quote-result-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.quote-eyebrow {
+  font-size: 0.75rem;
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+
+.quote-price-hero {
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border-thin);
+}
+
+.quote-price-amount {
+  font-size: clamp(2rem, 3.6vw, 2.75rem);
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.1;
+  color: var(--text-main);
+}
+
+.quote-price-sub {
+  margin-top: 6px;
+  font-size: 0.86rem;
+  color: var(--text-body);
+}
+
+.quote-stats-row {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 10px;
+}
+
+.quote-stat {
+  padding: 10px 12px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-thin);
+  border-radius: var(--radius-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.quote-stat-label {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+}
+
+.quote-stat strong {
+  font-size: 0.9rem;
+  color: var(--text-main);
+}
+
+.quote-breakdown {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 0.86rem;
+  color: var(--text-body);
+}
+
+.quote-breakdown li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border-thin);
+}
+
+.quote-breakdown li:last-child {
+  border-bottom: none;
+  padding-bottom: 0;
+}
+
+.quote-disclaimer {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+
+.quote-cta-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+
+/* Manuel Form & Anti-Spam Honeypot */
+.hp-field {
+  position: absolute;
+  left: -9999px;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.manual-policy-banner {
+  padding: 13px 15px;
+  margin-bottom: 16px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  color: var(--warn-text);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.manual-policy-banner strong {
+  display: block;
+  margin-bottom: 3px;
+  font-size: 0.86rem;
+}
+
+.manual-policy-banner p {
+  margin: 0;
+}
+
+.manual-submit-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-thin);
+}
+
+.manual-fee-pill {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.manual-fee-label {
+  font-size: 0.73rem;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.manual-fee-pill strong {
+  font-size: 1.15rem;
+  color: var(--text-main);
+}
+
+.ai-fallback-row {
+  margin-top: 10px;
+  display: flex;
+  justify-content: flex-start;
+}
+
+.label-pending-banner {
+  margin: 4px 0 12px;
+  padding: 8px 10px;
+  background: #FFFBEB;
+  color: #92400E;
+  border: 1px solid #F59E0B;
+  border-radius: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.71rem;
+  font-weight: 600;
+  text-align: center;
+  letter-spacing: 0.03em;
+}
+
+.pending-track-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  margin-bottom: 18px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-sm);
+  color: var(--warn-text);
+  font-size: 0.86rem;
+}
+
+/* Koridor Arama */
+.corridor-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.district-search-input,
+.panel-search-input {
+  width: 240px;
+  max-width: 100%;
+  padding: 8px 12px;
+  font-size: 0.86rem;
+}
+
+/* Panel Onay Kuyruğu Şeridi & Sekme Rozeti */
+.tab-count-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 6px;
+  margin-left: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--warn-text);
+  color: #FFFFFF;
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+.pending-approval-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  margin-bottom: 16px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn-border);
+  border-radius: var(--radius-md);
+  color: var(--warn-text);
+  font-size: 0.86rem;
+}
+
+.pending-approval-copy {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.data-table tbody tr.is-pending-approval {
+  background: color-mix(in srgb, var(--warn-bg) 55%, var(--bg-card));
+}
+
+/* Admin İnceleme / Düzenleme / Manuel Oluşturma Modalı */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1500;
+  background: rgba(10, 10, 12, 0.62);
+  backdrop-filter: blur(4px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 720px;
+  max-height: calc(100vh - 40px);
+  overflow-y: auto;
+  padding: 26px;
+  box-shadow: var(--shadow-md);
+}
+
+.modal-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.modal-meta-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 18px;
+  padding: 10px 14px;
+  margin-bottom: 16px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-thin);
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  color: var(--text-body);
+}
+
+.modal-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 12px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-thin);
+}
+
+/* --------------------------------------------------------------------------
    14. RESPONSIVE KURALLAR (TABLET & MOBİL — SIFIR YATAY TAŞMA)
    -------------------------------------------------------------------------- */
 @media (max-width: 1024px) {
@@ -3284,10 +3735,15 @@ button {
   }
 
   .ai-grid,
+  .quote-grid,
   .contact-grid,
   .admin-split,
   .route-workspace {
     grid-template-columns: 1fr;
+  }
+
+  .quote-result-card {
+    position: static;
   }
 
   .pending-corridors-grid {
@@ -3304,6 +3760,22 @@ button {
 }
 
 @media (max-width: 768px) {
+  .form-grid-2,
+  .form-grid-3,
+  .quote-stats-row,
+  .quote-cta-row {
+    grid-template-columns: 1fr;
+  }
+
+  .district-search-input,
+  .panel-search-input {
+    width: 100%;
+  }
+
+  .modal-dialog {
+    padding: 18px;
+  }
+
   .container {
     padding: 0 16px;
   }

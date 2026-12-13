@@ -1,4 +1,4 @@
-﻿namespace Velo35.Models;
+namespace Velo35.Models;
 
 public enum UserRole
 {
@@ -12,7 +12,8 @@ public enum ShipmentStatus
     InTransit = 2,
     OutForDelivery = 3,
     Delivered = 4,
-    Cancelled = 5
+    Cancelled = 5,
+    PendingApproval = 6
 }
 
 public enum CorridorType

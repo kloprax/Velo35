@@ -32,6 +32,7 @@ function formatCorridor(corridor) {
 // Backend'den gelen kargo durum enum değerlerini Türkçe karşılığına çevirir
 function formatStatus(status) {
   const map = {
+    PendingApproval: "Onay Bekliyor",
     Received: "Alındı",
     InTransit: "Aktarmada",
     OutForDelivery: "Dağıtımda",
@@ -370,22 +371,27 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
       statusBadge.classList.add("badge-error");
     } else if (shipment.status === "Delivered") {
       statusBadge.classList.add("badge-success");
+    } else if (shipment.status === "PendingApproval") {
+      statusBadge.classList.add("badge-warn");
     } else {
       statusBadge.classList.add("badge-dark");
     }
 
-    // 4 aşamalı durum çubuğu (İptal edildiyse çubuğu gizle)
+    const pendingNotice = document.getElementById("tr-pending-notice");
+    pendingNotice?.classList.toggle("hidden", shipment.status !== "PendingApproval");
+
+    // 4 aşamalı durum çubuğu (İptal edildiyse çubuğu gizle, onay bekliyorsa adım vurgusunu sıfırla)
     const stepper = document.getElementById("tr-stepper");
     if (shipment.status === "Cancelled") {
       stepper.classList.add("hidden");
     } else {
       stepper.classList.remove("hidden");
-      const currentStep = Number(shipment.statusCode) || 1;
+      const currentStep = shipment.status === "PendingApproval" ? 0 : (Number(shipment.statusCode) || 1);
       stepper.querySelectorAll(".step-item").forEach((item) => {
         const stepNo = Number(item.getAttribute("data-step"));
         item.classList.remove("is-done", "is-current");
-        if (stepNo < currentStep) item.classList.add("is-done");
-        if (stepNo === currentStep) item.classList.add("is-current");
+        if (currentStep > 0 && stepNo < currentStep) item.classList.add("is-done");
+        if (currentStep > 0 && stepNo === currentStep) item.classList.add("is-current");
       });
     }
 
@@ -646,9 +652,12 @@ function initAiShipment() {
     });
   });
 
+  const fallbackManualRow = document.getElementById("ai-fallback-manual-row");
+
   function hideMissingCard(restoreLabel = false) {
     composerBox?.classList.remove("is-needs-info");
     if (restoreLabel) clearLabelMissingState(true);
+    fallbackManualRow?.classList.add("hidden");
     if (!missingCard) return;
     missingCard.classList.remove("is-open", "is-error");
     missingCard.setAttribute("aria-hidden", "true");
@@ -662,13 +671,14 @@ function initAiShipment() {
     if (missingTitle) missingTitle.textContent = message;
     if (missingDesc) {
       missingDesc.textContent = isError
-        ? "Girdiğin metin ve ekli dosyalar korundu; birkaç saniye sonra tekrar deneyebilirsin."
+        ? "Girdiğin metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya hemen Manuel Form ile devam edebilirsin."
         : "";
       missingDesc.classList.toggle("hidden", !isError);
     }
     missingChips.innerHTML = "";
     missingChips.classList.add("hidden");
     missingDetected?.classList.add("hidden");
+    fallbackManualRow?.classList.toggle("hidden", !isError);
     missingCard.classList.add("is-open");
     missingCard.setAttribute("aria-hidden", "false");
   }
@@ -677,6 +687,7 @@ function initAiShipment() {
     if (!missingCard || !missingChips) return;
 
     missingCard.classList.remove("is-error");
+    fallbackManualRow?.classList.add("hidden");
     if (missingEyebrow) missingEyebrow.textContent = "Velo AI Asistan";
     if (missingTitle) {
       missingTitle.textContent = payload?.message || "Gönderini hazırlayabilmem için birkaç bilgiyi daha paylaşır mısın?";
@@ -1287,7 +1298,7 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
   return { isRecording };
 }
 
-// POST /api/shipments/ai yanıtıyla sağdaki termal etiketi günceller
+// POST /api/shipments/ai veya /api/shipments/manual yanıtıyla sağdaki termal etiketi günceller
 function updateShippingLabel(data) {
   document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
   document.getElementById("lbl-pin").textContent = data.deliveryPin || "----";
@@ -1304,6 +1315,12 @@ function updateShippingLabel(data) {
   document.getElementById("lbl-eta").textContent = formatDate(data.estimatedDeliveryAt);
   document.getElementById("lbl-price").textContent = formatCurrency(data.fee);
 
+  const pendingBanner = document.getElementById("lbl-pending-banner");
+  if (pendingBanner) {
+    const isPending = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval);
+    pendingBanner.classList.toggle("hidden", !isPending);
+  }
+
   // Müşteri uyarısı (operasyonel taşıma rozetleri yalnızca personel/admin panelinde gösterilir)
   const warnBox = document.getElementById("lbl-ai-warn");
   if (warnBox) {
@@ -1319,11 +1336,491 @@ function updateShippingLabel(data) {
   }
 }
 
+// Türkçe karakter duyarsız arama normalizasyonu
+function normalizeTrSearch(value) {
+  return String(value || "")
+    .toLocaleLowerCase("tr-TR")
+    .replace(/ç/g, "c")
+    .replace(/ğ/g, "g")
+    .replace(/ı/g, "i")
+    .replace(/ö/g, "o")
+    .replace(/ş/g, "s")
+    .replace(/ü/g, "u")
+    .trim();
+}
+
+// 30 İzmir ilçesini koridor bazlı optgroup ile <select> içine doldurur (ADB #19 ayrı sekmede)
+function populateDistrictSelect(selectEl, districts, preferredId = 3) {
+  if (!selectEl || !Array.isArray(districts) || districts.length === 0) return;
+  const izmirDistricts = districts.filter((d) => d.id !== 19);
+  const corridorOrder = ["Central", "North", "East", "South", "West"];
+
+  selectEl.innerHTML = "";
+  corridorOrder.forEach((corridorKey) => {
+    const groupItems = izmirDistricts.filter((d) => d.corridor === corridorKey);
+    if (groupItems.length === 0) return;
+
+    const optgroup = document.createElement("optgroup");
+    optgroup.label = `${formatCorridor(corridorKey)} Koridoru`;
+    groupItems.forEach((d) => {
+      const opt = document.createElement("option");
+      opt.value = String(d.id);
+      opt.textContent = `${d.name} (${Number(d.distanceFromKonakKm).toFixed(1)} km)`;
+      if (d.id === preferredId) opt.selected = true;
+      optgroup.appendChild(opt);
+    });
+    selectEl.appendChild(optgroup);
+  });
+}
+
+// Mod geçişleri ve fiyat teklifi -> gönderi formu aktarımı için ortak referanslar
+let switchComposerModeFn = null;
+let prefillManualFromQuoteFn = null;
+let triggerQuickQuoteFn = null;
+
 /* --------------------------------------------------------------------------
-   7. İZMİR KORİDOR AĞI (GET /api/districts) & SON OLUŞTURULAN GÖNDERİLER
+   6B. HIZLI FİYAT TEKLİFİ HESAPLAYICI (POST /api/shipments/quote)
    -------------------------------------------------------------------------- */
+function initQuickQuote() {
+  const modeIzmirBtn = document.getElementById("quote-mode-izmir");
+  const modeAirBtn = document.getElementById("quote-mode-air");
+  const districtWrap = document.getElementById("quote-district-wrap");
+  const districtSelect = document.getElementById("quote-district");
+  const airWrap = document.getElementById("quote-air-wrap");
+  const airSelect = document.getElementById("quote-air-code");
+  const pkgPillsWrap = document.getElementById("quote-pkg-pills");
+  const weightInput = document.getElementById("quote-weight");
+  const desiInput = document.getElementById("quote-desi");
+  const dimToggleBtn = document.getElementById("quote-dim-toggle");
+  const dimsBox = document.getElementById("quote-dims-box");
+  const lenInput = document.getElementById("quote-len");
+  const widInput = document.getElementById("quote-wid");
+  const heiInput = document.getElementById("quote-hei");
+  const fragileChk = document.getElementById("quote-fragile");
+  const expressChk = document.getElementById("quote-express");
+  const coldChk = document.getElementById("quote-cold");
+
+  const corridorBadge = document.getElementById("quote-corridor-badge");
+  const totalPriceEl = document.getElementById("quote-total-price");
+  const routeSummaryEl = document.getElementById("quote-route-summary");
+  const distanceEl = document.getElementById("quote-distance");
+  const etaEl = document.getElementById("quote-eta");
+  const vehicleEl = document.getElementById("quote-vehicle");
+  const breakdownList = document.getElementById("quote-breakdown-list");
+  const toAiBtn = document.getElementById("quote-to-ai-btn");
+  const toManualBtn = document.getElementById("quote-to-manual-btn");
+
+  if (!districtSelect || !totalPriceEl) return;
+
+  let quoteMode = "izmir";
+  let selectedPkg = "Box";
+  let quoteDebounce = null;
+  let lastQuoteResult = null;
+
+  function setMode(nextMode) {
+    quoteMode = nextMode === "air" ? "air" : "izmir";
+    modeIzmirBtn?.classList.toggle("is-active", quoteMode === "izmir");
+    modeAirBtn?.classList.toggle("is-active", quoteMode === "air");
+    districtWrap?.classList.toggle("hidden", quoteMode === "air");
+    airWrap?.classList.toggle("hidden", quoteMode !== "air");
+    requestQuote(true);
+  }
+
+  modeIzmirBtn?.addEventListener("click", () => setMode("izmir"));
+  modeAirBtn?.addEventListener("click", () => setMode("air"));
+
+  pkgPillsWrap?.addEventListener("click", (e) => {
+    const pill = e.target.closest(".filter-pill");
+    if (!pill) return;
+    pkgPillsWrap.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("is-active"));
+    pill.classList.add("is-active");
+    selectedPkg = pill.getAttribute("data-pkg") || "Box";
+
+    // Zarf veya Palet seçildiğinde kullanıcıya makul başlangıç değeri öner
+    if (selectedPkg === "Envelope" && Number(weightInput.value) > 2) {
+      weightInput.value = "0.5";
+      desiInput.value = "0.5";
+    } else if (selectedPkg === "Pallet" && Number(weightInput.value) < 30) {
+      weightInput.value = "80";
+      desiInput.value = "100";
+    }
+    requestQuote(true);
+  });
+
+  dimToggleBtn?.addEventListener("click", () => {
+    const nowHidden = dimsBox?.classList.toggle("hidden");
+    if (dimToggleBtn) {
+      dimToggleBtn.textContent = nowHidden ? "Ölçüden hesapla" : "Ölçüleri gizle";
+    }
+  });
+
+  function recalcDesiFromDims() {
+    const l = Number(lenInput?.value);
+    const w = Number(widInput?.value);
+    const h = Number(heiInput?.value);
+    if (l > 0 && w > 0 && h > 0) {
+      const desi = Math.max(0.5, Math.round(((l * w * h) / 3000) * 100) / 100);
+      desiInput.value = String(desi);
+      requestQuote(false);
+    }
+  }
+
+  [lenInput, widInput, heiInput].forEach((el) => el?.addEventListener("input", recalcDesiFromDims));
+
+  function buildPayload() {
+    const weightKg = Math.max(0.1, Number(weightInput.value) || 1);
+    const volumetricWeight = Math.max(0.5, Number(desiInput.value) || weightKg);
+    const l = Number(lenInput?.value) || null;
+    const w = Number(widInput?.value) || null;
+    const h = Number(heiInput?.value) || null;
+    const dimsVisible = dimsBox && !dimsBox.classList.contains("hidden");
+
+    return {
+      districtId: quoteMode === "izmir" ? (Number(districtSelect.value) || 1) : 19,
+      airCargoDestinationCode: quoteMode === "air" ? (airSelect?.value || "IST") : null,
+      packageType: selectedPkg,
+      weightKg,
+      volumetricWeight,
+      lengthCm: dimsVisible && l > 0 && w > 0 && h > 0 ? l : null,
+      widthCm: dimsVisible && l > 0 && w > 0 && h > 0 ? w : null,
+      heightCm: dimsVisible && l > 0 && w > 0 && h > 0 ? h : null,
+      isFragile: Boolean(fragileChk?.checked),
+      isExpress: Boolean(expressChk?.checked),
+      isColdChain: Boolean(coldChk?.checked)
+    };
+  }
+
+  function renderQuote(data) {
+    lastQuoteResult = data;
+    totalPriceEl.textContent = formatCurrency(data.totalFee);
+    corridorBadge.textContent = data.airCargoDestinationCode
+      ? `ADB → ${data.airCargoDestinationCode}`
+      : `${data.corridorLabel} Koridoru`;
+
+    const destLabel = data.airCargoDestinationCode
+      ? `ADB Havalimanı → ${data.airCargoDestinationCode}`
+      : data.district;
+    routeSummaryEl.textContent = `Konak Hub → ${destLabel} · ${formatPackageType(data.packageType)} (${data.billableWeight} kg/desi)`;
+    distanceEl.textContent = `${Number(data.distanceFromKonakKm).toFixed(1)} km`;
+    etaEl.textContent = `~${Number(data.estimatedDurationHours).toFixed(1)} saat`;
+    vehicleEl.textContent = data.recommendedVehicleLabel || "—";
+
+    const b = data.breakdown || {};
+    const rows = [
+      { label: "Taban gönderi ücreti", val: b.baseFee },
+      { label: `Mesafe ücreti (${Number(data.distanceFromKonakKm).toFixed(1)} km × 3,5 ₺)`, val: b.distanceFee },
+      { label: `Ağırlık / Desi ücreti (${b.billableWeight} × 18 ₺)`, val: b.volumeFee }
+    ];
+    if (Number(b.fragileFee) > 0) rows.push({ label: "Kırılacak özel koruma", val: b.fragileFee });
+    if (Number(b.expressExtraFee) > 0) rows.push({ label: "Ekspres hızlı teslimat (+%40)", val: b.expressExtraFee });
+    if (Number(b.coldChainFee) > 0) rows.push({ label: "Soğuk zincir (Frigorifik)", val: b.coldChainFee });
+    if (Number(b.airCargoFee) > 0) rows.push({ label: `ADB Hava Kargo aktarma (${data.airCargoDestinationCode})`, val: b.airCargoFee });
+
+    breakdownList.innerHTML = rows.map((row) => `
+      <li>
+        <span>${escapeHtml(row.label)}</span>
+        <strong class="mono">${escapeHtml(formatCurrency(row.val))}</strong>
+      </li>
+    `).join("");
+  }
+
+  async function executeQuote() {
+    try {
+      const result = await apiFetch("/api/shipments/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(buildPayload())
+      });
+      renderQuote(result);
+    } catch (err) {
+      totalPriceEl.textContent = "— ₺";
+      routeSummaryEl.textContent = err.message || "Fiyat hesaplanamadı.";
+    }
+  }
+
+  function requestQuote(immediate = false) {
+    if (quoteDebounce) clearTimeout(quoteDebounce);
+    if (immediate) {
+      executeQuote();
+    } else {
+      quoteDebounce = setTimeout(executeQuote, 220);
+    }
+  }
+
+  triggerQuickQuoteFn = () => requestQuote(true);
+
+  districtSelect.addEventListener("change", () => requestQuote(true));
+  airSelect?.addEventListener("change", () => requestQuote(true));
+  weightInput?.addEventListener("input", () => requestQuote(false));
+  desiInput?.addEventListener("input", () => requestQuote(false));
+  [fragileChk, expressChk, coldChk].forEach((chk) => chk?.addEventListener("change", () => requestQuote(true)));
+
+  // Teklif bilgilerini Velo AI metin kutusuna aktar
+  toAiBtn?.addEventListener("click", () => {
+    const payload = buildPayload();
+    const aiTextarea = document.getElementById("ai-prompt-input");
+    const targetName = quoteMode === "air"
+      ? `${airSelect?.options[airSelect.selectedIndex]?.text || payload.airCargoDestinationCode} (uçak kargo ile)`
+      : (lastQuoteResult?.district || "İzmir");
+
+    const extras = [];
+    if (payload.isExpress) extras.push("ekspres acil");
+    if (payload.isFragile) extras.push("kırılacak");
+    if (payload.isColdChain) extras.push("soğuk zincir");
+    const extraText = extras.length > 0 ? ` (${extras.join(", ")})` : "";
+
+    if (typeof switchComposerModeFn === "function") switchComposerModeFn("ai");
+    if (aiTextarea) {
+      aiTextarea.value = `${targetName} varışlı ${payload.weightKg} kg (${payload.volumetricWeight} desi) ${formatPackageType(payload.packageType).toLowerCase("tr-TR")}${extraText} göndereceğim. Gönderici: [Ad Soyad, 05XX XXX XX XX], Alıcı: [Ad Soyad, 05XX XXX XX XX], Adres: [Mahalle, cadde/sokak no], Ürün: [Somut ürün adı].`;
+      aiTextarea.focus();
+    }
+    document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    showToast("Teklif detayları Velo AI kutusuna aktarıldı; eksik kişisel bilgileri tamamlayıp oluşturabilirsin.", "success");
+  });
+
+  // Teklif bilgilerini Manuel Forma aktar
+  toManualBtn?.addEventListener("click", () => {
+    const payload = buildPayload();
+    if (typeof prefillManualFromQuoteFn === "function") {
+      prefillManualFromQuoteFn(quoteMode, payload);
+    }
+    if (typeof switchComposerModeFn === "function") switchComposerModeFn("manual");
+    document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth", block: "start" });
+    showToast("Teklif detayları Manuel Forma aktarıldı.", "success");
+  });
+}
+
+/* --------------------------------------------------------------------------
+   6C. MOD SEÇİCİ (VELO AI / MANUEL FORM) & ANTİ-SPAM ONAYLI MANUEL GÖNDERİ
+   -------------------------------------------------------------------------- */
+function initComposerModeAndManualForm() {
+  const aiBtn = document.getElementById("mode-ai-btn");
+  const manualBtn = document.getElementById("mode-manual-btn");
+  const aiPanel = document.getElementById("composer-panel-ai");
+  const manualPanel = document.getElementById("composer-panel-manual");
+  const aiSwitchManualBtn = document.getElementById("ai-switch-manual-btn");
+
+  const form = document.getElementById("manual-shipment-form");
+  const deliveryModeSelect = document.getElementById("man-delivery-mode");
+  const districtWrap = document.getElementById("man-district-wrap");
+  const districtSelect = document.getElementById("man-district");
+  const airWrap = document.getElementById("man-air-wrap");
+  const airSelect = document.getElementById("man-air-code");
+  const pkgSelect = document.getElementById("man-pkg-type");
+  const weightInput = document.getElementById("man-weight");
+  const desiInput = document.getElementById("man-desi");
+  const fragileChk = document.getElementById("man-fragile");
+  const expressChk = document.getElementById("man-express");
+  const coldChk = document.getElementById("man-cold");
+  const liveFeeEl = document.getElementById("man-live-fee");
+  const submitBtn = document.getElementById("manual-submit-btn");
+
+  if (!form) return;
+
+  let manualFormOpenedAt = Date.now();
+  let feeDebounce = null;
+
+  function switchMode(mode) {
+    const isManual = mode === "manual";
+    aiBtn?.classList.toggle("is-active", !isManual);
+    aiBtn?.setAttribute("aria-selected", String(!isManual));
+    manualBtn?.classList.toggle("is-active", isManual);
+    manualBtn?.setAttribute("aria-selected", String(isManual));
+    aiPanel?.classList.toggle("hidden", isManual);
+    manualPanel?.classList.toggle("hidden", !isManual);
+
+    if (isManual) {
+      manualFormOpenedAt = Date.now();
+      updateManualFeePreview(true);
+    }
+  }
+
+  switchComposerModeFn = switchMode;
+
+  aiBtn?.addEventListener("click", () => switchMode("ai"));
+  manualBtn?.addEventListener("click", () => switchMode("manual"));
+  aiSwitchManualBtn?.addEventListener("click", () => {
+    switchMode("manual");
+    document.getElementById("man-sender-name")?.focus();
+  });
+
+  function syncDeliveryModeUi() {
+    const isAir = deliveryModeSelect?.value === "air";
+    districtWrap?.classList.toggle("hidden", isAir);
+    airWrap?.classList.toggle("hidden", !isAir);
+    updateManualFeePreview(true);
+  }
+
+  deliveryModeSelect?.addEventListener("change", syncDeliveryModeUi);
+
+  prefillManualFromQuoteFn = (mode, payload) => {
+    if (deliveryModeSelect) deliveryModeSelect.value = mode === "air" ? "air" : "izmir";
+    if (mode === "air" && airSelect && payload.airCargoDestinationCode) {
+      airSelect.value = payload.airCargoDestinationCode;
+    } else if (districtSelect && payload.districtId) {
+      districtSelect.value = String(payload.districtId);
+    }
+    if (pkgSelect && payload.packageType) pkgSelect.value = payload.packageType;
+    if (weightInput) weightInput.value = String(payload.weightKg || 1);
+    if (desiInput) desiInput.value = String(payload.volumetricWeight || 1);
+    if (fragileChk) fragileChk.checked = Boolean(payload.isFragile);
+    if (expressChk) expressChk.checked = Boolean(payload.isExpress);
+    if (coldChk) coldChk.checked = Boolean(payload.isColdChain);
+    syncDeliveryModeUi();
+  };
+
+  async function fetchManualFee() {
+    if (!liveFeeEl) return;
+    const isAir = deliveryModeSelect?.value === "air";
+    const districtId = isAir ? 19 : (Number(districtSelect?.value) || 1);
+    const weightKg = Math.max(0.1, Number(weightInput?.value) || 1);
+    const volumetricWeight = Math.max(0.1, Number(desiInput?.value) || weightKg);
+
+    try {
+      const data = await apiFetch("/api/shipments/quote", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          districtId,
+          airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
+          packageType: pkgSelect?.value || "Box",
+          weightKg,
+          volumetricWeight,
+          isFragile: Boolean(fragileChk?.checked),
+          isExpress: Boolean(expressChk?.checked),
+          isColdChain: Boolean(coldChk?.checked)
+        })
+      });
+      liveFeeEl.textContent = formatCurrency(data.totalFee);
+    } catch {
+      liveFeeEl.textContent = "— ₺";
+    }
+  }
+
+  function updateManualFeePreview(immediate = false) {
+    if (feeDebounce) clearTimeout(feeDebounce);
+    if (immediate) fetchManualFee();
+    else feeDebounce = setTimeout(fetchManualFee, 240);
+  }
+
+  [districtSelect, airSelect, pkgSelect, fragileChk, expressChk, coldChk].forEach((el) =>
+    el?.addEventListener("change", () => updateManualFeePreview(true))
+  );
+  [weightInput, desiInput].forEach((el) =>
+    el?.addEventListener("input", () => updateManualFeePreview(false))
+  );
+
+  const FIELD_INPUT_MAP = {
+    senderName: "man-sender-name",
+    senderPhone: "man-sender-phone",
+    recipientName: "man-recipient-name",
+    recipientPhone: "man-recipient-phone",
+    districtId: "man-district",
+    streetAddress: "man-address",
+    contentDescription: "man-content",
+    weightKg: "man-weight",
+    volumetricWeight: "man-desi"
+  };
+
+  function clearManualFieldErrors() {
+    Object.entries(FIELD_INPUT_MAP).forEach(([key, inputId]) => {
+      document.getElementById(inputId)?.classList.remove("is-invalid");
+      const errSpan = document.getElementById(`err-man-${key}`);
+      if (errSpan) errSpan.textContent = "";
+    });
+  }
+
+  // Yazarken ilgili alan hatasını temizle
+  Object.entries(FIELD_INPUT_MAP).forEach(([key, inputId]) => {
+    const el = document.getElementById(inputId);
+    el?.addEventListener("input", () => {
+      el.classList.remove("is-invalid");
+      const errSpan = document.getElementById(`err-man-${key}`);
+      if (errSpan) errSpan.textContent = "";
+    });
+  });
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    clearManualFieldErrors();
+
+    const isAir = deliveryModeSelect?.value === "air";
+    const payload = {
+      senderName: document.getElementById("man-sender-name").value.trim(),
+      senderPhone: document.getElementById("man-sender-phone").value.trim(),
+      recipientName: document.getElementById("man-recipient-name").value.trim(),
+      recipientPhone: document.getElementById("man-recipient-phone").value.trim(),
+      districtId: isAir ? 19 : (Number(districtSelect?.value) || null),
+      airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
+      streetAddress: document.getElementById("man-address").value.trim(),
+      contentDescription: document.getElementById("man-content").value.trim(),
+      packageType: pkgSelect?.value || "Box",
+      weightKg: Number(weightInput?.value) || 0,
+      volumetricWeight: Number(desiInput?.value) || 0,
+      isFragile: Boolean(fragileChk?.checked),
+      isExpress: Boolean(expressChk?.checked),
+      isColdChain: Boolean(coldChk?.checked),
+      customerNote: document.getElementById("man-note").value.trim() || null,
+      website: document.getElementById("man-website")?.value || "",
+      fillDurationMs: Math.max(0, Date.now() - manualFormOpenedAt)
+    };
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Doğrulanıyor...";
+
+    try {
+      const result = await apiFetch("/api/shipments/manual", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload)
+      });
+
+      updateShippingLabel(result);
+      saveRecentShipment(result);
+      renderRecentShipments();
+      form.reset();
+      syncDeliveryModeUi();
+      manualFormOpenedAt = Date.now();
+
+      showToast(
+        `Ön talebiniz alındı (${result.trackingCode})! Admin onayından sonra dağıtıma alınacaktır.`,
+        "success"
+      );
+      document.getElementById("shipping-label")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    } catch (err) {
+      if (err?.status === 422 && err?.payload?.fieldErrors) {
+        let firstInvalidEl = null;
+        Object.entries(err.payload.fieldErrors).forEach(([key, msg]) => {
+          const inputId = FIELD_INPUT_MAP[key];
+          const inputEl = inputId ? document.getElementById(inputId) : null;
+          if (inputEl) {
+            inputEl.classList.add("is-invalid");
+            firstInvalidEl ??= inputEl;
+          }
+          const errSpan = document.getElementById(`err-man-${key}`);
+          if (errSpan) errSpan.textContent = msg;
+        });
+        firstInvalidEl?.focus();
+        showToast(err.payload.message || "Lütfen işaretli alanları kontrol edin.", "error");
+      } else {
+        showToast(err.message || "Manuel talep gönderilemedi.", "error");
+      }
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Admin onayına gönder";
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   7. İZMİR KORİDOR AĞI (GET /api/districts — 30 İLÇE + ADB) & SON GÖNDERİLER
+   -------------------------------------------------------------------------- */
+let activeCorridorFilter = "";
+let activeDistrictSearch = "";
+
 async function initCorridorNetwork() {
   const filtersWrap = document.getElementById("corridor-filters");
+  const searchInput = document.getElementById("district-search-input");
   const grid = document.getElementById("districts-grid");
   const clearRecentBtn = document.getElementById("clear-recent-btn");
 
@@ -1345,14 +1842,27 @@ async function initCorridorNetwork() {
 
       filtersWrap.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("is-active"));
       btn.classList.add("is-active");
-      renderDistricts(btn.getAttribute("data-corridor") || "");
+      activeCorridorFilter = btn.getAttribute("data-corridor") || "";
+      renderDistricts(activeCorridorFilter, activeDistrictSearch);
     });
   }
 
-  // İzmir'in 19 hizmet noktasını backend'den çek
+  if (searchInput) {
+    searchInput.addEventListener("input", () => {
+      activeDistrictSearch = searchInput.value || "";
+      renderDistricts(activeCorridorFilter, activeDistrictSearch);
+    });
+  }
+
+  // İzmir'in 30 ilçesi + ADB Havalimanı (31 hizmet noktası)
   try {
     allDistricts = await apiFetch("/api/districts");
-    renderDistricts("");
+    renderDistricts("", "");
+
+    // Fiyat teklifi ve Manuel Form ilçe listelerini dinamik olarak doldur
+    populateDistrictSelect(document.getElementById("quote-district"), allDistricts, 3);
+    populateDistrictSelect(document.getElementById("man-district"), allDistricts, 3);
+    if (typeof triggerQuickQuoteFn === "function") triggerQuickQuoteFn();
   } catch (err) {
     if (grid) {
       grid.innerHTML = `
@@ -1365,22 +1875,27 @@ async function initCorridorNetwork() {
   }
 }
 
-// Seçili koridora göre İzmir noktalarını ve Konak'a mesafesini listeler
-function renderDistricts(selectedCorridor) {
+// Seçili koridor ve arama terimine göre İzmir noktalarını ve Konak'a mesafesini listeler
+function renderDistricts(selectedCorridor, searchQuery = "") {
   const grid = document.getElementById("districts-grid");
   const countEl = document.getElementById("corridor-count");
   if (!grid) return;
 
-  const filtered = selectedCorridor
-    ? allDistricts.filter((item) => item.corridor === selectedCorridor)
-    : allDistricts;
+  const normQuery = normalizeTrSearch(searchQuery);
+  const filtered = allDistricts.filter((item) => {
+    const matchesCorridor = !selectedCorridor || item.corridor === selectedCorridor;
+    const matchesSearch = !normQuery ||
+      normalizeTrSearch(item.name).includes(normQuery) ||
+      normalizeTrSearch(formatCorridor(item.corridor)).includes(normQuery);
+    return matchesCorridor && matchesSearch;
+  });
 
   if (countEl) {
     countEl.textContent = `${filtered.length} hizmet noktası`;
   }
 
   if (filtered.length === 0) {
-    grid.innerHTML = `<p style="color:var(--text-muted); font-size:0.9rem;">Bu koridorda kayıt bulunamadı.</p>`;
+    grid.innerHTML = `<p style="color:var(--text-muted); font-size:0.9rem;">Aramanızla eşleşen hizmet noktası bulunamadı.</p>`;
     return;
   }
 
@@ -1622,7 +2137,9 @@ document.addEventListener("DOMContentLoaded", () => {
   initNavbar();
   initHeroSlider();
   initTracking();
+  initQuickQuote();
   initAiShipment();
+  initComposerModeAndManualForm();
   initCorridorNetwork();
   initFeatureCards();
   initContactForm();

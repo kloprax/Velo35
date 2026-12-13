@@ -4,7 +4,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Velo35 — İzmir Yapay Zekâ Destekli Lojistik Platformu</title>
-    <meta name="description" content="İzmir'in 18 ilçesi ve ADB Havalimanı aktarmalı yapay zekâ destekli yeni nesil kargo ve lojistik platformu.">
+    <meta name="description" content="İzmir'in 30 ilçesi ve ADB Havalimanı aktarmalı yapay zekâ destekli yeni nesil kargo ve lojistik platformu.">
 
     <!-- Yazı tipleri -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261211j">
+    <link rel="stylesheet" href="css/style.css?v=20261213a">
 </head>
 <body>
 
@@ -34,8 +34,9 @@
             <!-- Menü bağlantıları -->
             <nav aria-label="Ana Menü">
                 <ul class="nav-links">
-                    <li><a href="#how-it-works">Nasıl çalışır?</a></li>
-                    <li><a href="#shipments">Gönderiler</a></li>
+                    <li><a href="#quote">Fiyat teklifi</a></li>
+                    <li><a href="#how-it-works">Gönderi oluştur</a></li>
+                    <li><a href="#shipments">Koridor ağı</a></li>
                     <li><a href="#features">Özellikler</a></li>
                     <li><a href="#faq">SSS</a></li>
                 </ul>
@@ -77,8 +78,9 @@
 
     <!-- Mobil menü -->
     <nav class="mobile-menu" id="mobile-menu" aria-label="Mobil Menü">
-        <a href="#how-it-works" class="mobile-nav-link">Nasıl çalışır?</a>
-        <a href="#shipments" class="mobile-nav-link">Gönderiler</a>
+        <a href="#quote" class="mobile-nav-link">Fiyat teklifi</a>
+        <a href="#how-it-works" class="mobile-nav-link">Gönderi oluştur</a>
+        <a href="#shipments" class="mobile-nav-link">Koridor ağı</a>
         <a href="#features" class="mobile-nav-link">Özellikler</a>
         <a href="#faq" class="mobile-nav-link">SSS</a>
         <div class="mobile-menu-actions">
@@ -124,7 +126,7 @@
                         <div class="hero-titles" aria-live="polite">
                             <h1 class="hero-title-item is-active" data-title="0">İzmir'den tüm Türkiye'ye hava kargo hızı.</h1>
                             <p class="hero-title-item" data-title="1">Şehir içinde aynı gün, kapıdan kapıya.</p>
-                            <p class="hero-title-item" data-title="2">İzmir'in her ilçesine güvenli teslimat.</p>
+                            <p class="hero-title-item" data-title="2">İzmir'in 30 ilçesine güvenli teslimat.</p>
                         </div>
 
                         <!-- Kargo takip formu -->
@@ -164,6 +166,12 @@
                         </div>
                     </div>
 
+                    <!-- Admin onayı bekleyen manuel gönderi bilgilendirmesi -->
+                    <div class="pending-track-notice hidden" id="tr-pending-notice" role="status">
+                        <span class="badge badge-warn">Admin Onayı Bekliyor</span>
+                        <span>Bu gönderi manuel form ile oluşturuldu. Yönetici adres ve paket bilgilerini onayladıktan sonra Konak hub kabulüne ve dağıtım sırasına alınacaktır.</span>
+                    </div>
+
                     <!-- Gönderi durumu -->
                     <div class="status-stepper" id="tr-stepper">
                         <div class="step-item" data-step="1">
@@ -191,7 +199,7 @@
                             <p class="meta-box-val" id="tr-parties">—</p>
                         </div>
                         <div class="meta-box">
-                            <p class="meta-box-label">Varış & Koridor</p>
+                            <p class="meta-box-label">Varış &amp; Koridor</p>
                             <p class="meta-box-val" id="tr-route">—</p>
                         </div>
                         <div class="meta-box">
@@ -217,169 +225,483 @@
             </div>
         </section>
 
-        <!-- Hızlı gönderi oluşturma -->
+        <!-- Hızlı Fiyat Teklifi Hesaplayıcı -->
+        <section class="section quote-section" id="quote">
+            <div class="container">
+                <div class="section-header">
+                    <span class="section-eyebrow">01 / Hızlı Fiyat Teklifi</span>
+                    <h2 class="section-title">Gönderi açmadan önce ücretini saniyeler içinde öğren.</h2>
+                    <p class="section-desc">İzmir'in 30 ilçesi veya ADB hava kargo aktarması için ağırlık, desi ve özel taşıma seçeneklerini belirle; şeffaf fiyat dökümünü ve tahmini teslimat süresini anında gör.</p>
+                </div>
+
+                <div class="quote-grid">
+                    <!-- Sol: Teklif parametreleri -->
+                    <div class="card quote-form-card">
+                        <form id="quote-form" novalidate>
+                            <div class="form-group">
+                                <span class="form-label">Teslimat Türü</span>
+                                <div class="segmented-switch" role="group" aria-label="Teslimat Türü">
+                                    <button type="button" class="segmented-btn is-active" id="quote-mode-izmir" data-quote-mode="izmir">İzmir İçi (30 İlçe)</button>
+                                    <button type="button" class="segmented-btn" id="quote-mode-air" data-quote-mode="air">Şehir Dışı (ADB Hava)</button>
+                                </div>
+                            </div>
+
+                            <div class="form-group" id="quote-district-wrap">
+                                <label for="quote-district" class="form-label">Varış İlçesi (İzmir)</label>
+                                <select id="quote-district" class="form-select">
+                                    <option value="3">Karşıyaka (Kuzey)</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group hidden" id="quote-air-wrap">
+                                <label for="quote-air-code" class="form-label">Varış Şehri (ADB Hava Kargo)</label>
+                                <select id="quote-air-code" class="form-select">
+                                    <option value="IST">İstanbul (IST)</option>
+                                    <option value="ESB">Ankara (ESB)</option>
+                                    <option value="AYT">Antalya (AYT)</option>
+                                    <option value="COV">Adana / Mersin (COV)</option>
+                                    <option value="TZX">Trabzon (TZX)</option>
+                                    <option value="GZT">Gaziantep (GZT)</option>
+                                    <option value="DIY">Diyarbakır (DIY)</option>
+                                    <option value="ASR">Kayseri (ASR)</option>
+                                    <option value="SZF">Samsun (SZF)</option>
+                                    <option value="BJV">Muğla / Bodrum (BJV)</option>
+                                    <option value="DLM">Muğla / Dalaman (DLM)</option>
+                                    <option value="VAN">Van (VAN)</option>
+                                    <option value="ERZ">Erzurum (ERZ)</option>
+                                </select>
+                            </div>
+
+                            <div class="form-group">
+                                <span class="form-label">Paket Tipi</span>
+                                <div class="filter-pills" id="quote-pkg-pills" role="group" aria-label="Paket Tipi">
+                                    <button type="button" class="filter-pill" data-pkg="Envelope">Zarf</button>
+                                    <button type="button" class="filter-pill is-active" data-pkg="Box">Koli</button>
+                                    <button type="button" class="filter-pill" data-pkg="Pallet">Palet</button>
+                                </div>
+                            </div>
+
+                            <div class="form-grid-2">
+                                <div class="form-group" style="margin-bottom:0;">
+                                    <label for="quote-weight" class="form-label">Ağırlık (kg)</label>
+                                    <input type="number" id="quote-weight" class="form-input mono" min="0.1" max="3500" step="0.5" value="2">
+                                </div>
+                                <div class="form-group" style="margin-bottom:0;">
+                                    <div class="label-inline-head">
+                                        <label for="quote-desi" class="form-label" style="margin-bottom:0;">Desi</label>
+                                        <button type="button" class="link-inline-btn" id="quote-dim-toggle">Ölçüden hesapla</button>
+                                    </div>
+                                    <input type="number" id="quote-desi" class="form-input mono" min="0.5" max="5000" step="0.5" value="2">
+                                </div>
+                            </div>
+
+                            <!-- İsteğe bağlı En × Boy × Yükseklik (cm) desi hesaplayıcı -->
+                            <div class="quote-dims-box hidden" id="quote-dims-box">
+                                <p class="quote-dims-hint mono">En × Boy × Yükseklik (cm) ÷ 3000 = Otomatik Desi</p>
+                                <div class="form-grid-3">
+                                    <div>
+                                        <label for="quote-len" class="form-label">En (cm)</label>
+                                        <input type="number" id="quote-len" class="form-input mono" min="1" max="400" placeholder="30">
+                                    </div>
+                                    <div>
+                                        <label for="quote-wid" class="form-label">Boy (cm)</label>
+                                        <input type="number" id="quote-wid" class="form-input mono" min="1" max="400" placeholder="25">
+                                    </div>
+                                    <div>
+                                        <label for="quote-hei" class="form-label">Yükseklik (cm)</label>
+                                        <input type="number" id="quote-hei" class="form-input mono" min="1" max="400" placeholder="20">
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div class="form-group" style="margin-top:16px; margin-bottom:0;">
+                                <span class="form-label">Özel Taşıma Seçenekleri</span>
+                                <div class="option-chips-row">
+                                    <label class="option-chip-check">
+                                        <input type="checkbox" id="quote-fragile">
+                                        <span>Kırılacak <small class="mono">+45 ₺</small></span>
+                                    </label>
+                                    <label class="option-chip-check">
+                                        <input type="checkbox" id="quote-express">
+                                        <span>Ekspres <small class="mono">×1.4</small></span>
+                                    </label>
+                                    <label class="option-chip-check">
+                                        <input type="checkbox" id="quote-cold">
+                                        <span>Soğuk Zincir <small class="mono">+120 ₺</small></span>
+                                    </label>
+                                </div>
+                            </div>
+                        </form>
+                    </div>
+
+                    <!-- Sağ: Anlık fiyat dökümü -->
+                    <aside class="card quote-result-card" aria-live="polite" aria-label="Fiyat Teklifi Özeti">
+                        <div class="quote-result-top">
+                            <span class="mono quote-eyebrow">ANLIK FİYAT TEKLİFİ</span>
+                            <span class="badge badge-dark mono" id="quote-corridor-badge">Kuzey Koridoru</span>
+                        </div>
+
+                        <div class="quote-price-hero">
+                            <p class="quote-price-amount mono" id="quote-total-price">— ₺</p>
+                            <p class="quote-price-sub" id="quote-route-summary">Konak Hub → Karşıyaka · Koli</p>
+                        </div>
+
+                        <div class="quote-stats-row">
+                            <div class="quote-stat">
+                                <span class="quote-stat-label">Konak Mesafe</span>
+                                <strong class="mono" id="quote-distance">— km</strong>
+                            </div>
+                            <div class="quote-stat">
+                                <span class="quote-stat-label">Tahmini Süre</span>
+                                <strong class="mono" id="quote-eta">— saat</strong>
+                            </div>
+                            <div class="quote-stat">
+                                <span class="quote-stat-label">Önerilen Araç</span>
+                                <strong id="quote-vehicle">—</strong>
+                            </div>
+                        </div>
+
+                        <ul class="quote-breakdown" id="quote-breakdown-list">
+                            <li><span>Taban gönderi ücreti</span><strong class="mono">85,00 ₺</strong></li>
+                        </ul>
+
+                        <p class="quote-disclaimer">
+                            Ücretlendirme ağırlık ve desi değerlerinden yüksek olanı üzerinden hesaplanır. Kesin ücret, kabul tartımı sonrası teyit edilir.
+                        </p>
+
+                        <div class="quote-cta-row">
+                            <button type="button" class="btn btn-primary" id="quote-to-ai-btn">Velo AI ile oluştur</button>
+                            <button type="button" class="btn btn-secondary" id="quote-to-manual-btn">Manuel formla gönder</button>
+                        </div>
+                    </aside>
+                </div>
+            </div>
+        </section>
+
+        <!-- Hızlı gönderi oluşturma (Velo AI + Anti-Spam Onaylı Manuel Form) -->
         <section class="section" id="how-it-works">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">01 / Velo AI Asistan</span>
-                    <h2 class="section-title">Tek cümleyle gönderini oluştur, etiketin anında hazır olsun.</h2>
-                    <p class="section-desc">Uzun formlar doldurmadan gönderini doğal Türkçe ile yaz, sesli kaydet ya da paket/adres notu fotoğrafı ekle. Velo AI adres, ilçe, koridor, ağırlık, özel taşıma gereksinimi ve ADB hava aktarmasını otomatik analiz eder.</p>
+                    <span class="section-eyebrow">02 / Gönderi Oluştur</span>
+                    <h2 class="section-title">Velo AI ile tek cümlede ya da manuel formla güvenle gönder.</h2>
+                    <p class="section-desc">Doğal Türkçe yazarak, sesli kaydederek veya fotoğraf yükleyerek Velo AI'dan anında etiket al; istersen AI'dan bağımsız <strong>Manuel Form</strong> sekmesinden admin onaylı ön gönderi talebi oluştur.</p>
                 </div>
 
                 <div class="ai-grid">
-                    <!-- Gönderi metni, görsel ve sesli giriş -->
+                    <!-- Gönderi metni, görsel, sesli giriş & Manuel Form -->
                     <div class="ai-composer-card">
-                        <form id="ai-shipment-form" novalidate>
-                            <div class="form-group">
-                                <label for="ai-prompt-input" class="form-label">Gönderi Talimatın</label>
-                                <div class="ai-composer-box" id="ai-composer-box">
-                                    <textarea id="ai-prompt-input"
-                                              class="ai-textarea"
-                                              placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52 acil 1 adet laptop göndereceğim.)"></textarea>
-
-                                    <!-- Aktif ses kaydı çubuğu -->
-                                    <div class="ai-status-bar ai-recording-bar hidden" id="ai-recording-bar" role="status" aria-live="polite">
-                                        <span class="rec-indicator">
-                                            <span class="rec-dot" aria-hidden="true"></span>
-                                            <span>Kaydediliyor</span>
-                                            <span class="mono" id="rec-timer">00:00</span>
-                                        </span>
-                                        <div class="rec-actions">
-                                            <button type="button" class="btn btn-primary btn-sm" id="rec-stop-btn">Bitir ve yaz</button>
-                                            <button type="button" class="btn btn-ghost btn-sm" id="rec-cancel-btn">İptal</button>
-                                        </div>
-                                    </div>
-
-                                    <!-- Ses çözümleme bekleme çubuğu -->
-                                    <div class="ai-status-bar hidden" id="ai-transcribing-bar" role="status" aria-live="polite">
-                                        <span class="ai-spinner" aria-hidden="true"></span>
-                                        <span>Ses kaydı Velo AI ile metne çevriliyor...</span>
-                                    </div>
-
-                                    <!-- Eklenen görsel önizlemeleri -->
-                                    <div class="ai-image-previews hidden" id="ai-image-previews" aria-label="Eklenen görseller"></div>
-
-                                    <!-- Eklenen ses kaydı önizlemesi -->
-                                    <div class="ai-audio-preview hidden" id="ai-audio-preview">
-                                        <div class="ai-audio-meta">
-                                            <span class="ai-audio-name" id="ai-audio-name">voice-recording.webm</span>
-                                            <span class="mono ai-audio-size" id="ai-audio-size"></span>
-                                        </div>
-                                        <div class="ai-audio-controls-row">
-                                            <audio id="ai-audio-player" controls preload="metadata"></audio>
-                                            <button type="button" class="ai-media-remove" id="ai-audio-remove-btn" aria-label="Ses kaydını kaldır" title="Ses kaydını kaldır">×</button>
-                                        </div>
-                                    </div>
-
-                                    <!-- Çok modlu giriş araç çubuğu -->
-                                    <div class="ai-media-toolbar">
-                                        <input type="file"
-                                               id="ai-image-input"
-                                               class="sr-only"
-                                               accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
-                                               multiple>
-                                        <input type="file"
-                                               id="ai-audio-input"
-                                               class="sr-only"
-                                               accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac">
-
-                                        <div class="ai-media-btns">
-                                            <button type="button"
-                                                    id="image-upload-btn"
-                                                    class="media-tool-btn"
-                                                    aria-label="Paket veya adres görseli ekle"
-                                                    title="En fazla 3 görsel (JPG, PNG, WEBP, GIF, HEIC)">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                    <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-                                                    <circle cx="8.5" cy="8.5" r="1.5"></circle>
-                                                    <polyline points="21 15 16 10 5 21"></polyline>
-                                                </svg>
-                                                <span>Görsel ekle</span>
-                                            </button>
-
-                                            <button type="button"
-                                                    id="mic-btn"
-                                                    class="media-tool-btn mic-tool-btn"
-                                                    aria-label="Mikrofonla ses kaydet"
-                                                    aria-pressed="false"
-                                                    title="Mikrofondan Türkçe ses kaydet">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                    <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
-                                                    <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
-                                                    <line x1="12" y1="19" x2="12" y2="23"></line>
-                                                    <line x1="8" y1="23" x2="16" y2="23"></line>
-                                                </svg>
-                                                <span id="mic-btn-label">Ses kaydet</span>
-                                            </button>
-
-                                            <button type="button"
-                                                    id="audio-upload-btn"
-                                                    class="media-tool-btn"
-                                                    aria-label="Ses dosyası yükle"
-                                                    title="Kayıtlı ses dosyası ekle (MP3, WAV, M4A, OGG, WEBM)">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                    <path d="M2 10v3"></path>
-                                                    <path d="M6 6v11"></path>
-                                                    <path d="M10 3v18"></path>
-                                                    <path d="M14 8v7"></path>
-                                                    <path d="M18 5v13"></path>
-                                                    <path d="M22 10v3"></path>
-                                                </svg>
-                                                <span>Ses dosyası</span>
-                                            </button>
-                                        </div>
-
-                                        <span class="ai-media-hint mono" id="ai-media-hint">Sürükle-bırak · Ctrl+V</span>
-                                    </div>
-                                </div>
-                                <span class="field-error" id="ai-prompt-error"></span>
-                            </div>
-
-                            <!-- Velo AI kart içi nazik yönlendirme / eksik bilgi alanı -->
-                            <div class="ai-missing-shell" id="ai-missing-card" role="status" aria-live="polite" aria-hidden="true">
-                                <div class="ai-missing-inner">
-                                    <div class="ai-missing-card">
-                                        <div class="ai-missing-head">
-                                            <span class="ai-missing-orb" aria-hidden="true">
-                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
-                                                    <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
-                                                </svg>
-                                            </span>
-                                            <div class="ai-missing-copy">
-                                                <span class="ai-missing-eyebrow mono" id="ai-missing-eyebrow">Velo AI Asistan</span>
-                                                <p class="ai-missing-title" id="ai-missing-title">Gönderini tamamlamadan önce birkaç küçük detay</p>
-                                                <p class="ai-missing-desc" id="ai-missing-desc">Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.</p>
-                                            </div>
-                                            <button type="button" class="ai-missing-close" id="ai-missing-close-btn" aria-label="Uyarıyı kapat">×</button>
-                                        </div>
-                                        <div class="ai-missing-chips" id="ai-missing-chips"></div>
-                                        <div class="ai-missing-detected hidden" id="ai-missing-detected"></div>
-                                    </div>
-                                </div>
-                            </div>
-
-                            <div class="ai-actions">
-                                <!-- Örnek gönderiler -->
-                                <div class="ai-sample-chips">
-                                    <button type="button" class="btn btn-secondary btn-sm" id="sample-izmir-btn">Örnek: İzmir İçi</button>
-                                    <button type="button" class="btn btn-secondary btn-sm" id="sample-air-btn">Örnek: ADB Hava Kargo</button>
-                                </div>
-
-                                <button type="submit" class="btn btn-primary" id="ai-submit-btn">
-                                    Gönderi oluştur
-                                </button>
-                            </div>
-                        </form>
-
-                        <!-- Görsel veya sesten çıkarılan AI özeti -->
-                        <div class="ai-detected-summary hidden" id="ai-detected-summary" aria-live="polite">
-                            <span class="ai-detected-label mono">Velo AI Özeti</span>
-                            <p id="ai-detected-summary-text"></p>
+                        <!-- Mod Seçici: Velo AI vs Manuel Form -->
+                        <div class="segmented-switch composer-mode-switch" role="tablist" aria-label="Gönderi Oluşturma Yöntemi">
+                            <button type="button" class="segmented-btn is-active" id="mode-ai-btn" role="tab" aria-selected="true" data-composer-mode="ai">
+                                Velo AI Asistan
+                            </button>
+                            <button type="button" class="segmented-btn" id="mode-manual-btn" role="tab" aria-selected="false" data-composer-mode="manual">
+                                Manuel Form <span class="mode-pill-tag mono">Admin Onaylı</span>
+                            </button>
                         </div>
 
-                        <p class="ai-hint-note">
-                            İzmir içi 18 ilçe teslimatları doğrudan koridor rotasına, şehir dışı gönderiler ise Adnan Menderes Havalimanı (ADB) Kargo Terminali aktarmasına yönlendirilir.
-                        </p>
+                        <!-- MOD 1: VELO AI -->
+                        <div id="composer-panel-ai" role="tabpanel">
+                            <form id="ai-shipment-form" novalidate>
+                                <div class="form-group">
+                                    <label for="ai-prompt-input" class="form-label">Gönderi Talimatın</label>
+                                    <div class="ai-composer-box" id="ai-composer-box">
+                                        <textarea id="ai-prompt-input"
+                                                  class="ai-textarea"
+                                                  placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52 acil 1 adet laptop göndereceğim.)"></textarea>
+
+                                        <!-- Aktif ses kaydı çubuğu -->
+                                        <div class="ai-status-bar ai-recording-bar hidden" id="ai-recording-bar" role="status" aria-live="polite">
+                                            <span class="rec-indicator">
+                                                <span class="rec-dot" aria-hidden="true"></span>
+                                                <span>Kaydediliyor</span>
+                                                <span class="mono" id="rec-timer">00:00</span>
+                                            </span>
+                                            <div class="rec-actions">
+                                                <button type="button" class="btn btn-primary btn-sm" id="rec-stop-btn">Bitir ve yaz</button>
+                                                <button type="button" class="btn btn-ghost btn-sm" id="rec-cancel-btn">İptal</button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Ses çözümleme bekleme çubuğu -->
+                                        <div class="ai-status-bar hidden" id="ai-transcribing-bar" role="status" aria-live="polite">
+                                            <span class="ai-spinner" aria-hidden="true"></span>
+                                            <span>Ses kaydı Velo AI ile metne çevriliyor...</span>
+                                        </div>
+
+                                        <!-- Eklenen görsel önizlemeleri -->
+                                        <div class="ai-image-previews hidden" id="ai-image-previews" aria-label="Eklenen görseller"></div>
+
+                                        <!-- Eklenen ses kaydı önizlemesi -->
+                                        <div class="ai-audio-preview hidden" id="ai-audio-preview">
+                                            <div class="ai-audio-meta">
+                                                <span class="ai-audio-name" id="ai-audio-name">voice-recording.webm</span>
+                                                <span class="mono ai-audio-size" id="ai-audio-size"></span>
+                                            </div>
+                                            <div class="ai-audio-controls-row">
+                                                <audio id="ai-audio-player" controls preload="metadata"></audio>
+                                                <button type="button" class="ai-media-remove" id="ai-audio-remove-btn" aria-label="Ses kaydını kaldır" title="Ses kaydını kaldır">×</button>
+                                            </div>
+                                        </div>
+
+                                        <!-- Çok modlu giriş araç çubuğu -->
+                                        <div class="ai-media-toolbar">
+                                            <input type="file"
+                                                   id="ai-image-input"
+                                                   class="sr-only"
+                                                   accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
+                                                   multiple>
+                                            <input type="file"
+                                                   id="ai-audio-input"
+                                                   class="sr-only"
+                                                   accept="audio/*,.mp3,.wav,.m4a,.ogg,.webm,.aac,.flac">
+
+                                            <div class="ai-media-btns">
+                                                <button type="button"
+                                                        id="image-upload-btn"
+                                                        class="media-tool-btn"
+                                                        aria-label="Paket veya adres görseli ekle"
+                                                        title="En fazla 3 görsel (JPG, PNG, WEBP, GIF, HEIC)">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                                                        <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                                                        <polyline points="21 15 16 10 5 21"></polyline>
+                                                    </svg>
+                                                    <span>Görsel ekle</span>
+                                                </button>
+
+                                                <button type="button"
+                                                        id="mic-btn"
+                                                        class="media-tool-btn mic-tool-btn"
+                                                        aria-label="Mikrofonla ses kaydet"
+                                                        aria-pressed="false"
+                                                        title="Mikrofondan Türkçe ses kaydet">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <path d="M12 1a3 3 0 0 0-3 3v8a3 3 0 0 0 6 0V4a3 3 0 0 0-3-3z"></path>
+                                                        <path d="M19 10v2a7 7 0 0 1-14 0v-2"></path>
+                                                        <line x1="12" y1="19" x2="12" y2="23"></line>
+                                                        <line x1="8" y1="23" x2="16" y2="23"></line>
+                                                    </svg>
+                                                    <span id="mic-btn-label">Ses kaydet</span>
+                                                </button>
+
+                                                <button type="button"
+                                                        id="audio-upload-btn"
+                                                        class="media-tool-btn"
+                                                        aria-label="Ses dosyası yükle"
+                                                        title="Kayıtlı ses dosyası ekle (MP3, WAV, M4A, OGG, WEBM)">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <path d="M2 10v3"></path>
+                                                        <path d="M6 6v11"></path>
+                                                        <path d="M10 3v18"></path>
+                                                        <path d="M14 8v7"></path>
+                                                        <path d="M18 5v13"></path>
+                                                        <path d="M22 10v3"></path>
+                                                    </svg>
+                                                    <span>Ses dosyası</span>
+                                                </button>
+                                            </div>
+
+                                            <span class="ai-media-hint mono" id="ai-media-hint">Sürükle-bırak · Ctrl+V</span>
+                                        </div>
+                                    </div>
+                                    <span class="field-error" id="ai-prompt-error"></span>
+                                </div>
+
+                                <!-- Velo AI kart içi nazik yönlendirme / eksik bilgi alanı -->
+                                <div class="ai-missing-shell" id="ai-missing-card" role="status" aria-live="polite" aria-hidden="true">
+                                    <div class="ai-missing-inner">
+                                        <div class="ai-missing-card">
+                                            <div class="ai-missing-head">
+                                                <span class="ai-missing-orb" aria-hidden="true">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">
+                                                        <path d="M12 3l1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3z"></path>
+                                                    </svg>
+                                                </span>
+                                                <div class="ai-missing-copy">
+                                                    <span class="ai-missing-eyebrow mono" id="ai-missing-eyebrow">Velo AI Asistan</span>
+                                                    <p class="ai-missing-title" id="ai-missing-title">Gönderini tamamlamadan önce birkaç küçük detay</p>
+                                                    <p class="ai-missing-desc" id="ai-missing-desc">Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.</p>
+                                                </div>
+                                                <button type="button" class="ai-missing-close" id="ai-missing-close-btn" aria-label="Uyarıyı kapat">×</button>
+                                            </div>
+                                            <div class="ai-missing-chips" id="ai-missing-chips"></div>
+                                            <div class="ai-missing-detected hidden" id="ai-missing-detected"></div>
+                                            <div class="ai-fallback-row hidden" id="ai-fallback-manual-row">
+                                                <button type="button" class="btn btn-secondary btn-sm" id="ai-switch-manual-btn">AI yerine Manuel Formu aç</button>
+                                            </div>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <div class="ai-actions">
+                                    <!-- Örnek gönderiler -->
+                                    <div class="ai-sample-chips">
+                                        <button type="button" class="btn btn-secondary btn-sm" id="sample-izmir-btn">Örnek: İzmir İçi</button>
+                                        <button type="button" class="btn btn-secondary btn-sm" id="sample-air-btn">Örnek: ADB Hava Kargo</button>
+                                    </div>
+
+                                    <button type="submit" class="btn btn-primary" id="ai-submit-btn">
+                                        Gönderi oluştur
+                                    </button>
+                                </div>
+                            </form>
+
+                            <!-- Görsel veya sesten çıkarılan AI özeti -->
+                            <div class="ai-detected-summary hidden" id="ai-detected-summary" aria-live="polite">
+                                <span class="ai-detected-label mono">Velo AI Özeti</span>
+                                <p id="ai-detected-summary-text"></p>
+                            </div>
+
+                            <p class="ai-hint-note">
+                                İzmir içi 30 ilçe teslimatları doğrudan koridor rotasına, şehir dışı gönderiler ise Adnan Menderes Havalimanı (ADB) Kargo Terminali aktarmasına yönlendirilir.
+                            </p>
+                        </div>
+
+                        <!-- MOD 2: MANUEL FORM (ANTİ-SPAM + ADMİN ONAYLI) -->
+                        <div id="composer-panel-manual" class="hidden" role="tabpanel">
+                            <div class="manual-policy-banner">
+                                <strong>Admin Onaylı Güvenli Manuel Kayıt</strong>
+                                <p>Yapay zekâ servisine ihtiyaç duymadan gönderi oluşturabilirsiniz. Spam koruması ve adres teyidi için manuel talepler <strong>Onay Bekliyor</strong> olarak kaydedilir; yöneticimiz adres ve detayları onayladıktan sonra dağıtım rotasına alınır.</p>
+                            </div>
+
+                            <form id="manual-shipment-form" novalidate>
+                                <!-- Anti-spam honeypot alanı (insan kullanıcılar görmez) -->
+                                <div class="hp-field" aria-hidden="true">
+                                    <label for="man-website">Web sitesi</label>
+                                    <input type="text" id="man-website" name="website" tabindex="-1" autocomplete="off">
+                                </div>
+
+                                <div class="form-grid-2">
+                                    <div class="form-group">
+                                        <label for="man-sender-name" class="form-label">Gönderici Ad Soyad / Firma</label>
+                                        <input type="text" id="man-sender-name" class="form-input" placeholder="Örn: Mert Aydın" required>
+                                        <span class="field-error" id="err-man-senderName"></span>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="man-sender-phone" class="form-label">Gönderici Telefonu</label>
+                                        <input type="tel" id="man-sender-phone" class="form-input mono" placeholder="0532 486 71 29" required>
+                                        <span class="field-error" id="err-man-senderPhone"></span>
+                                    </div>
+                                </div>
+
+                                <div class="form-grid-2">
+                                    <div class="form-group">
+                                        <label for="man-recipient-name" class="form-label">Alıcı Ad Soyad / Firma</label>
+                                        <input type="text" id="man-recipient-name" class="form-input" placeholder="Örn: Ahmet Yılmaz" required>
+                                        <span class="field-error" id="err-man-recipientName"></span>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="man-recipient-phone" class="form-label">Alıcı Telefonu</label>
+                                        <input type="tel" id="man-recipient-phone" class="form-input mono" placeholder="0544 619 38 52" required>
+                                        <span class="field-error" id="err-man-recipientPhone"></span>
+                                    </div>
+                                </div>
+
+                                <div class="form-grid-2">
+                                    <div class="form-group">
+                                        <label for="man-delivery-mode" class="form-label">Teslimat Türü</label>
+                                        <select id="man-delivery-mode" class="form-select">
+                                            <option value="izmir">İzmir İçi (30 İlçe)</option>
+                                            <option value="air">Şehir Dışı (ADB Hava Kargo)</option>
+                                        </select>
+                                    </div>
+
+                                    <div class="form-group" id="man-district-wrap">
+                                        <label for="man-district" class="form-label">Varış İlçesi</label>
+                                        <select id="man-district" class="form-select" required></select>
+                                        <span class="field-error" id="err-man-districtId"></span>
+                                    </div>
+
+                                    <div class="form-group hidden" id="man-air-wrap">
+                                        <label for="man-air-code" class="form-label">Hava Kargo Hedef (IATA)</label>
+                                        <select id="man-air-code" class="form-select">
+                                            <option value="IST">İstanbul (IST)</option>
+                                            <option value="ESB">Ankara (ESB)</option>
+                                            <option value="AYT">Antalya (AYT)</option>
+                                            <option value="COV">Adana / Mersin (COV)</option>
+                                            <option value="TZX">Trabzon (TZX)</option>
+                                            <option value="GZT">Gaziantep (GZT)</option>
+                                            <option value="DIY">Diyarbakır (DIY)</option>
+                                            <option value="ASR">Kayseri (ASR)</option>
+                                            <option value="SZF">Samsun (SZF)</option>
+                                            <option value="BJV">Bodrum (BJV)</option>
+                                            <option value="DLM">Dalaman (DLM)</option>
+                                            <option value="VAN">Van (VAN)</option>
+                                            <option value="ERZ">Erzurum (ERZ)</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="man-address" class="form-label">Açık Teslimat Adresi</label>
+                                    <input type="text" id="man-address" class="form-input" placeholder="Örn: Bostanlı Mah. Cemal Gürsel Cd. No: 42 Daire: 5" required>
+                                    <span class="field-error" id="err-man-streetAddress"></span>
+                                </div>
+
+                                <div class="form-grid-2">
+                                    <div class="form-group">
+                                        <label for="man-content" class="form-label">Paket İçeriği (Somut Ürün)</label>
+                                        <input type="text" id="man-content" class="form-input" placeholder="Örn: Laptop, seramik vazo, sözleşme evrakı" required>
+                                        <span class="field-error" id="err-man-contentDescription"></span>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="man-pkg-type" class="form-label">Paket Tipi</label>
+                                        <select id="man-pkg-type" class="form-select">
+                                            <option value="Envelope">Zarf</option>
+                                            <option value="Box" selected>Koli</option>
+                                            <option value="Pallet">Palet</option>
+                                        </select>
+                                    </div>
+                                </div>
+
+                                <div class="form-grid-2">
+                                    <div class="form-group">
+                                        <label for="man-weight" class="form-label">Ağırlık (kg)</label>
+                                        <input type="number" id="man-weight" class="form-input mono" min="0.1" max="3500" step="0.5" value="2" required>
+                                        <span class="field-error" id="err-man-weightKg"></span>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="man-desi" class="form-label">Desi</label>
+                                        <input type="number" id="man-desi" class="form-input mono" min="0.1" max="5000" step="0.5" value="2" required>
+                                        <span class="field-error" id="err-man-volumetricWeight"></span>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <span class="form-label">Özel Taşıma</span>
+                                    <div class="option-chips-row">
+                                        <label class="option-chip-check">
+                                            <input type="checkbox" id="man-fragile">
+                                            <span>Kırılacak</span>
+                                        </label>
+                                        <label class="option-chip-check">
+                                            <input type="checkbox" id="man-express">
+                                            <span>Ekspres</span>
+                                        </label>
+                                        <label class="option-chip-check">
+                                            <input type="checkbox" id="man-cold">
+                                            <span>Soğuk Zincir</span>
+                                        </label>
+                                    </div>
+                                </div>
+
+                                <div class="form-group">
+                                    <label for="man-note" class="form-label">Teslimat Notu (İsteğe Bağlı)</label>
+                                    <input type="text" id="man-note" class="form-input" maxlength="240" placeholder="Örn: Zile basmadan önce telefonla arayın">
+                                </div>
+
+                                <div class="manual-submit-bar">
+                                    <div class="manual-fee-pill">
+                                        <span class="manual-fee-label">Tahmini Tutar</span>
+                                        <strong class="mono" id="man-live-fee">— ₺</strong>
+                                    </div>
+                                    <button type="submit" class="btn btn-primary" id="manual-submit-btn">
+                                        Admin onayına gönder
+                                    </button>
+                                </div>
+                            </form>
+                        </div>
                     </div>
 
                     <!-- Gönderi etiketi -->
@@ -407,6 +729,11 @@
                             <div class="label-pin-box">
                                 PIN: <span id="lbl-pin">----</span>
                             </div>
+                        </div>
+
+                        <!-- Onay bekleyen manuel gönderi rozeti -->
+                        <div class="label-pending-banner hidden" id="lbl-pending-banner">
+                            ONAY BEKLİYOR · YÖNETİCİ KONTROLÜNDEN SONRA AKTİF OLUR
                         </div>
 
                         <!-- Barkod -->
@@ -480,9 +807,9 @@
         <section class="section" id="shipments">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">02 / İzmir Koridor Ağı</span>
-                    <h2 class="section-title">18 ilçe ve ADB Havalimanı tek dağıtım ağında.</h2>
-                    <p class="section-desc">Konak merkez hub noktasından 5 ana lojistik koridora ayrılan 19 hizmet noktamızı koridor bazında inceleyebilir, mesafe bilgilerini görebilirsin.</p>
+                    <span class="section-eyebrow">03 / İzmir Koridor Ağı</span>
+                    <h2 class="section-title">30 ilçe ve ADB Havalimanı tek dağıtım ağında.</h2>
+                    <p class="section-desc">Konak merkez hub noktasından 5 ana lojistik koridora ayrılan tüm İzmir ilçelerini (30 ilçe + ADB Havalimanı Kargo Terminali = 31 nokta) koridor bazında inceleyebilir, mesafe bilgilerini görebilirsin.</p>
                 </div>
 
                 <div class="corridor-toolbar">
@@ -494,7 +821,10 @@
                         <button type="button" class="filter-pill" data-corridor="South">Güney</button>
                         <button type="button" class="filter-pill" data-corridor="West">Batı</button>
                     </div>
-                    <span class="mono" style="font-size:0.84rem; color:var(--text-muted);" id="corridor-count">19 hizmet noktası</span>
+                    <div class="corridor-toolbar-right">
+                        <input type="search" id="district-search-input" class="form-input district-search-input" placeholder="İlçe ara (Örn: Çeşme, Bergama)..." aria-label="İlçe ara">
+                        <span class="mono" style="font-size:0.84rem; color:var(--text-muted);" id="corridor-count">31 hizmet noktası</span>
+                    </div>
                 </div>
 
                 <!-- İlçe listesi -->
@@ -519,7 +849,7 @@
         <section class="section" id="features">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">03 / Neden Velo35?</span>
+                    <span class="section-eyebrow">04 / Neden Velo35?</span>
                     <h2 class="section-title">Sade operasyon, ölçülebilir hız.</h2>
                     <p class="section-desc">Yapay zekâ destekli ön analiz ve koridor bazlı akıllı araç eşleştirmesiyle her paket doğru araca yüklenir.</p>
                 </div>
@@ -556,7 +886,7 @@
         <section class="section" id="contact">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">04 / İletişim &amp; Kurumsal Teklif</span>
+                    <span class="section-eyebrow">05 / İletişim &amp; Kurumsal Teklif</span>
                     <h2 class="section-title">Operasyon ekibimizle doğrudan iletişime geç.</h2>
                     <p class="section-desc">Kurumsal anlaşma, düzenli filo tahsisi veya özel lojistik taleplerin için mesajını bırak; ekibimiz panel üzerinden anında görsün.</p>
                 </div>
@@ -621,7 +951,7 @@
         <section class="section faq-section" id="faq">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">05 / SSS</span>
+                    <span class="section-eyebrow">06 / SSS</span>
                     <h2 class="section-title">Sıkça sorulan sorular</h2>
                 </div>
 
@@ -633,7 +963,7 @@
                         </button>
                         <div class="faq-body">
                             <div class="faq-body-inner">
-                                Hiçbir üyelik gerekmeden "Nasıl çalışır?" bölümündeki metin alanına alıcı, adres ve paket bilgisini günlük bir cümleyle yazabilir ya da mikrofon düğmesine basıp sesli söyleyebilirsin. Sistem takip kodunu, teslimat PIN kodunu ve termal gönderi etiketini saniyeler içinde üretir.
+                                Hiçbir üyelik gerekmeden "Gönderi oluştur" bölümündeki metin alanına alıcı, adres ve paket bilgisini günlük bir cümleyle yazabilir ya da mikrofon düğmesine basıp sesli söyleyebilirsin. İstersen AI kullanmadan <strong>Manuel Form</strong> sekmesinden de admin onaylı gönderi talebi açabilirsin.
                             </div>
                         </div>
                     </div>
@@ -694,14 +1024,15 @@
                         </span>
                         <span>velo35</span>
                     </a>
-                    <p class="footer-slogan">İzmir'in koridorlarına özel tasarlanmış, yapay zekâ destekli modern kargo ve hava aktarma platformu.</p>
+                    <p class="footer-slogan">İzmir'in 30 ilçesine ve tüm Türkiye'ye özel tasarlanmış, yapay zekâ destekli modern kargo ve hava aktarma platformu.</p>
                 </div>
 
                 <div>
                     <p class="footer-heading">Hızlı Bağlantılar</p>
                     <ul class="footer-links">
-                        <li><a href="#how-it-works">Velo AI Hızlı Gönderi</a></li>
-                        <li><a href="#shipments">İzmir Koridor Ağı</a></li>
+                        <li><a href="#quote">Hızlı Fiyat Teklifi</a></li>
+                        <li><a href="#how-it-works">Gönderi Oluştur (AI &amp; Manuel)</a></li>
+                        <li><a href="#shipments">İzmir Koridor Ağı (30 İlçe)</a></li>
                         <li><a href="#features">Neden Velo35?</a></li>
                         <li><a href="#faq">Sıkça Sorulan Sorular</a></li>
                         <li><a href="panel.html">Operasyon &amp; Admin Paneli</a></li>
@@ -729,6 +1060,6 @@
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
     <!-- Sayfa JavaScript dosyası -->
-    <script src="js/app.js?v=20261211j" defer></script>
+    <script src="js/app.js?v=20261213a" defer></script>
 </body>
 </html>

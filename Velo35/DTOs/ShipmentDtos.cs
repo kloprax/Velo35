@@ -29,7 +29,63 @@ public class AiShipmentAnalysisResult
 }
 
 public record UpdateStatusRequest(
-    string NewStatus,     // Received, InTransit, OutForDelivery, Delivered, Cancelled
+    string NewStatus,     // PendingApproval, Received, InTransit, OutForDelivery, Delivered, Cancelled
     string? Description,
     string? DeliveryPin   // Optional verification code checked when marking Delivered
 );
+
+public record PriceQuoteRequest(
+    int? DistrictId,
+    string? AirCargoDestinationCode,
+    string PackageType = "Box",
+    double WeightKg = 1.0,
+    double? VolumetricWeight = null,
+    double? LengthCm = null,
+    double? WidthCm = null,
+    double? HeightCm = null,
+    bool IsFragile = false,
+    bool IsExpress = false,
+    bool IsColdChain = false
+);
+
+public record ManualShipmentRequest(
+    string SenderName,
+    string SenderPhone,
+    string RecipientName,
+    string RecipientPhone,
+    int? DistrictId,
+    string? AirCargoDestinationCode,
+    string StreetAddress,
+    string ContentDescription,
+    string PackageType = "Box",
+    double WeightKg = 1.0,
+    double VolumetricWeight = 1.0,
+    bool IsFragile = false,
+    bool IsExpress = false,
+    bool IsColdChain = false,
+    string? CustomerNote = null,
+    string? Website = null,       // Anti-spam honeypot field (must stay empty)
+    long? FillDurationMs = null   // Anti-spam minimum fill duration check (client elapsed ms)
+);
+
+public record UpdateShipmentRequest(
+    string SenderName,
+    string? SenderPhone,
+    string RecipientName,
+    string? RecipientPhone,
+    int DistrictId,
+    string? AirCargoDestinationCode,
+    string StreetAddress,
+    string ContentDescription,
+    string PackageType = "Box",
+    double WeightKg = 1.0,
+    double VolumetricWeight = 1.0,
+    bool IsFragile = false,
+    bool IsExpress = false,
+    bool IsColdChain = false,
+    string? AiOperationNote = null,
+    string? AiCustomerWarning = null,
+    string? ApprovalNote = null
+);
+
+public record RejectShipmentRequest(string? Reason = null);

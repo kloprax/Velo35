@@ -31,6 +31,12 @@ public class ShipmentOrder
     public string? AiCustomerWarning { get; set; }
     public string? AiOperationNote { get; set; }
 
+    // Manual submission anti-spam & admin approval metadata
+    public string? SubmissionSource { get; set; }
+    public string? RequesterIp { get; set; }
+    public DateTime? ApprovedAt { get; set; }
+    public int? ApprovedByUserId { get; set; }
+
     // Geocoding & optimized delivery stop metadata
     public double? GeocodedLatitude { get; set; }
     public double? GeocodedLongitude { get; set; }
