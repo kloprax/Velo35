@@ -22,11 +22,12 @@ public class ShipmentsController : ControllerBase
     private const long MaxAudioBytes = 15 * 1024 * 1024;
     private const long MaxRequestBytes = 25 * 1024 * 1024;
 
-    // Anti-spam limits for public manual submissions awaiting admin approval
-    private const int MaxPendingPerIp = 3;
-    private const int MaxPendingPerPhone = 3;
+    // Anti-spam limits for public manual submissions awaiting approval
+    private const int MaxPendingPerIp = 10;
+    private const int MaxPendingPerPhone = 5;
     private const int MaxTotalPendingQueue = 100;
     private const int MinManualFormFillMs = 2500;
+    private const int DuplicateSubmitGuardSeconds = 45;
     private const int PendingExpiryHours = 48;
 
     private static readonly JsonSerializerOptions RequestJsonOptions = new()
@@ -516,8 +517,8 @@ public class ShipmentsController : ControllerBase
                 {
                     Status = ShipmentStatus.Received,
                     Description = airCargoCode == null
-                        ? $"Kargo kaydı oluşturuldu. Konak hub kabulü bekleniyor ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
-                        : $"Hava kargo aktarma kaydı oluşturuldu (ADB → {airCargoCode})."
+                        ? $"Kargo kaydı oluşturuldu. Konak aktarma merkezi kabulü bekleniyor ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
+                        : $"Şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)})."
                 }
             }
         };
@@ -623,6 +624,10 @@ public class ShipmentsController : ControllerBase
         var recommendedVehicle = _logisticsEngine.RecommendVehicleType(weightKg, volumetricWeight, packageType, request.IsColdChain);
         var baseHours = request.IsExpress ? 2.0 : 5.0;
         var totalHours = baseHours + (district.DistanceFromKonakKm / 30.0);
+        var isAirCargo = airCargoCode != null;
+        var recommendedVehicleLabel = isAirCargo
+            ? (request.IsColdChain ? "Hava Kargo + Frigorifik" : "Hava Kargo + Kurye")
+            : LogisticsEngine.GetVehicleTypeLabel(recommendedVehicle);
 
         return Ok(new
         {
@@ -632,6 +637,7 @@ public class ShipmentsController : ControllerBase
             CorridorLabel = LogisticsEngine.GetCorridorLabel(district.Corridor),
             district.DistanceFromKonakKm,
             AirCargoDestinationCode = airCargoCode,
+            IsAirCargo = isAirCargo,
             PackageType = packageType.ToString(),
             WeightKg = weightKg,
             VolumetricWeight = volumetricWeight,
@@ -641,9 +647,12 @@ public class ShipmentsController : ControllerBase
             request.IsExpress,
             request.IsColdChain,
             RecommendedVehicleType = recommendedVehicle.ToString(),
-            RecommendedVehicleLabel = LogisticsEngine.GetVehicleTypeLabel(recommendedVehicle),
+            RecommendedVehicleLabel = recommendedVehicleLabel,
             EstimatedDeliveryAt = estimatedDeliveryAt,
             EstimatedDurationHours = Math.Round(totalHours, 1),
+            EstimatedDurationLabel = isAirCargo
+                ? (request.IsExpress ? "Aynı gün uçuş" : "Ertesi iş günü")
+                : $"~{Math.Round(totalHours, 1):0.0} saat",
             TotalFee = breakdown.TotalFee,
             Breakdown = new
             {
@@ -727,7 +736,7 @@ public class ShipmentsController : ControllerBase
 
         var trimmedAddress = request.StreetAddress.Trim();
         var trimmedContent = request.ContentDescription.Trim();
-        var dupCutoff = DateTime.UtcNow.AddMinutes(-10);
+        var dupCutoff = DateTime.UtcNow.AddSeconds(-DuplicateSubmitGuardSeconds);
         var isDuplicate = await _context.Shipments.AnyAsync(s =>
             s.CreatedAt >= dupCutoff &&
             s.SenderPhone == senderPhone &&
@@ -739,7 +748,7 @@ public class ShipmentsController : ControllerBase
         {
             return Conflict(new
             {
-                message = "Aynı bilgilerle az önce zaten bir gönderi talebi oluşturdunuz. Takip kodunuzu 'Son Oluşturduğun Gönderiler' bölümünden görebilirsiniz."
+                message = "Aynı bilgilerle birkaç saniye önce zaten bir gönderi talebi oluşturdunuz. Çift kayıt oluşmaması için kısa bir süre bekleyin veya takip kodunuzu 'Son Oluşturduğun Gönderiler' bölümünden görüntüleyin."
             });
         }
 
@@ -790,8 +799,8 @@ public class ShipmentsController : ControllerBase
                 {
                     Status = ShipmentStatus.PendingApproval,
                     Description = airCargoCode == null
-                        ? $"Manuel form ile ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Admin incelemesi ve onayı bekleniyor."
-                        : $"Manuel form ile hava kargo ön talebi oluşturuldu (ADB → {airCargoCode}). Admin incelemesi ve onayı bekleniyor."
+                        ? $"Ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Operasyon ekibimizin adres teyidi bekleniyor."
+                        : $"Şehir dışı hava kargo ön talebi oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}). Operasyon ekibimizin adres teyidi bekleniyor."
                 }
             }
         };
@@ -894,8 +903,8 @@ public class ShipmentsController : ControllerBase
                 {
                     Status = ShipmentStatus.Received,
                     Description = airCargoCode == null
-                        ? $"Panelden manuel kargo kaydı oluşturuldu ve Konak hub kabulüne alındı ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
-                        : $"Panelden manuel hava kargo kaydı oluşturuldu (ADB → {airCargoCode}).",
+                        ? $"Panelden manuel kargo kaydı oluşturuldu ve Konak aktarma merkezi kabulüne alındı ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
+                        : $"Panelden şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).",
                     PerformedByUserId = userId
                 }
             }
@@ -1004,8 +1013,8 @@ public class ShipmentsController : ControllerBase
         shipment.ApprovedByUserId = userId;
 
         var approvalDescription = string.IsNullOrWhiteSpace(request?.ApprovalNote)
-            ? $"Admin tarafından doğrulandı ve onaylandı. Konak hub kabulüne alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
-            : $"Admin tarafından onaylandı: {request!.ApprovalNote!.Trim()}";
+            ? $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
+            : $"Operasyon ekibi tarafından onaylandı: {request!.ApprovalNote!.Trim()}";
 
         _context.ShipmentEvents.Add(new ShipmentEvent
         {
@@ -1029,7 +1038,7 @@ public class ShipmentsController : ControllerBase
         });
     }
 
-    // POST: api/shipments/5/reject (Admin — reject & permanently delete pending spam/invalid request so DB stays clean)
+    // POST: api/shipments/5/reject (Admin — mark rejected, revoke PIN, retain tracking notice for 48h before auto-purge)
     [Authorize(Roles = "Admin")]
     [HttpPost("{id}/reject")]
     public async Task<IActionResult> RejectPendingShipment(int id, [FromBody] RejectShipmentRequest? request, CancellationToken ct)
@@ -1044,22 +1053,41 @@ public class ShipmentsController : ControllerBase
         if (shipment.Status != ShipmentStatus.PendingApproval)
             return BadRequest(new { message = "Yalnızca 'Onay Bekliyor' durumundaki talepler reddedilebilir." });
 
+        var userId = ParseCurrentUserId();
         var trackingCode = shipment.TrackingCode;
-        if (shipment.Events.Count > 0)
-            _context.ShipmentEvents.RemoveRange(shipment.Events);
+        var rawReason = request?.Reason?.Trim();
+        var hasCustomReason = !string.IsNullOrWhiteSpace(rawReason) &&
+                              !string.Equals(rawReason, "Admin tarafından reddedildi", StringComparison.OrdinalIgnoreCase);
 
-        _context.Shipments.Remove(shipment);
+        shipment.Status = ShipmentStatus.Cancelled;
+        shipment.SubmissionSource = "ManualRejected";
+        shipment.DeliveryPin = "----";
+        shipment.ApprovedAt = DateTime.UtcNow;
+        shipment.ApprovedByUserId = userId;
+
+        var description = hasCustomReason
+            ? $"Ön gönderi talebiniz onaylanmadı. Gerekçe: {rawReason}. Bu bilgilendirme kaydı 48 saat süreyle görüntülenebilir."
+            : "Ön gönderi talebiniz adres veya içerik teyidi sağlanamadığı için onaylanmadı. Bilgilerinizi güncelleyip yeni bir gönderi talebi oluşturabilirsiniz.";
+
+        _context.ShipmentEvents.Add(new ShipmentEvent
+        {
+            ShipmentOrderId = shipment.Id,
+            Status = ShipmentStatus.Cancelled,
+            Description = description,
+            PerformedByUserId = userId
+        });
+
         await _context.SaveChangesAsync(ct);
 
-        var reasonText = string.IsNullOrWhiteSpace(request?.Reason) ? "" : $" ({request.Reason.Trim()})";
         return Ok(new
         {
-            message = $"{trackingCode} onay bekleyen talebi reddedildi ve veritabanından temizlendi{reasonText}.",
-            trackingCode
+            message = $"{trackingCode} talebi reddedildi. Müşteri 48 saat boyunca reddedildiğini takip kodundan görebilir; sonrasında kayıt otomatik temizlenir.",
+            trackingCode,
+            retentionHours = PendingExpiryHours
         });
     }
 
-    // DELETE: api/shipments/pending/expired (Admin — purge expired >48h pending requests)
+    // DELETE: api/shipments/pending/expired (Admin — purge expired >48h pending & rejected requests)
     [Authorize(Roles = "Admin")]
     [HttpDelete("pending/expired")]
     public async Task<IActionResult> PurgeExpiredPending(CancellationToken ct)
@@ -1068,8 +1096,8 @@ public class ShipmentsController : ControllerBase
         return Ok(new
         {
             message = deletedCount > 0
-                ? $"Süresi dolmuş ({PendingExpiryHours} saat+) {deletedCount} onaysız talep temizlendi."
-                : "Süresi dolmuş onaysız talep bulunmuyor.",
+                ? $"Süresi dolmuş ({PendingExpiryHours} saat+) {deletedCount} onaysız/reddedilmiş talep temizlendi."
+                : "Süresi dolmuş onaysız veya reddedilmiş talep bulunmuyor.",
             deletedCount
         });
     }
@@ -1079,7 +1107,11 @@ public class ShipmentsController : ControllerBase
         var cutoff = DateTime.UtcNow.AddHours(-PendingExpiryHours);
         var expired = await _context.Shipments
             .Include(s => s.Events)
-            .Where(s => s.Status == ShipmentStatus.PendingApproval && s.CreatedAt < cutoff)
+            .Where(s =>
+                (s.Status == ShipmentStatus.PendingApproval && s.CreatedAt < cutoff) ||
+                (s.Status == ShipmentStatus.Cancelled &&
+                 s.SubmissionSource == "ManualRejected" &&
+                 (s.ApprovedAt ?? s.CreatedAt) < cutoff))
             .ToListAsync(ct);
 
         if (expired.Count == 0)
@@ -1315,6 +1347,24 @@ public class ShipmentsController : ControllerBase
         return Regex.IsMatch(trimmed, "^[A-Z]{3}$") ? trimmed : null;
     }
 
+    private static string GetAirCargoCityLabel(string? code) => (code ?? string.Empty).Trim().ToUpperInvariant() switch
+    {
+        "IST" => "İstanbul",
+        "ESB" => "Ankara",
+        "AYT" => "Antalya",
+        "COV" => "Adana / Mersin",
+        "TZX" => "Trabzon",
+        "GZT" => "Gaziantep",
+        "DIY" => "Diyarbakır",
+        "ASR" => "Kayseri",
+        "SZF" => "Samsun",
+        "BJV" => "Muğla / Bodrum",
+        "DLM" => "Muğla / Dalaman",
+        "VAN" => "Van",
+        "ERZ" => "Erzurum",
+        _ => (code ?? string.Empty).Trim().ToUpperInvariant()
+    };
+
     private static string FoldTurkishToAscii(string value, CultureInfo culture)
     {
         return value.ToLower(culture)
@@ -1373,23 +1423,47 @@ public class ShipmentsController : ControllerBase
 
     // GET: api/shipments/track/VL-10482
     [HttpGet("track/{trackingCode}")]
-    public async Task<IActionResult> TrackShipment(string trackingCode)
+    public async Task<IActionResult> TrackShipment(string trackingCode, CancellationToken ct)
     {
         var normalizedCode = trackingCode.Trim().ToUpper();
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.DeliveryRoute).ThenInclude(r => r!.Vehicle)
             .Include(s => s.Events.OrderBy(e => e.Timestamp))
-            .FirstOrDefaultAsync(s => s.TrackingCode == normalizedCode);
+            .FirstOrDefaultAsync(s => s.TrackingCode == normalizedCode, ct);
 
         if (shipment == null)
             return NotFound(new { message = "Bu takip koduna ait gönderi bulunamadı." });
+
+        var isRejected = shipment.Status == ShipmentStatus.Cancelled &&
+                         string.Equals(shipment.SubmissionSource, "ManualRejected", StringComparison.OrdinalIgnoreCase);
+
+        if (isRejected)
+        {
+            var rejectedAt = shipment.ApprovedAt ?? shipment.CreatedAt;
+            if (rejectedAt < DateTime.UtcNow.AddHours(-PendingExpiryHours))
+            {
+                if (shipment.Events.Count > 0)
+                    _context.ShipmentEvents.RemoveRange(shipment.Events);
+                _context.Shipments.Remove(shipment);
+                await _context.SaveChangesAsync(ct);
+                return NotFound(new { message = "Bu takip koduna ait gönderi bulunamadı." });
+            }
+        }
+
+        var rejectionNote = isRejected
+            ? shipment.Events.LastOrDefault(e => e.Status == ShipmentStatus.Cancelled)?.Description
+            : null;
+        DateTime? retentionUntil = isRejected
+            ? (shipment.ApprovedAt ?? shipment.CreatedAt).AddHours(PendingExpiryHours)
+            : null;
 
         return Ok(new
         {
             shipment.TrackingCode,
             shipment.SenderName,
             shipment.RecipientName,
+            DistrictId = shipment.DistrictId,
             District = shipment.District.Name,
             Corridor = shipment.District.Corridor.ToString(),
             shipment.District.Latitude,
@@ -1406,8 +1480,11 @@ public class ShipmentsController : ControllerBase
             Status = shipment.Status.ToString(),
             StatusCode = shipment.Status == ShipmentStatus.PendingApproval ? 0 : (int)shipment.Status,
             shipment.SubmissionSource,
+            IsRejected = isRejected,
+            RejectionNote = rejectionNote,
+            RetentionUntil = retentionUntil,
             shipment.CreatedAt,
-            shipment.EstimatedDeliveryAt,
+            EstimatedDeliveryAt = shipment.Status == ShipmentStatus.Cancelled ? (DateTime?)null : shipment.EstimatedDeliveryAt,
             shipment.AiCustomerWarning,
             AssignedVehicle = shipment.DeliveryRoute?.Vehicle != null
                 ? $"{shipment.DeliveryRoute.Vehicle.LicensePlate} ({shipment.DeliveryRoute.Vehicle.MakeModel})"

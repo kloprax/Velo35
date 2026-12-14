@@ -67,6 +67,7 @@ function formatStatus(status) {
 function formatSubmissionSource(source) {
   const map = {
     ManualPublic: "Manuel Talep",
+    ManualRejected: "Reddedildi (48s)",
     ManualAdmin: "Panel Manuel",
     AdminTest: "Admin Test",
     AI: "Velo AI"
@@ -648,7 +649,7 @@ async function loadShipments() {
           ? `
             <div class="status-control">
               <button type="button" class="btn btn-primary btn-sm row-review-btn">İncele &amp; Onayla</button>
-              <button type="button" class="btn btn-danger-ghost btn-sm row-reject-btn">Reddet (Sil)</button>
+              <button type="button" class="btn btn-danger-ghost btn-sm row-reject-btn">Reddet</button>
             </div>
           `
           : `<span class="badge badge-warn">Admin onayı bekleniyor</span>`)
@@ -711,22 +712,26 @@ async function loadShipments() {
 
         const rejectBtn = tr.querySelector(".row-reject-btn");
         rejectBtn?.addEventListener("click", async () => {
-          if (!window.confirm(`${shipment.trackingCode} onay bekleyen talebi reddedilip veritabanından kalıcı olarak silinsin mi?`)) return;
+          const reasonInput = window.prompt(
+            `${shipment.trackingCode} talebi reddedilecek (müşteri 48 saat boyunca takip kodundan reddedildiğini görebilir, PIN geçersiz olur).\n\nİsteğe bağlı red gerekçesi yazabilirsiniz:`,
+            ""
+          );
+          if (reasonInput === null) return;
           rejectBtn.disabled = true;
-          rejectBtn.textContent = "Siliniyor...";
+          rejectBtn.textContent = "İşleniyor...";
           try {
             const res = await authFetch(`/api/shipments/${shipment.id}/reject`, {
               method: "POST",
               headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ reason: "Admin tarafından reddedildi" })
+              body: JSON.stringify({ reason: reasonInput.trim() || null })
             });
-            showToast(res.message || "Talep reddedildi ve silindi.", "success");
+            showToast(res.message || "Talep reddedildi; 48 saat bilgilendirme için tutulacak.", "success");
             loadKpiSummary();
             loadShipments();
           } catch (err) {
             showToast(err.message, "error");
             rejectBtn.disabled = false;
-            rejectBtn.textContent = "Reddet (Sil)";
+            rejectBtn.textContent = "Reddet";
           }
         });
       } else if (!isPendingApproval) {
@@ -981,16 +986,16 @@ function initShipmentModal() {
 
   rejectBtn?.addEventListener("click", async () => {
     if (!currentShipment) return;
-    if (!window.confirm(`${currentShipment.trackingCode} talebi reddedilip veritabanından kalıcı olarak silinsin mi?`)) return;
+    if (!window.confirm(`${currentShipment.trackingCode} talebi reddedilsin mi? Müşteri 48 saat boyunca reddedildiğini takip kodundan görebilir; sonrasında kayıt otomatik silinir.`)) return;
     rejectBtn.disabled = true;
     try {
-      const reason = document.getElementById("sm-approval-note")?.value?.trim() || "Admin tarafından reddedildi";
+      const reason = document.getElementById("sm-approval-note")?.value?.trim() || null;
       const res = await authFetch(`/api/shipments/${currentShipment.id}/reject`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ reason })
       });
-      showToast(res.message || "Talep reddedildi ve silindi.", "success");
+      showToast(res.message || "Talep reddedildi; 48 saat bilgilendirme için tutulacak.", "success");
       closeModal();
       loadKpiSummary();
       loadShipments();

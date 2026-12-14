@@ -115,7 +115,11 @@ public static class DbInitializer
         var cutoff = DateTime.UtcNow.AddHours(-48);
         var expired = context.Shipments
             .Include(s => s.Events)
-            .Where(s => s.Status == ShipmentStatus.PendingApproval && s.CreatedAt < cutoff)
+            .Where(s =>
+                (s.Status == ShipmentStatus.PendingApproval && s.CreatedAt < cutoff) ||
+                (s.Status == ShipmentStatus.Cancelled &&
+                 s.SubmissionSource == "ManualRejected" &&
+                 (s.ApprovedAt ?? s.CreatedAt) < cutoff))
             .ToList();
 
         if (expired.Count == 0)
