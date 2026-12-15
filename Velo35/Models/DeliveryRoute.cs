@@ -21,5 +21,8 @@ public class DeliveryRoute
     public int? CreatedByUserId { get; set; }
     public User? CreatedByUser { get; set; }
 
+    public int? AssignedCourierId { get; set; }
+    public User? AssignedCourier { get; set; }
+
     public List<ShipmentOrder> Shipments { get; set; } = new();
 }

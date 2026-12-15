@@ -277,6 +277,65 @@ public class ShipmentsController : ControllerBase
             });
         }
 
+        var detectedPackageType = Enum.TryParse<PackageType>(analysis.PackageType, true, out var parsedAiPkg)
+            ? parsedAiPkg
+            : PackageType.Box;
+        var detectedWeightKg = analysis.WeightKg is > 0 ? Math.Round(analysis.WeightKg.Value, 2) : 1.0;
+        var detectedVolumetric = analysis.VolumetricWeight is > 0 ? Math.Round(analysis.VolumetricWeight.Value, 2) : 1.0;
+
+        if (!LogisticsEngine.ValidatePackageSpecs(
+                detectedPackageType,
+                detectedWeightKg,
+                detectedVolumetric,
+                out var aiWeightErr,
+                out var aiDesiErr,
+                out var aiSpecSummary))
+        {
+            var specMissing = new List<object>();
+            if (aiWeightErr != null)
+            {
+                specMissing.Add(new
+                {
+                    key = "weightKg",
+                    label = "Paket tipi / ağırlık",
+                    hint = aiWeightErr,
+                    snippet = "paket: "
+                });
+            }
+            if (aiDesiErr != null && aiWeightErr == null)
+            {
+                specMissing.Add(new
+                {
+                    key = "volumetricWeight",
+                    label = "Paket tipi / desi",
+                    hint = aiDesiErr,
+                    snippet = "paket: "
+                });
+            }
+
+            return UnprocessableEntity(new
+            {
+                code = "INVALID_PACKAGE_SPECS",
+                message = aiSpecSummary,
+                missingFields = specMissing,
+                detected = new
+                {
+                    senderName = rawSenderName,
+                    senderPhone,
+                    recipientName = rawRecipientName,
+                    recipientPhone,
+                    district = district!.Name,
+                    corridor = district.Corridor.ToString(),
+                    airCargoDestinationCode = airCargoCode,
+                    streetAddress = rawStreetAddress,
+                    contentDescription = rawContent,
+                    packageType = detectedPackageType.ToString(),
+                    weightKg = detectedWeightKg,
+                    volumetricWeight = detectedVolumetric
+                }
+            });
+        }
+
         var responsePayload = await BuildAndOptionallySaveShipmentAsync(
             analysis,
             district!,
@@ -447,8 +506,16 @@ public class ShipmentsController : ControllerBase
             ? parsedType
             : PackageType.Box;
 
-        var weightKg = analysis.WeightKg is > 0 ? Math.Round(analysis.WeightKg.Value, 2) : 1.0;
-        var volumetricWeight = analysis.VolumetricWeight is > 0 ? Math.Round(analysis.VolumetricWeight.Value, 2) : 1.0;
+        var weightKg = analysis.WeightKg is > 0 ? Math.Round(Math.Clamp(analysis.WeightKg.Value, 0.1, 3500.0), 2) : 1.0;
+        var volumetricWeight = analysis.VolumetricWeight is > 0 ? Math.Round(Math.Clamp(analysis.VolumetricWeight.Value, 0.1, 5000.0), 2) : 1.0;
+
+        if (!LogisticsEngine.ValidatePackageSpecs(packageType, weightKg, volumetricWeight, out _, out _, out _))
+        {
+            if (packageType == PackageType.Envelope && weightKg <= 100.0 && volumetricWeight <= 300.0)
+                packageType = PackageType.Box;
+            else
+                packageType = PackageType.Pallet;
+        }
         var isFragile = analysis.IsFragile ?? false;
         var isExpress = analysis.IsExpress ?? false;
         var isColdChain = analysis.IsColdChain ?? false;
@@ -580,8 +647,14 @@ public class ShipmentsController : ControllerBase
         if (district == null)
             return BadRequest(new { message = "Lütfen geçerli bir İzmir ilçesi veya şehir dışı hava kargo hedefi seçin." });
 
-        if (double.IsNaN(request.WeightKg) || double.IsInfinity(request.WeightKg) || request.WeightKg < 0.1 || request.WeightKg > 3500)
-            return BadRequest(new { message = "Ağırlık 0,1 kg ile 3500 kg arasında olmalıdır." });
+        var packageType = Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg)
+            ? parsedPkg
+            : PackageType.Box;
+
+        var pkgLimits = LogisticsEngine.GetPackageLimits(packageType);
+
+        if (double.IsNaN(request.WeightKg) || double.IsInfinity(request.WeightKg) || request.WeightKg < pkgLimits.MinWeightKg)
+            return BadRequest(new { message = $"Ağırlık en az {pkgLimits.MinWeightKg:0.#} kg olmalıdır." });
 
         var weightKg = Math.Round(request.WeightKg, 2);
 
@@ -589,16 +662,17 @@ public class ShipmentsController : ControllerBase
         bool calculatedFromDimensions = false;
         if (request.LengthCm is > 0 && request.WidthCm is > 0 && request.HeightCm is > 0)
         {
-            if (request.LengthCm > 400 || request.WidthCm > 400 || request.HeightCm > 400)
-                return BadRequest(new { message = "Paket ölçüleri 400 cm sınırını aşamaz." });
+            var dimError = LogisticsEngine.ValidatePackageDimensions(packageType, request.LengthCm.Value, request.WidthCm.Value, request.HeightCm.Value);
+            if (dimError != null)
+                return BadRequest(new { message = dimError });
 
             volumetricWeight = Math.Max(0.5, Math.Round((request.LengthCm.Value * request.WidthCm.Value * request.HeightCm.Value) / 3000.0, 2));
             calculatedFromDimensions = true;
         }
         else if (request.VolumetricWeight is > 0)
         {
-            if (double.IsNaN(request.VolumetricWeight.Value) || double.IsInfinity(request.VolumetricWeight.Value) || request.VolumetricWeight.Value > 5000)
-                return BadRequest(new { message = "Desi değeri 0,1 ile 5000 arasında olmalıdır." });
+            if (double.IsNaN(request.VolumetricWeight.Value) || double.IsInfinity(request.VolumetricWeight.Value))
+                return BadRequest(new { message = $"Desi en az {pkgLimits.MinDesi:0.#} olmalıdır." });
 
             volumetricWeight = Math.Round(request.VolumetricWeight.Value, 2);
         }
@@ -607,9 +681,8 @@ public class ShipmentsController : ControllerBase
             volumetricWeight = Math.Max(0.5, weightKg);
         }
 
-        var packageType = Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg)
-            ? parsedPkg
-            : PackageType.Box;
+        if (!LogisticsEngine.ValidatePackageSpecs(packageType, weightKg, volumetricWeight, out _, out _, out var specError))
+            return BadRequest(new { message = specError });
 
         var breakdown = _logisticsEngine.CalculateFeeBreakdown(
             district,
@@ -840,7 +913,7 @@ public class ShipmentsController : ControllerBase
     }
 
     // POST: api/shipments/manual/staff (Authorized Staff/Admin — directly Received, no approval wait)
-    [Authorize]
+    [Authorize(Roles = "Admin,Staff")]
     [HttpPost("manual/staff")]
     public async Task<IActionResult> CreateManualStaff([FromBody] ManualShipmentRequest request, CancellationToken ct)
     {
@@ -849,10 +922,14 @@ public class ShipmentsController : ControllerBase
 
         if (validationErrors.Count > 0)
         {
+            var firstMessage = validationErrors.TryGetValue("weightKg", out var wMsg) ? wMsg
+                : validationErrors.TryGetValue("volumetricWeight", out var dMsg) ? dMsg
+                : validationErrors.Values.First();
+
             return UnprocessableEntity(new
             {
                 code = "VALIDATION_FAILED",
-                message = "Lütfen eksik alanları tamamlayın.",
+                message = firstMessage,
                 fieldErrors = validationErrors
             });
         }
@@ -1142,18 +1219,18 @@ public class ShipmentsController : ControllerBase
         if (string.IsNullOrWhiteSpace(request.ContentDescription) || request.ContentDescription.Trim().Length < 2)
             return (false, "Ürün içeriği zorunludur.", null);
 
-        if (request.WeightKg < 0.1 || request.WeightKg > 3500 || request.VolumetricWeight < 0.1 || request.VolumetricWeight > 5000)
-            return (false, "Ağırlık (0,1–3500 kg) ve desi (0,1–5000) değerleri geçerli aralıkta olmalıdır.", null);
+        var packageType = Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg)
+            ? parsedPkg
+            : shipment.PackageType;
+
+        if (!LogisticsEngine.ValidatePackageSpecs(packageType, request.WeightKg, request.VolumetricWeight, out _, out _, out var specError))
+            return (false, specError, null);
 
         var airCargoCode = CleanAirCargoCode(request.AirCargoDestinationCode);
         var targetDistrictId = airCargoCode != null ? 19 : request.DistrictId;
         var district = await _context.Districts.FirstOrDefaultAsync(d => d.Id == targetDistrictId, ct);
         if (district == null)
             return (false, "Geçerli bir varış ilçesi seçin.", null);
-
-        var packageType = Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg)
-            ? parsedPkg
-            : shipment.PackageType;
 
         var newAddress = request.StreetAddress.Trim();
         var addressOrDistrictChanged = shipment.DistrictId != district.Id ||
@@ -1268,15 +1345,19 @@ public class ShipmentsController : ControllerBase
                 recipientPhone = normRec;
         }
 
-        if (double.IsNaN(request.WeightKg) || double.IsInfinity(request.WeightKg) || request.WeightKg < 0.1 || request.WeightKg > 3500)
-            errors["weightKg"] = "Ağırlık 0,1 ile 3500 kg arasında olmalıdır.";
-
-        if (double.IsNaN(request.VolumetricWeight) || double.IsInfinity(request.VolumetricWeight) || request.VolumetricWeight < 0.1 || request.VolumetricWeight > 5000)
-            errors["volumetricWeight"] = "Desi 0,1 ile 5000 arasında olmalıdır.";
-
         var packageType = Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg)
             ? parsedPkg
             : PackageType.Box;
+
+        var pkgLimits = LogisticsEngine.GetPackageLimits(packageType);
+
+        if (!LogisticsEngine.ValidatePackageSpecs(packageType, request.WeightKg, request.VolumetricWeight, out var weightErr, out var desiErr, out _))
+        {
+            if (weightErr != null)
+                errors["weightKg"] = weightErr;
+            if (desiErr != null)
+                errors["volumetricWeight"] = desiErr;
+        }
 
         return (
             errors,
@@ -1285,8 +1366,8 @@ public class ShipmentsController : ControllerBase
             recipientPhone,
             airCargoCode,
             packageType,
-            Math.Round(Math.Clamp(request.WeightKg, 0.1, 3500), 2),
-            Math.Round(Math.Clamp(request.VolumetricWeight, 0.1, 5000), 2));
+            Math.Round(Math.Clamp(request.WeightKg, pkgLimits.MinWeightKg, pkgLimits.MaxWeightKg), 2),
+            Math.Round(Math.Clamp(request.VolumetricWeight, pkgLimits.MinDesi, pkgLimits.MaxDesi), 2));
     }
 
     private async Task<string> GenerateUniqueTrackingCodeAsync(CancellationToken ct)
@@ -1499,7 +1580,7 @@ public class ShipmentsController : ControllerBase
     }
 
     // GET: api/shipments
-    [Authorize]
+    [Authorize(Roles = "Admin,Staff")]
     [HttpGet]
     public async Task<IActionResult> GetShipments(
         [FromQuery] string? status,
@@ -1573,16 +1654,33 @@ public class ShipmentsController : ControllerBase
     }
 
     // PATCH: api/shipments/5/status
-    [Authorize]
+    [Authorize(Roles = "Admin,Staff,Courier")]
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateStatusRequest request)
     {
-        var shipment = await _context.Shipments.FindAsync(id);
+        var shipment = await _context.Shipments
+            .Include(s => s.DeliveryRoute)
+            .FirstOrDefaultAsync(s => s.Id == id);
         if (shipment == null)
             return NotFound(new { message = "Kargo bulunamadı." });
 
         if (!Enum.TryParse<ShipmentStatus>(request.NewStatus, true, out var newStatus))
             return BadRequest(new { message = "Geçersiz kargo durumu." });
+
+        int? userId = ParseCurrentUserId();
+        var isCourier = User.IsInRole("Courier");
+
+        if (isCourier)
+        {
+            if (shipment.DeliveryRoute == null || shipment.DeliveryRoute.AssignedCourierId != userId)
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Bu gönderi size atanmış bir sefere ait değil." });
+
+            if (newStatus != ShipmentStatus.Delivered && newStatus != ShipmentStatus.InTransit)
+                return BadRequest(new { message = "Dağıtıcı yalnızca 'Teslim Edildi' veya 'Şubeye İade / Aktarmada' durumuna geçebilir." });
+
+            if (newStatus == ShipmentStatus.Delivered && string.IsNullOrWhiteSpace(request.DeliveryPin))
+                return BadRequest(new { message = "Teslimatı tamamlamak için müşterinin 4 haneli teslimat PIN kodunu girin." });
+        }
 
         if (shipment.Status == ShipmentStatus.PendingApproval && newStatus != ShipmentStatus.Cancelled)
         {
@@ -1599,8 +1697,6 @@ public class ShipmentsController : ControllerBase
             if (request.DeliveryPin.Trim() != shipment.DeliveryPin)
                 return BadRequest(new { message = "Teslimat PIN kodu hatalı." });
         }
-
-        int? userId = ParseCurrentUserId();
 
         shipment.Status = newStatus;
         _context.ShipmentEvents.Add(new ShipmentEvent
@@ -1619,7 +1715,7 @@ public class ShipmentsController : ControllerBase
     }
 
     // GET: api/shipments/summary
-    [Authorize]
+    [Authorize(Roles = "Admin,Staff")]
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
     {

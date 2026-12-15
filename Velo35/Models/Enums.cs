@@ -3,7 +3,8 @@ namespace Velo35.Models;
 public enum UserRole
 {
     Admin = 1,
-    Staff = 2
+    Staff = 2,
+    Courier = 3
 }
 
 public enum ShipmentStatus

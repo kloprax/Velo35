@@ -1,4 +1,4 @@
-﻿using System.Security.Claims;
+using System.Security.Claims;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
@@ -81,6 +81,25 @@ public class AuthController : ControllerBase
             .ToListAsync();
 
         return Ok(staff);
+    }
+
+    // GET: api/auth/couriers
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpGet("couriers")]
+    public async Task<IActionResult> GetCouriers()
+    {
+        var couriers = await _context.Users
+            .Where(u => u.Role == UserRole.Courier && u.IsActive)
+            .OrderBy(u => u.FullName)
+            .Select(u => new
+            {
+                u.Id,
+                u.FullName,
+                u.Email
+            })
+            .ToListAsync();
+
+        return Ok(couriers);
     }
 
     // POST: api/auth/staff

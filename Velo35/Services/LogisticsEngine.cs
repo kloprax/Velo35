@@ -14,8 +14,91 @@ public record FeeBreakdown(
     decimal TotalFee
 );
 
+public record PackageSpecLimits(
+    string Label,
+    double MinWeightKg,
+    double MaxWeightKg,
+    double MinDesi,
+    double MaxDesi,
+    double MaxDimensionCm,
+    string? UpgradeSuggestion
+);
+
 public class LogisticsEngine
 {
+    public static PackageSpecLimits GetPackageLimits(PackageType packageType) => packageType switch
+    {
+        PackageType.Envelope => new PackageSpecLimits("Zarf", 0.1, 2.0, 0.1, 2.0, 45.0, "Daha ağır veya büyük gönderiler için Koli ya da Palet seçin."),
+        PackageType.Box => new PackageSpecLimits("Koli", 0.1, 100.0, 0.1, 300.0, 200.0, "100 kg veya 300 desi üzerindeki yükler için Palet seçin."),
+        PackageType.Pallet => new PackageSpecLimits("Palet", 0.1, 3500.0, 0.1, 5000.0, 400.0, null),
+        _ => new PackageSpecLimits("Koli", 0.1, 100.0, 0.1, 300.0, 200.0, "100 kg veya 300 desi üzerindeki yükler için Palet seçin.")
+    };
+
+    public static string? ValidatePackageDimensions(PackageType packageType, double lengthCm, double widthCm, double heightCm)
+    {
+        var limits = GetPackageLimits(packageType);
+        if (double.IsNaN(lengthCm) || double.IsInfinity(lengthCm) ||
+            double.IsNaN(widthCm) || double.IsInfinity(widthCm) ||
+            double.IsNaN(heightCm) || double.IsInfinity(heightCm) ||
+            lengthCm <= 0 || widthCm <= 0 || heightCm <= 0)
+        {
+            return "Paket ölçüleri 0'dan büyük olmalıdır.";
+        }
+
+        if (lengthCm > limits.MaxDimensionCm || widthCm > limits.MaxDimensionCm || heightCm > limits.MaxDimensionCm)
+        {
+            var hint = string.IsNullOrEmpty(limits.UpgradeSuggestion) ? string.Empty : $" {limits.UpgradeSuggestion}";
+            return $"{limits.Label} ölçüleri kenar başına en fazla {limits.MaxDimensionCm:0.##} cm olabilir.{hint}";
+        }
+
+        return null;
+    }
+
+    public static bool ValidatePackageSpecs(
+        PackageType packageType,
+        double weightKg,
+        double volumetricWeight,
+        out string? weightError,
+        out string? desiError,
+        out string? summaryError)
+    {
+        var limits = GetPackageLimits(packageType);
+        var hint = string.IsNullOrEmpty(limits.UpgradeSuggestion) ? string.Empty : $" {limits.UpgradeSuggestion}";
+        weightError = null;
+        desiError = null;
+
+        if (double.IsNaN(weightKg) || double.IsInfinity(weightKg) || weightKg < limits.MinWeightKg)
+        {
+            weightError = $"Ağırlık en az {limits.MinWeightKg:0.#} kg olmalıdır.";
+        }
+        else if (weightKg > limits.MaxWeightKg)
+        {
+            weightError = $"{limits.Label} gönderileri en fazla {limits.MaxWeightKg:0.##} kg olabilir.{hint}";
+        }
+
+        if (double.IsNaN(volumetricWeight) || double.IsInfinity(volumetricWeight) || volumetricWeight < limits.MinDesi)
+        {
+            desiError = $"Desi en az {limits.MinDesi:0.#} olmalıdır.";
+        }
+        else if (volumetricWeight > limits.MaxDesi)
+        {
+            desiError = $"{limits.Label} gönderileri en fazla {limits.MaxDesi:0.##} desi olabilir.{hint}";
+        }
+
+        summaryError = (weightError, desiError) switch
+        {
+            (not null, not null) when weightKg > limits.MaxWeightKg && volumetricWeight > limits.MaxDesi =>
+                $"{limits.Label} gönderileri en fazla {limits.MaxWeightKg:0.##} kg ve {limits.MaxDesi:0.##} desi olabilir.{hint}",
+            (not null, _) => weightError,
+            (_, not null) => desiError,
+            _ => null
+        };
+
+        return summaryError == null;
+    }
+
+    public static string GetPackageTypeLabel(PackageType packageType) => GetPackageLimits(packageType).Label;
+
     public string GenerateTrackingCode() => $"VL-{Random.Shared.Next(10000, 99999)}";
 
     public string GenerateDeliveryPin() => Random.Shared.Next(1000, 9999).ToString();

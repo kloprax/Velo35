@@ -4243,45 +4243,269 @@ button {
   }
 }
 
+/* Paket tipi limit ipucu ve Dağıtıcı Paneli stilleri */
+.pkg-limit-hint {
+  display: block;
+  margin-top: 6px;
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.badge-info {
+  background: rgba(37, 99, 235, 0.12);
+  color: #1D4ED8;
+  border-color: rgba(37, 99, 235, 0.28);
+}
+
+[data-theme="dark"] .badge-info {
+  background: rgba(59, 130, 246, 0.18);
+  color: #93C5FD;
+  border-color: rgba(96, 165, 250, 0.32);
+}
+
+.route-courier-assign-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 10px;
+  margin-top: 2px;
+  border-top: 1px dashed var(--border-thin);
+  font-size: 0.8rem;
+}
+
+.route-courier-assign-row label {
+  color: var(--text-muted);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.route-courier-select {
+  flex: 1;
+  min-width: 0;
+  height: 34px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+}
+
+/* Dağıtıcı (Kurye) Paneli */
+.courier-hero-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 20px;
+  padding: 20px 24px;
+}
+
+.courier-progress-wrap {
+  min-width: 220px;
+  flex: 0 1 320px;
+}
+
+.courier-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.8rem;
+  margin-bottom: 8px;
+}
+
+.courier-progress-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border-thin);
+  overflow: hidden;
+}
+
+.courier-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: #15803D;
+  transition: width 0.3s ease;
+}
+
+.courier-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+
+.courier-pin-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-thin);
+}
+
+.courier-pin-input {
+  width: 122px;
+  height: 36px;
+  padding: 4px 10px;
+  font-size: 0.88rem;
+  letter-spacing: 0.16em;
+  text-align: center;
+}
+
+.courier-stop-nav-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.courier-complete-banner {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md);
+  border: 1px solid rgba(21, 128, 61, 0.35);
+  background: rgba(21, 128, 61, 0.08);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.courier-complete-banner p {
+  font-size: 0.84rem;
+  color: var(--text-body);
+  margin: 0;
+}
+
+.courier-section-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
+  gap: 16px;
+}
+
+@media (max-width: 900px) {
+  .courier-kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 560px) {
+  .courier-hero-bar {
+    padding: 16px;
+  }
+
+  .courier-pin-input {
+    width: 100%;
+    flex: 1 1 100%;
+  }
+
+  .courier-pin-form .btn {
+    flex: 1 1 auto;
+  }
+}
+
 /* --------------------------------------------------------------------------
    15. ETİKET YAZDIRMA STİLİ (@media print)
-   Sadece sağdaki termal gönderi etiketini temizce yazdırır.
+   Etiket dışındaki tüm bölümleri display:none ile akıştan çıkararak
+   yazdırma çıktısının boş sayfalar olmadan tek sayfaya sığmasını sağlar.
    -------------------------------------------------------------------------- */
 @media print {
+  @page {
+    size: auto;
+    margin: 10mm;
+  }
+
+  html,
   body {
+    width: auto !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    overflow: visible !important;
     background: #FFFFFF !important;
     background-image: none !important;
     color: #000000 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
 
   body::before,
   body::after {
     display: none !important;
+    content: none !important;
   }
 
-  /* Etiket dışındaki tüm sayfa bölümlerini gizle */
-  body * {
-    visibility: hidden !important;
+  /* index.html üzerinde etiket dışındaki tüm bölümleri akıştan çıkar (8 sayfa sorununu çözer) */
+  body:not(.panel-body):not(.courier-body) > :not(main),
+  body:not(.panel-body):not(.courier-body) main > :not(#how-it-works),
+  body:not(.panel-body):not(.courier-body) #how-it-works .section-header,
+  body:not(.panel-body):not(.courier-body) #how-it-works .ai-grid > :not(#shipping-label),
+  .label-print-btn,
+  .section-rail,
+  .toast-container,
+  .mobile-menu,
+  .site-header,
+  .site-footer {
+    display: none !important;
   }
 
-  #shipping-label,
-  #shipping-label * {
-    visibility: visible !important;
+  body:not(.panel-body):not(.courier-body) main,
+  body:not(.panel-body):not(.courier-body) #how-it-works,
+  body:not(.panel-body):not(.courier-body) #how-it-works .container,
+  body:not(.panel-body):not(.courier-body) #how-it-works .ai-grid {
+    display: block !important;
+    position: static !important;
+    width: auto !important;
+    max-width: none !important;
+    height: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    overflow: visible !important;
   }
 
   #shipping-label {
-    position: fixed;
-    left: 0;
-    top: 0;
-    width: 100%;
-    max-width: 420px;
-    margin: 0;
+    display: block !important;
+    position: static !important;
+    width: 100% !important;
+    max-width: 105mm !important;
+    margin: 0 auto !important;
+    padding: 16px 18px !important;
     box-shadow: none !important;
     border: 2px solid #000000 !important;
+    border-radius: 6px !important;
+    background: #FFFFFF !important;
+    color: #000000 !important;
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 
-  .label-print-btn,
-  .section-rail {
-    display: none !important;
+  #shipping-label * {
+    box-shadow: none !important;
+    animation: none !important;
+    transition: none !important;
+  }
+
+  #shipping-label .label-header {
+    padding-bottom: 10px !important;
+    margin-bottom: 12px !important;
+  }
+
+  #shipping-label .label-codes,
+  #shipping-label .label-row,
+  #shipping-label .label-row-full,
+  #shipping-label .label-footer {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }

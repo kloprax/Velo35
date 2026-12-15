@@ -1439,6 +1439,88 @@ function roundCurrency2(value) {
   return Math.round((Number(value) || 0) * 100) / 100;
 }
 
+const PACKAGE_LIMITS = {
+  Envelope: {
+    label: "Zarf",
+    minWeight: 0.1,
+    maxWeight: 2,
+    minDesi: 0.1,
+    maxDesi: 2,
+    maxDimCm: 45,
+    weightPlaceholder: "Örn: 0.5",
+    desiPlaceholder: "Örn: 1",
+    dimPlaceholder: { l: "32", w: "24", h: "3" },
+    hint: "Zarf limiti: maks. 2 kg · 2 desi · kenar başına 45 cm",
+    upgrade: "Daha ağır veya büyük gönderiler için Koli ya da Palet seçin."
+  },
+  Box: {
+    label: "Koli",
+    minWeight: 0.1,
+    maxWeight: 100,
+    minDesi: 0.1,
+    maxDesi: 300,
+    maxDimCm: 200,
+    weightPlaceholder: "Örn: 5",
+    desiPlaceholder: "Örn: 8",
+    dimPlaceholder: { l: "40", w: "30", h: "20" },
+    hint: "Koli limiti: maks. 100 kg · 300 desi · kenar başına 200 cm",
+    upgrade: "100 kg veya 300 desi üzerindeki yükler için Palet seçin."
+  },
+  Pallet: {
+    label: "Palet",
+    minWeight: 0.1,
+    maxWeight: 3500,
+    minDesi: 0.1,
+    maxDesi: 5000,
+    maxDimCm: 400,
+    weightPlaceholder: "Örn: 450",
+    desiPlaceholder: "Örn: 600",
+    dimPlaceholder: { l: "120", w: "80", h: "100" },
+    hint: "Palet limiti: maks. 3500 kg · 5000 desi · kenar başına 400 cm",
+    upgrade: ""
+  }
+};
+
+function getPackageLimits(packageType) {
+  return PACKAGE_LIMITS[packageType] || PACKAGE_LIMITS.Box;
+}
+
+function validatePackageMeasureClient(packageType, { weightKg, volumetricWeight, lengthCm, widthCm, heightCm }) {
+  const limits = getPackageLimits(packageType);
+  const upgradeSuffix = limits.upgrade ? ` ${limits.upgrade}` : "";
+  const errors = { weightKg: "", volumetricWeight: "", summary: "" };
+
+  if (lengthCm > 0 && widthCm > 0 && heightCm > 0) {
+    if (lengthCm > limits.maxDimCm || widthCm > limits.maxDimCm || heightCm > limits.maxDimCm) {
+      errors.volumetricWeight = `${limits.label} ölçüleri kenar başına en fazla ${limits.maxDimCm} cm olabilir.${upgradeSuffix}`;
+    }
+  }
+
+  if (weightKg !== null && weightKg !== undefined) {
+    if (!Number.isFinite(weightKg) || weightKg < limits.minWeight) {
+      errors.weightKg = `Ağırlık en az ${String(limits.minWeight).replace(".", ",")} kg olmalıdır.`;
+    } else if (weightKg > limits.maxWeight) {
+      errors.weightKg = `${limits.label} gönderileri en fazla ${limits.maxWeight} kg olabilir.${upgradeSuffix}`;
+    }
+  }
+
+  if (!errors.volumetricWeight && volumetricWeight !== null && volumetricWeight !== undefined) {
+    if (!Number.isFinite(volumetricWeight) || volumetricWeight < limits.minDesi) {
+      errors.volumetricWeight = `Desi en az ${String(limits.minDesi).replace(".", ",")} olmalıdır.`;
+    } else if (volumetricWeight > limits.maxDesi) {
+      errors.volumetricWeight = `${limits.label} gönderileri en fazla ${limits.maxDesi} desi olabilir.${upgradeSuffix}`;
+    }
+  }
+
+  if (errors.weightKg && errors.volumetricWeight && weightKg > limits.maxWeight && volumetricWeight > limits.maxDesi) {
+    errors.summary = `${limits.label} gönderileri en fazla ${limits.maxWeight} kg ve ${limits.maxDesi} desi olabilir.${upgradeSuffix}`;
+  } else {
+    errors.summary = errors.weightKg || errors.volumetricWeight || "";
+  }
+
+  return errors;
+}
+
 function calculateLocalQuote({
   districtId,
   airCargoDestinationCode,
@@ -1460,25 +1542,30 @@ function calculateLocalQuote({
       : { id: 3, name: "Karşıyaka", corridor: "North", distanceFromKonakKm: 11.4 }
   );
 
-  if (!Number.isFinite(weightKg) || weightKg < 0.1 || weightKg > 3500) {
-    return { error: "Ağırlık 0,1 kg ile 3500 kg arasında olmalıdır." };
+  const limits = getPackageLimits(packageType);
+
+  if (!Number.isFinite(weightKg) || weightKg < limits.minWeight) {
+    return { error: `Ağırlık en az ${String(limits.minWeight).replace(".", ",")} kg olmalıdır.` };
   }
 
   const safeWeight = roundCurrency2(weightKg);
   let safeVolumetric;
 
   if (lengthCm > 0 && widthCm > 0 && heightCm > 0) {
-    if (lengthCm > 400 || widthCm > 400 || heightCm > 400) {
-      return { error: "Paket ölçüleri 400 cm sınırını aşamaz." };
+    const dimCheck = validatePackageMeasureClient(packageType, { lengthCm, widthCm, heightCm });
+    if (dimCheck.volumetricWeight) {
+      return { error: dimCheck.volumetricWeight };
     }
     safeVolumetric = Math.max(0.5, roundCurrency2((lengthCm * widthCm * heightCm) / 3000));
   } else if (volumetricWeight !== null && volumetricWeight > 0) {
-    if (!Number.isFinite(volumetricWeight) || volumetricWeight > 5000) {
-      return { error: "Desi değeri 0,1 ile 5000 arasında olmalıdır." };
-    }
     safeVolumetric = roundCurrency2(volumetricWeight);
   } else {
     safeVolumetric = Math.max(0.5, safeWeight);
+  }
+
+  const specCheck = validatePackageMeasureClient(packageType, { weightKg: safeWeight, volumetricWeight: safeVolumetric });
+  if (specCheck.summary) {
+    return { error: specCheck.summary };
   }
 
   const distanceKm = Number(district.distanceFromKonakKm) || 0;
@@ -1598,12 +1685,33 @@ function initQuickQuote() {
   modeIzmirBtn?.addEventListener("click", () => setMode("izmir"));
   modeAirBtn?.addEventListener("click", () => setMode("air"));
 
+  const pkgLimitHintEl = document.getElementById("quote-pkg-limit-hint");
+  const weightErrEl = document.getElementById("err-quote-weightKg");
+  const desiErrEl = document.getElementById("err-quote-volumetricWeight");
+
+  function syncQuotePackageLimits() {
+    const limits = getPackageLimits(selectedPkg);
+    if (pkgLimitHintEl) pkgLimitHintEl.textContent = limits.hint;
+    if (weightInput) {
+      weightInput.max = String(limits.maxWeight);
+      weightInput.placeholder = limits.weightPlaceholder;
+    }
+    if (desiInput) {
+      desiInput.max = String(limits.maxDesi);
+      desiInput.placeholder = limits.desiPlaceholder;
+    }
+    if (lenInput) { lenInput.max = String(limits.maxDimCm); lenInput.placeholder = limits.dimPlaceholder.l; }
+    if (widInput) { widInput.max = String(limits.maxDimCm); widInput.placeholder = limits.dimPlaceholder.w; }
+    if (heiInput) { heiInput.max = String(limits.maxDimCm); heiInput.placeholder = limits.dimPlaceholder.h; }
+  }
+
   pkgPillsWrap?.addEventListener("click", (e) => {
     const pill = e.target.closest(".filter-pill");
     if (!pill) return;
     pkgPillsWrap.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("is-active"));
     pill.classList.add("is-active");
     selectedPkg = pill.getAttribute("data-pkg") || "Box";
+    syncQuotePackageLimits();
     recomputeQuote();
   });
 
@@ -1749,19 +1857,44 @@ function initQuickQuote() {
     `).join("");
   }
 
+  function clearQuoteErrors() {
+    weightInput?.classList.remove("is-invalid");
+    desiInput?.classList.remove("is-invalid");
+    if (weightErrEl) weightErrEl.textContent = "";
+    if (desiErrEl) desiErrEl.textContent = "";
+  }
+
   function recomputeQuote() {
+    clearQuoteErrors();
     const measures = readQuoteMeasures();
     if (!measures.hasMeasure) {
       renderQuoteWaitingState();
       return;
     }
 
+    const fieldCheck = validatePackageMeasureClient(selectedPkg, {
+      weightKg: measures.rawWeight,
+      volumetricWeight: measures.rawDesi,
+      lengthCm: measures.l,
+      widthCm: measures.w,
+      heightCm: measures.h
+    });
+    if (fieldCheck.weightKg) {
+      weightInput?.classList.add("is-invalid");
+      if (weightErrEl) weightErrEl.textContent = fieldCheck.weightKg;
+    }
+    if (fieldCheck.volumetricWeight) {
+      desiInput?.classList.add("is-invalid");
+      if (desiErrEl) desiErrEl.textContent = fieldCheck.volumetricWeight;
+    }
+
     const result = calculateLocalQuote(buildPayload());
     if (result.error) {
       lastQuoteResult = null;
       totalPriceEl.textContent = "— ₺";
+      vehicleEl.textContent = "—";
       routeSummaryEl.textContent = result.error;
-      breakdownList.innerHTML = `<li class="quote-breakdown-empty"><span>${escapeHtml(result.error)}</span></li>`;
+      breakdownList.innerHTML = `<li class="quote-breakdown-empty"><span style="color:var(--error-text);">${escapeHtml(result.error)}</span></li>`;
       return;
     }
     renderQuote(result);
@@ -1775,12 +1908,21 @@ function initQuickQuote() {
   desiInput?.addEventListener("input", recomputeQuote);
   [fragileChk, expressChk, coldChk].forEach((chk) => chk?.addEventListener("change", recomputeQuote));
 
-  // İlk yüklemede temiz bekleme durumunu göster
+  // İlk yüklemede limit ipuçlarını ve temiz bekleme durumunu göster
+  syncQuotePackageLimits();
   renderQuoteWaitingState();
 
   // Teklif bilgilerini Velo AI metin kutusuna doğal bir başlangıç cümlesiyle aktar
   toAiBtn?.addEventListener("click", () => {
     const measures = readQuoteMeasures();
+    if (measures.hasMeasure) {
+      const check = calculateLocalQuote(buildPayload());
+      if (check.error) {
+        showToast(check.error, "error");
+        (weightInput?.classList.contains("is-invalid") ? weightInput : desiInput)?.focus();
+        return;
+      }
+    }
     const payload = buildPayload();
     const aiTextarea = document.getElementById("ai-prompt-input");
     const selectedDistrictObj = allDistricts.find((item) => item.id === payload.districtId);
@@ -1816,6 +1958,14 @@ function initQuickQuote() {
   // Teklif bilgilerini Klasik Forma aktar
   toManualBtn?.addEventListener("click", () => {
     const measures = readQuoteMeasures();
+    if (measures.hasMeasure) {
+      const check = calculateLocalQuote(buildPayload());
+      if (check.error) {
+        showToast(check.error, "error");
+        (weightInput?.classList.contains("is-invalid") ? weightInput : desiInput)?.focus();
+        return;
+      }
+    }
     const payload = {
       ...buildPayload(),
       weightKg: measures.rawWeight,
@@ -1910,6 +2060,7 @@ function initComposerModeAndManualForm() {
       const errSpan = document.getElementById("err-man-volumetricWeight");
       if (errSpan) errSpan.textContent = "";
     }
+    validateManualMeasureInline(false);
     updateManualFeePreview();
   }
 
@@ -1917,10 +2068,56 @@ function initComposerModeAndManualForm() {
     el?.addEventListener("input", recalcManualDesiFromDims)
   );
 
+  const manPkgLimitHintEl = document.getElementById("man-pkg-limit-hint");
+
+  function syncManualPackageLimits() {
+    const limits = getPackageLimits(pkgSelect?.value || "Box");
+    if (manPkgLimitHintEl) manPkgLimitHintEl.textContent = limits.hint;
+    if (weightInput) {
+      weightInput.max = String(limits.maxWeight);
+      weightInput.placeholder = limits.weightPlaceholder;
+    }
+    if (desiInput) {
+      desiInput.max = String(limits.maxDesi);
+    }
+    if (manLenInput) { manLenInput.max = String(limits.maxDimCm); manLenInput.placeholder = limits.dimPlaceholder.l; }
+    if (manWidInput) { manWidInput.max = String(limits.maxDimCm); manWidInput.placeholder = limits.dimPlaceholder.w; }
+    if (manHeiInput) { manHeiInput.max = String(limits.maxDimCm); manHeiInput.placeholder = limits.dimPlaceholder.h; }
+  }
+
+  function validateManualMeasureInline(requireWeight = false) {
+    const pkg = pkgSelect?.value || "Box";
+    const rawWeight = Number(weightInput?.value);
+    const rawDesi = Number(desiInput?.value);
+    const hasWeight = weightInput?.value?.trim() !== "" && Number.isFinite(rawWeight);
+    const hasDesi = desiInput?.value?.trim() !== "" && Number.isFinite(rawDesi) && rawDesi > 0;
+    const dimsVisible = Boolean(manDimsBox && !manDimsBox.classList.contains("hidden"));
+    const l = dimsVisible ? Number(manLenInput?.value) : 0;
+    const w = dimsVisible ? Number(manWidInput?.value) : 0;
+    const h = dimsVisible ? Number(manHeiInput?.value) : 0;
+
+    const check = validatePackageMeasureClient(pkg, {
+      weightKg: hasWeight ? rawWeight : (requireWeight ? 0 : null),
+      volumetricWeight: hasDesi ? rawDesi : null,
+      lengthCm: l,
+      widthCm: w,
+      heightCm: h
+    });
+
+    const wErr = document.getElementById("err-man-weightKg");
+    const dErr = document.getElementById("err-man-volumetricWeight");
+    if (weightInput) weightInput.classList.toggle("is-invalid", Boolean(check.weightKg));
+    if (wErr) wErr.textContent = check.weightKg;
+    if (desiInput) desiInput.classList.toggle("is-invalid", Boolean(check.volumetricWeight));
+    if (dErr) dErr.textContent = check.volumetricWeight;
+    return check;
+  }
+
   function syncDeliveryModeUi() {
     const isAir = deliveryModeSelect?.value === "air";
     districtWrap?.classList.toggle("hidden", isAir);
     airWrap?.classList.toggle("hidden", !isAir);
+    syncManualPackageLimits();
     updateManualFeePreview();
   }
 
@@ -1940,6 +2137,7 @@ function initComposerModeAndManualForm() {
     if (expressChk) expressChk.checked = Boolean(payload.isExpress);
     if (coldChk) coldChk.checked = Boolean(payload.isColdChain);
     syncDeliveryModeUi();
+    validateManualMeasureInline(false);
   };
 
   function updateManualFeePreview() {
@@ -1968,12 +2166,21 @@ function initComposerModeAndManualForm() {
     liveFeeEl.textContent = result.error ? "— ₺" : formatCurrency(result.totalFee);
   }
 
-  [districtSelect, airSelect, pkgSelect, fragileChk, expressChk, coldChk].forEach((el) =>
+  pkgSelect?.addEventListener("change", () => {
+    syncManualPackageLimits();
+    validateManualMeasureInline(false);
+    updateManualFeePreview();
+  });
+  [districtSelect, airSelect, fragileChk, expressChk, coldChk].forEach((el) =>
     el?.addEventListener("change", updateManualFeePreview)
   );
   [weightInput, desiInput].forEach((el) =>
-    el?.addEventListener("input", updateManualFeePreview)
+    el?.addEventListener("input", () => {
+      validateManualMeasureInline(false);
+      updateManualFeePreview();
+    })
   );
+  syncManualPackageLimits();
 
   const FIELD_INPUT_MAP = {
     senderName: "man-sender-name",
@@ -1997,6 +2204,7 @@ function initComposerModeAndManualForm() {
 
   // Yazarken ilgili alan hatasını temizle
   Object.entries(FIELD_INPUT_MAP).forEach(([key, inputId]) => {
+    if (key === "weightKg" || key === "volumetricWeight") return;
     const el = document.getElementById(inputId);
     el?.addEventListener("input", () => {
       el.classList.remove("is-invalid");
@@ -2008,6 +2216,13 @@ function initComposerModeAndManualForm() {
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
     clearManualFieldErrors();
+
+    const measureCheck = validateManualMeasureInline(true);
+    if (measureCheck.summary) {
+      showToast(measureCheck.summary, "error");
+      (measureCheck.weightKg ? weightInput : desiInput)?.focus();
+      return;
+    }
 
     const isAir = deliveryModeSelect?.value === "air";
     const payload = {

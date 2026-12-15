@@ -24,6 +24,7 @@ const CORRIDOR_COLORS = {
 const KONAK_HUB_COORDS = [38.4192, 27.1287];
 
 let allRoutes = [];
+let allCouriers = [];
 let panelDistricts = [];
 let openShipmentModalFn = null;
 let selectedRouteId = null;
@@ -33,6 +34,33 @@ let selectedDispatchCorridors = new Set();
 let routeMap = null;
 let routeLayerGroup = null;
 let stopMarkersByShipmentId = new Map();
+
+const PANEL_PACKAGE_LIMITS = {
+  Envelope: { label: "Zarf", maxWeight: 2, maxDesi: 2, hint: "Zarf: maks. 2 kg · 2 desi", upgrade: "Daha ağır/büyük gönderiler için Koli ya da Palet seçin." },
+  Box: { label: "Koli", maxWeight: 100, maxDesi: 300, hint: "Koli: maks. 100 kg · 300 desi", upgrade: "100 kg veya 300 desi üzerindeki yükler için Palet seçin." },
+  Pallet: { label: "Palet", maxWeight: 3500, maxDesi: 5000, hint: "Palet: maks. 3500 kg · 5000 desi", upgrade: "" }
+};
+
+function getPanelPackageLimits(packageType) {
+  return PANEL_PACKAGE_LIMITS[packageType] || PANEL_PACKAGE_LIMITS.Box;
+}
+
+function validatePanelPackageSpecs(packageType, weightKg, volumetricWeight) {
+  const limits = getPanelPackageLimits(packageType);
+  const suffix = limits.upgrade ? ` ${limits.upgrade}` : "";
+  if (!Number.isFinite(weightKg) || weightKg < 0.1) return "Ağırlık en az 0,1 kg olmalıdır.";
+  if (!Number.isFinite(volumetricWeight) || volumetricWeight < 0.1) return "Desi en az 0,1 olmalıdır.";
+  if (weightKg > limits.maxWeight && volumetricWeight > limits.maxDesi) {
+    return `${limits.label} gönderileri en fazla ${limits.maxWeight} kg ve ${limits.maxDesi} desi olabilir.${suffix}`;
+  }
+  if (weightKg > limits.maxWeight) {
+    return `${limits.label} gönderileri en fazla ${limits.maxWeight} kg olabilir.${suffix}`;
+  }
+  if (volumetricWeight > limits.maxDesi) {
+    return `${limits.label} gönderileri en fazla ${limits.maxDesi} desi olabilir.${suffix}`;
+  }
+  return null;
+}
 
 /* --------------------------------------------------------------------------
    1. YARDIMCI FONKSİYONLAR (ENUM ÇEVİRİ, TARİH, PARA, GÜVENLİK, BİLDİRİM)
@@ -100,7 +128,8 @@ function formatVehicleType(vehicleType) {
 function formatUserRole(role) {
   const map = {
     Admin: "Admin",
-    Staff: "Personel"
+    Staff: "Personel",
+    Courier: "Dağıtıcı"
   };
   return map[role] || role || "Personel";
 }
@@ -252,13 +281,42 @@ function initTheme() {
    3. OTURUM KONTROLÜ, GİRİŞ VE ÇIKIŞ İŞLEMLERİ
    -------------------------------------------------------------------------- */
 
-// 401 veya çıkış durumunda token'ı silip giriş kartını gösterir
+// 401 veya çıkış durumunda token'ı silip giriş kartını gösterir ve admin DOM verilerini temizler
 function handleUnauthorized() {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
   currentUser = null;
-  document.getElementById("dashboard-section").classList.add("hidden");
-  document.getElementById("panel-user-bar").classList.add("hidden");
-  document.getElementById("login-section").classList.remove("hidden");
+  allRoutes = [];
+  allCouriers = [];
+  selectedRouteId = null;
+  showAllActiveOnMap = false;
+
+  document.getElementById("dashboard-section")?.classList.add("hidden");
+  document.getElementById("panel-user-bar")?.classList.add("hidden");
+  document.getElementById("nav-courier-link")?.classList.remove("hidden");
+  document.getElementById("shipment-modal")?.classList.add("hidden");
+  document.body.style.overflow = "";
+
+  // Bir önceki Admin oturumundan açık kalabilecek sekme ve hassas tabloları temizle
+  document.getElementById("admin-tab-btn")?.classList.add("hidden");
+  document.getElementById("admin-ai-tab-btn")?.classList.add("hidden");
+  document.getElementById("tab-admin")?.classList.add("hidden");
+  document.getElementById("tab-ai-test")?.classList.add("hidden");
+
+  const contactsTbody = document.getElementById("contacts-tbody");
+  if (contactsTbody) contactsTbody.innerHTML = "";
+  const staffTbody = document.getElementById("staff-tbody");
+  if (staffTbody) staffTbody.innerHTML = "";
+  const adminJsonBox = document.getElementById("admin-ai-json-box");
+  if (adminJsonBox) adminJsonBox.classList.add("hidden");
+  const adminJsonPre = document.getElementById("admin-ai-json-pre");
+  if (adminJsonPre) adminJsonPre.textContent = "";
+  const adminSummary = document.getElementById("admin-ai-summary");
+  if (adminSummary) adminSummary.classList.add("hidden");
+  document.getElementById("add-staff-form")?.reset();
+  document.getElementById("add-vehicle-form")?.reset();
+
+  setActiveTab("shipments", false);
+  document.getElementById("login-section")?.classList.remove("hidden");
 }
 
 // Sayfa açıldığında kayıtlı JWT token'ı GET /api/auth/me ile doğrular
@@ -353,6 +411,12 @@ function initLoginForm() {
 
       localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
       form.reset();
+
+      if (res.role === "Courier") {
+        window.location.replace("courier.html");
+        return;
+      }
+
       showToast(`Hoş geldin, ${res.fullName}.`, "success");
       enterDashboard({
         id: res.id,
@@ -371,6 +435,11 @@ function initLoginForm() {
 
 // Giriş başarılı olunca Dashboard'u açar ve role göre Admin alanlarını gösterir
 function enterDashboard(user) {
+  if (user?.role === "Courier") {
+    window.location.replace("courier.html");
+    return;
+  }
+
   currentUser = user;
   const isAdmin = currentUser.role === "Admin";
 
@@ -378,12 +447,9 @@ function enterDashboard(user) {
   document.getElementById("user-display-name").textContent = currentUser.fullName || currentUser.email;
   document.getElementById("user-role-badge").textContent = formatUserRole(currentUser.role);
   document.getElementById("panel-user-bar").classList.remove("hidden");
+  document.getElementById("nav-courier-link")?.classList.add("hidden");
 
-  // Giriş kartını gizle, Dashboard'u göster
-  document.getElementById("login-section").classList.add("hidden");
-  document.getElementById("dashboard-section").classList.remove("hidden");
-
-  // Sadece Admin rolüne özel alanları aç/kapat (rota planlama ileride personele de açılabilir)
+  // Sadece Admin rolüne özel alanları ve panelleri aç/kapat (rota planlama ileride personele de açılabilir)
   const canPlanRoutes = isAdmin;
   document.getElementById("admin-tab-btn").classList.toggle("hidden", !isAdmin);
   document.getElementById("admin-ai-tab-btn")?.classList.toggle("hidden", !isAdmin);
@@ -393,8 +459,21 @@ function enterDashboard(user) {
   document.getElementById("purge-all-shipments-btn")?.classList.toggle("hidden", !isAdmin);
   document.getElementById("purge-expired-pending-btn")?.classList.toggle("hidden", !isAdmin);
 
+  if (!isAdmin) {
+    document.getElementById("tab-admin")?.classList.add("hidden");
+    document.getElementById("tab-ai-test")?.classList.add("hidden");
+  }
+
+  // Her girişte daima varsayılan Kargolar sekmesini aç (önceki Admin sekmesi asılı kalmasın)
+  setActiveTab("shipments", false);
+
+  // Giriş kartını gizle, Dashboard'u göster
+  document.getElementById("login-section").classList.add("hidden");
+  document.getElementById("dashboard-section").classList.remove("hidden");
+
   // İlk açılışta tüm temel verileri yükle
   loadPanelDistricts();
+  loadCouriers();
   loadKpiSummary();
   loadShipments();
   loadPendingOverview();
@@ -416,6 +495,17 @@ async function loadPanelDistricts() {
     }
   } catch {
     // Modal açılırken tekrar denenebilir
+  }
+}
+
+// Aktif dağıtıcıları (Courier) sefer atama menüsü için yükler
+async function loadCouriers() {
+  try {
+    const couriers = await authFetch("/api/auth/couriers");
+    allCouriers = Array.isArray(couriers) ? couriers : [];
+    renderRouteCards();
+  } catch {
+    allCouriers = [];
   }
 }
 
@@ -445,38 +535,52 @@ function populatePanelDistrictSelect(selectEl, districts, selectedId = 3) {
 /* --------------------------------------------------------------------------
    4. SEKME GEÇİŞLERİ
    -------------------------------------------------------------------------- */
-function initTabs() {
+function setActiveTab(target, loadData = true) {
+  const isAdmin = currentUser?.role === "Admin";
+  const safeTarget = (target === "admin" || target === "ai-test") && !isAdmin
+    ? "shipments"
+    : (target || "shipments");
+
   const tabButtons = document.querySelectorAll(".tab-btn");
   const tabPanels = document.querySelectorAll(".tab-panel");
 
+  tabButtons.forEach((b) => {
+    const isMatch = b.getAttribute("data-tab") === safeTarget;
+    b.classList.toggle("is-active", isMatch);
+    b.setAttribute("aria-selected", isMatch ? "true" : "false");
+  });
+
+  tabPanels.forEach((p) => {
+    const isMatch = p.id === `tab-${safeTarget}`;
+    p.classList.toggle("hidden", !isMatch);
+  });
+
+  if (!loadData) return;
+
+  // İlgili sekmeye geçildiğinde güncel veriyi tazele
+  if (safeTarget === "shipments") loadShipments();
+  if (safeTarget === "routes") {
+    loadCouriers();
+    loadPendingOverview();
+    loadRoutes();
+    refreshRouteMapLayout();
+  }
+  if (safeTarget === "fleet") loadFleet();
+  if (safeTarget === "admin" && isAdmin) {
+    loadContactRequests();
+    loadStaff();
+  }
+}
+
+function initTabs() {
+  const tabButtons = document.querySelectorAll(".tab-btn");
   tabButtons.forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.getAttribute("data-tab");
-
-      tabButtons.forEach((b) => {
-        b.classList.remove("is-active");
-        b.setAttribute("aria-selected", "false");
-      });
-      tabPanels.forEach((p) => p.classList.add("hidden"));
-
-      btn.classList.add("is-active");
-      btn.setAttribute("aria-selected", "true");
-
-      const activePanel = document.getElementById(`tab-${target}`);
-      if (activePanel) activePanel.classList.remove("hidden");
-
-      // İlgili sekmeye geçildiğinde güncel veriyi tazele
-      if (target === "shipments") loadShipments();
-      if (target === "routes") {
-        loadPendingOverview();
-        loadRoutes();
-        refreshRouteMapLayout();
+      if ((target === "admin" || target === "ai-test") && currentUser?.role !== "Admin") {
+        return;
       }
-      if (target === "fleet") loadFleet();
-      if (target === "admin" && currentUser?.role === "Admin") {
-        loadContactRequests();
-        loadStaff();
-      }
+      setActiveTab(target, true);
     });
   });
 }
@@ -839,10 +943,20 @@ function initShipmentModal() {
   let currentShipment = null;
   let quoteDebounce = null;
 
+  const pkgLimitHintEl = document.getElementById("sm-pkg-limit-hint");
+
+  function syncModalPackageLimits() {
+    const limits = getPanelPackageLimits(pkgSelect?.value || "Box");
+    if (pkgLimitHintEl) pkgLimitHintEl.textContent = limits.hint;
+    if (weightInput) weightInput.max = String(limits.maxWeight);
+    if (desiInput) desiInput.max = String(limits.maxDesi);
+  }
+
   function syncModeVisibility() {
     const isAir = deliveryModeEl?.value === "air";
     districtWrap?.classList.toggle("hidden", isAir);
     airWrap?.classList.toggle("hidden", !isAir);
+    syncModalPackageLimits();
     recalcModalFee(true);
   }
 
@@ -852,8 +966,19 @@ function initShipmentModal() {
     if (!liveFeeEl) return;
     const isAir = deliveryModeEl?.value === "air";
     const districtId = isAir ? 19 : (Number(districtSelect?.value) || 1);
-    const weightKg = Math.max(0.1, Number(weightInput?.value) || 1);
-    const volumetricWeight = Math.max(0.1, Number(desiInput?.value) || weightKg);
+    const pkgType = pkgSelect?.value || "Box";
+    const weightKg = Number(weightInput?.value);
+    const volumetricWeight = Number(desiInput?.value);
+
+    const specErr = validatePanelPackageSpecs(
+      pkgType,
+      Number.isFinite(weightKg) ? weightKg : 0,
+      Number.isFinite(volumetricWeight) && volumetricWeight > 0 ? volumetricWeight : (Number.isFinite(weightKg) ? weightKg : 0)
+    );
+    if (specErr) {
+      liveFeeEl.textContent = "Limit dışı";
+      return;
+    }
 
     try {
       const data = await authFetch("/api/shipments/quote", {
@@ -862,9 +987,9 @@ function initShipmentModal() {
         body: JSON.stringify({
           districtId,
           airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
-          packageType: pkgSelect?.value || "Box",
-          weightKg,
-          volumetricWeight,
+          packageType: pkgType,
+          weightKg: Math.max(0.1, weightKg),
+          volumetricWeight: Math.max(0.1, volumetricWeight || weightKg),
           isFragile: Boolean(fragileChk?.checked),
           isExpress: Boolean(expressChk?.checked),
           isColdChain: Boolean(coldChk?.checked)
@@ -882,7 +1007,11 @@ function initShipmentModal() {
     else quoteDebounce = setTimeout(fetchModalFee, 220);
   }
 
-  [districtSelect, airSelect, pkgSelect, fragileChk, expressChk, coldChk].forEach((el) =>
+  pkgSelect?.addEventListener("change", () => {
+    syncModalPackageLimits();
+    recalcModalFee(true);
+  });
+  [districtSelect, airSelect, fragileChk, expressChk, coldChk].forEach((el) =>
     el?.addEventListener("change", () => recalcModalFee(true))
   );
   [weightInput, desiInput].forEach((el) =>
@@ -1020,12 +1149,19 @@ function initShipmentModal() {
       streetAddress: document.getElementById("sm-address").value.trim(),
       contentDescription: document.getElementById("sm-content").value.trim(),
       packageType: pkgSelect.value || "Box",
-      weightKg: Number(weightInput.value) || 1,
-      volumetricWeight: Number(desiInput.value) || 1,
+      weightKg: Number(weightInput.value) || 0,
+      volumetricWeight: Number(desiInput.value) || 0,
       isFragile: Boolean(fragileChk.checked),
       isExpress: Boolean(expressChk.checked),
       isColdChain: Boolean(coldChk.checked)
     };
+
+    const specErr = validatePanelPackageSpecs(basePayload.packageType, basePayload.weightKg, basePayload.volumetricWeight);
+    if (specErr) {
+      showToast(specErr, "error");
+      weightInput?.focus();
+      return;
+    }
 
     const originalText = submitBtn.textContent;
     submitBtn.disabled = true;
@@ -1688,7 +1824,24 @@ function renderRouteCards() {
         <span class="badge mono">${escapeHtml(route.vehiclePlate)} (${escapeHtml(route.vehicleModel)})</span>
         <span class="badge mono">${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk</span>
         <span class="badge mono">${route.deliveredCount ?? 0}/${route.shipmentCount ?? 0} Teslim</span>
+        <span class="badge ${route.assignedCourierId ? "badge-info" : "badge-warn"}">
+          ${route.assignedCourierId ? `Dağıtıcı: ${escapeHtml(route.assignedCourierName || "Atandı")}` : "Dağıtıcı atanmadı"}
+        </span>
       </div>
+
+      ${!route.isCompleted ? `
+        <div class="route-courier-assign-row">
+          <label for="assign-courier-${route.id}">Dağıtıcı:</label>
+          <select id="assign-courier-${route.id}" class="form-select route-courier-select" aria-label="${escapeHtml(route.dispatchCode)} dağıtıcı ata">
+            <option value="">Atanmamış (Açık sefer)</option>
+            ${allCouriers.map((c) => `
+              <option value="${c.id}" ${Number(route.assignedCourierId) === Number(c.id) ? "selected" : ""}>
+                ${escapeHtml(c.fullName)} (${escapeHtml(c.email)})
+              </option>
+            `).join("")}
+          </select>
+        </div>
+      ` : ""}
 
       <ul class="route-stops">
         ${stopsHtml || `<li style="color:var(--text-muted);">Durak bilgisi yok</li>`}
@@ -1709,8 +1862,29 @@ function renderRouteCards() {
     };
 
     card.addEventListener("click", (e) => {
-      if (e.target.closest("button")) return;
+      if (e.target.closest("button, select, label")) return;
       focusRoute();
+    });
+
+    const assignSelect = card.querySelector(".route-courier-select");
+    assignSelect?.addEventListener("change", async (e) => {
+      e.stopPropagation();
+      const rawVal = assignSelect.value;
+      const courierUserId = rawVal ? Number(rawVal) : null;
+      assignSelect.disabled = true;
+      try {
+        const res = await authFetch(`/api/routes/${route.id}/assign-courier`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ courierUserId })
+        });
+        showToast(res.message || "Dağıtıcı ataması güncellendi.", "success");
+        await loadRoutes();
+      } catch (err) {
+        showToast(err.message, "error");
+        assignSelect.value = route.assignedCourierId ? String(route.assignedCourierId) : "";
+        assignSelect.disabled = false;
+      }
     });
 
     card.querySelector(".show-on-map-btn")?.addEventListener("click", focusRoute);
@@ -1882,6 +2056,7 @@ function initAdminControls() {
       showToast(res.message || "Personel hesabı oluşturuldu.", "success");
       staffForm.reset();
       loadStaff();
+      loadCouriers();
     } catch (err) {
       showToast(err.message, "error");
     } finally {
@@ -1964,7 +2139,7 @@ async function loadStaff() {
           <div style="font-weight:600;">${escapeHtml(member.fullName)}</div>
           <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(member.email)}</div>
         </td>
-        <td><span class="badge ${member.role === "Admin" ? "badge-dark" : ""}">${escapeHtml(formatUserRole(member.role))}</span></td>
+        <td><span class="badge ${member.role === "Admin" ? "badge-dark" : member.role === "Courier" ? "badge-info" : ""}">${escapeHtml(formatUserRole(member.role))}</span></td>
         <td class="mono" style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(formatDate(member.createdAt))}</td>
       </tr>
     `).join("");

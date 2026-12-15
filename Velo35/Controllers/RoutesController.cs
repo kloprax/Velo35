@@ -35,6 +35,7 @@ public class RoutesController : ControllerBase
     }
 
     // GET: api/routes/pending-overview
+    [Authorize(Roles = "Admin,Staff")]
     [HttpGet("pending-overview")]
     public async Task<IActionResult> GetPendingOverview(CancellationToken ct)
     {
@@ -219,7 +220,7 @@ public class RoutesController : ControllerBase
             createdRouteCount = createdRoutes.Count,
             assignedShipmentCount = totalAssigned,
             skippedCorridors,
-            routes = createdRoutes.Select(BuildRouteDto).ToList()
+            routes = createdRoutes.Select(r => BuildRouteDto(r)).ToList()
         });
     }
 
@@ -227,25 +228,131 @@ public class RoutesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetRoutes(CancellationToken ct)
     {
-        var routes = await _context.DeliveryRoutes
+        var isCourier = User.IsInRole("Courier");
+        var currentUserId = ParseCurrentUserId();
+
+        var query = _context.DeliveryRoutes
             .Include(r => r.Vehicle)
+            .Include(r => r.AssignedCourier)
             .Include(r => r.Shipments).ThenInclude(s => s.District)
+            .AsQueryable();
+
+        if (isCourier)
+        {
+            query = query.Where(r =>
+                (currentUserId.HasValue && r.AssignedCourierId == currentUserId.Value) ||
+                (r.AssignedCourierId == null && !r.IsCompleted));
+        }
+
+        var routes = await query
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
 
-        return Ok(routes.Select(BuildRouteDto).ToList());
+        return Ok(routes.Select(r => BuildRouteDto(r, includeDeliveryPin: !isCourier)).ToList());
+    }
+
+    // PATCH: api/routes/5/assign-courier (Admin/Staff — assign or unassign a courier)
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpPatch("{id}/assign-courier")]
+    public async Task<IActionResult> AssignCourier(int id, [FromBody] AssignCourierRequest request, CancellationToken ct)
+    {
+        var route = await _context.DeliveryRoutes
+            .Include(r => r.Vehicle)
+            .Include(r => r.AssignedCourier)
+            .Include(r => r.Shipments).ThenInclude(s => s.District)
+            .FirstOrDefaultAsync(r => r.Id == id, ct);
+
+        if (route == null)
+            return NotFound(new { message = "Sefer bulunamadı." });
+
+        if (route.IsCompleted)
+            return BadRequest(new { message = "Tamamlanmış sefere dağıtıcı atanamaz." });
+
+        if (!request.CourierUserId.HasValue)
+        {
+            route.AssignedCourierId = null;
+            route.AssignedCourier = null;
+            await _context.SaveChangesAsync(ct);
+            return Ok(new { message = $"{route.DispatchCode} seferindeki dağıtıcı ataması kaldırıldı.", route = BuildRouteDto(route) });
+        }
+
+        var courier = await _context.Users.FirstOrDefaultAsync(
+            u => u.Id == request.CourierUserId.Value && u.Role == UserRole.Courier && u.IsActive,
+            ct);
+
+        if (courier == null)
+            return BadRequest(new { message = "Geçerli ve aktif bir dağıtıcı hesabı seçin." });
+
+        route.AssignedCourierId = courier.Id;
+        route.AssignedCourier = courier;
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new { message = $"{route.DispatchCode} seferi {courier.FullName} dağıtıcısına atandı.", route = BuildRouteDto(route) });
+    }
+
+    // POST: api/routes/5/claim (Courier — claim an unassigned active route)
+    [Authorize(Roles = "Courier")]
+    [HttpPost("{id}/claim")]
+    public async Task<IActionResult> ClaimRoute(int id, CancellationToken ct)
+    {
+        var currentUserId = ParseCurrentUserId();
+        if (!currentUserId.HasValue)
+            return Unauthorized();
+
+        var route = await _context.DeliveryRoutes
+            .Include(r => r.Vehicle)
+            .Include(r => r.AssignedCourier)
+            .Include(r => r.Shipments).ThenInclude(s => s.District)
+            .FirstOrDefaultAsync(r => r.Id == id, ct);
+
+        if (route == null)
+            return NotFound(new { message = "Sefer bulunamadı." });
+
+        if (route.IsCompleted)
+            return BadRequest(new { message = "Tamamlanmış sefer üstlenilemez." });
+
+        if (route.AssignedCourierId.HasValue && route.AssignedCourierId.Value != currentUserId.Value)
+            return Conflict(new { message = "Bu sefer başka bir dağıtıcıya atanmış." });
+
+        var courier = await _context.Users.FirstOrDefaultAsync(
+            u => u.Id == currentUserId.Value && u.Role == UserRole.Courier && u.IsActive,
+            ct);
+
+        if (courier == null)
+            return Forbid();
+
+        route.AssignedCourierId = courier.Id;
+        route.AssignedCourier = courier;
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new { message = $"{route.DispatchCode} seferini üstlendiniz.", route = BuildRouteDto(route, includeDeliveryPin: false) });
     }
 
     // PATCH: api/routes/5/complete
+    [Authorize(Roles = "Admin,Staff,Courier")]
     [HttpPatch("{id}/complete")]
     public async Task<IActionResult> CompleteRoute(int id, CancellationToken ct)
     {
         var route = await _context.DeliveryRoutes
             .Include(r => r.Vehicle)
+            .Include(r => r.Shipments)
             .FirstOrDefaultAsync(r => r.Id == id, ct);
 
         if (route == null)
             return NotFound(new { message = "Sefer bulunamadı." });
+
+        var isCourier = User.IsInRole("Courier");
+        var currentUserId = ParseCurrentUserId();
+
+        if (isCourier)
+        {
+            if (!currentUserId.HasValue || route.AssignedCourierId != currentUserId.Value)
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Yalnızca size atanmış seferi tamamlayabilirsiniz." });
+
+            var remainingActiveStops = route.Shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery);
+            if (remainingActiveStops > 0)
+                return BadRequest(new { message = $"Seferi tamamlamadan önce kalan {remainingActiveStops} durağı 'Teslim Edildi' veya 'Teslim Edilemedi' olarak işaretleyin." });
+        }
 
         route.IsCompleted = true;
         route.Vehicle.IsAvailable = true;
@@ -501,7 +608,7 @@ public class RoutesController : ControllerBase
                $"Son durak ({last.District.Name}) iç kısma, ilk durak ({first.District.Name} — {first.TrackingCode}) kapıya yakın olacak şekilde yükleyin.{specialText}";
     }
 
-    private static object BuildRouteDto(DeliveryRoute route)
+    private static object BuildRouteDto(DeliveryRoute route, bool includeDeliveryPin = true)
     {
         var orderedShipments = route.Shipments
             .OrderBy(s => s.RouteStopOrder ?? int.MaxValue)
@@ -521,6 +628,9 @@ public class RoutesController : ControllerBase
             route.CreatedAt,
             route.AiDispatchBrief,
             OptimizationProvider = route.OptimizationProvider ?? "Standart Rota",
+            route.AssignedCourierId,
+            AssignedCourierName = route.AssignedCourier?.FullName,
+            AssignedCourierEmail = route.AssignedCourier?.Email,
             VehiclePlate = route.Vehicle.LicensePlate,
             VehicleModel = route.Vehicle.MakeModel,
             VehicleType = route.Vehicle.Type.ToString(),
@@ -549,11 +659,13 @@ public class RoutesController : ControllerBase
                 Sequence = s.RouteStopOrder ?? (index + 1),
                 ShipmentId = s.Id,
                 s.TrackingCode,
-                s.DeliveryPin,
+                DeliveryPin = includeDeliveryPin ? s.DeliveryPin : null,
+                s.SenderName,
                 s.RecipientName,
                 s.RecipientPhone,
                 District = s.District.Name,
                 s.StreetAddress,
+                s.ContentDescription,
                 Latitude = s.GeocodedLatitude ?? s.District.Latitude,
                 Longitude = s.GeocodedLongitude ?? s.District.Longitude,
                 GeocodeSource = s.GeocodeSource ?? "DistrictFallback",

@@ -15,6 +15,8 @@ public record CreateVehicleRequest(
     bool HasColdChain
 );
 
+public record AssignCourierRequest(int? CourierUserId);
+
 public record CreateContactRequest(
     string FullNameOrCompany,
     string Email,

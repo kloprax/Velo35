@@ -143,10 +143,12 @@ public class VeloDbContext : DbContext
             entity.Property(r => r.OptimizationProvider).HasColumnName("OptimizationProvider");
             entity.Property(r => r.VehicleId).HasColumnName("AracId");
             entity.Property(r => r.CreatedByUserId).HasColumnName("OlusturanKullaniciId");
+            entity.Property(r => r.AssignedCourierId).HasColumnName("AtananDagiticiId");
 
             entity.HasIndex(r => r.DispatchCode).IsUnique().HasDatabaseName("IX_DagitimRotalari_SeferKodu");
             entity.HasIndex(r => r.VehicleId).HasDatabaseName("IX_DagitimRotalari_AracId");
             entity.HasIndex(r => r.CreatedByUserId).HasDatabaseName("IX_DagitimRotalari_OlusturanKullaniciId");
+            entity.HasIndex(r => r.AssignedCourierId).HasDatabaseName("IX_DagitimRotalari_AtananDagiticiId");
 
             entity.HasOne(r => r.Vehicle)
                 .WithMany()
@@ -157,6 +159,12 @@ public class VeloDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(r => r.CreatedByUserId)
                 .HasConstraintName("FK_DagitimRotalari_Kullanicilar_OlusturanKullaniciId");
+
+            entity.HasOne(r => r.AssignedCourier)
+                .WithMany()
+                .HasForeignKey(r => r.AssignedCourierId)
+                .OnDelete(DeleteBehavior.SetNull)
+                .HasConstraintName("FK_DagitimRotalari_Kullanicilar_AtananDagiticiId");
         });
 
         modelBuilder.Entity<ShipmentOrder>(entity =>

@@ -19,10 +19,10 @@ public static class DbInitializer
         EnsureAllIzmirDistricts(context);
         CleanupExpiredPendingShipments(context);
 
+        var hasher = new PasswordHasher<User>();
+
         if (!context.Users.Any())
         {
-            var hasher = new PasswordHasher<User>();
-
             var admin = new User
             {
                 FullName = "Sistem Yöneticisi",
@@ -44,6 +44,21 @@ public static class DbInitializer
             context.Users.AddRange(admin, staff);
             context.SaveChanges();
         }
+
+        if (!context.Users.Any(u => u.Email == "dagitici@velo35.com"))
+        {
+            var courier = new User
+            {
+                FullName = "Saha Dağıtıcısı",
+                Email = "dagitici@velo35.com",
+                Role = UserRole.Courier,
+                IsActive = true
+            };
+            courier.PasswordHash = hasher.HashPassword(courier, "Dagitici123!");
+
+            context.Users.Add(courier);
+            context.SaveChanges();
+        }
     }
 
     private static void EnsureExtendedSchema(VeloDbContext context)
@@ -59,7 +74,8 @@ public static class DbInitializer
             {
                 ["RouteGeometryJson"] = "TEXT NULL",
                 ["AiDispatchBrief"] = "TEXT NULL",
-                ["OptimizationProvider"] = "TEXT NULL"
+                ["OptimizationProvider"] = "TEXT NULL",
+                ["AtananDagiticiId"] = "INTEGER NULL"
             });
 
             EnsureColumns(connection, "Kargolar", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
