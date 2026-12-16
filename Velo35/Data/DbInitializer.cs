@@ -19,33 +19,49 @@ public static class DbInitializer
         EnsureAllIzmirDistricts(context);
         CleanupExpiredPendingShipments(context);
 
+        var isDevelopment = app.Environment.IsDevelopment();
+        var config = app.Configuration;
+        var adminEmail = (config["Seed:AdminEmail"] ?? "admin@velo35.com").Trim().ToLowerInvariant();
+        var configuredAdminPassword = config["Seed:AdminPassword"];
         var hasher = new PasswordHasher<User>();
 
         if (!context.Users.Any())
         {
-            var admin = new User
-            {
-                FullName = "Sistem Yöneticisi",
-                Email = "admin@velo35.com",
-                Role = UserRole.Admin,
-                IsActive = true
-            };
-            admin.PasswordHash = hasher.HashPassword(admin, "Admin123!");
+            var adminPassword = !string.IsNullOrWhiteSpace(configuredAdminPassword)
+                ? configuredAdminPassword.Trim()
+                : (isDevelopment ? "Admin123!" : null);
 
-            var staff = new User
+            if (!string.IsNullOrWhiteSpace(adminPassword))
             {
-                FullName = "Operasyon Personeli",
-                Email = "personel@velo35.com",
-                Role = UserRole.Staff,
-                IsActive = true
-            };
-            staff.PasswordHash = hasher.HashPassword(staff, "Personel123!");
+                var admin = new User
+                {
+                    FullName = "Sistem Yöneticisi",
+                    Email = adminEmail,
+                    Role = UserRole.Admin,
+                    IsActive = true
+                };
+                admin.PasswordHash = hasher.HashPassword(admin, adminPassword);
+                context.Users.Add(admin);
+            }
 
-            context.Users.AddRange(admin, staff);
-            context.SaveChanges();
+            if (isDevelopment)
+            {
+                var staff = new User
+                {
+                    FullName = "Operasyon Personeli",
+                    Email = "personel@velo35.com",
+                    Role = UserRole.Staff,
+                    IsActive = true
+                };
+                staff.PasswordHash = hasher.HashPassword(staff, "Personel123!");
+                context.Users.Add(staff);
+            }
+
+            if (context.ChangeTracker.HasChanges())
+                context.SaveChanges();
         }
 
-        if (!context.Users.Any(u => u.Email == "dagitici@velo35.com"))
+        if (isDevelopment && !context.Users.Any(u => u.Email == "dagitici@velo35.com"))
         {
             var courier = new User
             {

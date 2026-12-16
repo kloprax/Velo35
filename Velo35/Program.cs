@@ -3,6 +3,7 @@ using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Velo35.Data;
@@ -81,8 +82,20 @@ builder.Services.AddCors(options =>
     });
 });
 
+var sqliteConnectionString = builder.Configuration.GetConnectionString("DefaultConnection")
+    ?? "Data Source=velo35.db";
+
+var sqliteBuilder = new SqliteConnectionStringBuilder(sqliteConnectionString);
+if (!string.IsNullOrWhiteSpace(sqliteBuilder.DataSource) &&
+    !string.Equals(sqliteBuilder.DataSource, ":memory:", StringComparison.OrdinalIgnoreCase))
+{
+    var dbDirectory = Path.GetDirectoryName(Path.GetFullPath(sqliteBuilder.DataSource));
+    if (!string.IsNullOrEmpty(dbDirectory))
+        Directory.CreateDirectory(dbDirectory);
+}
+
 builder.Services.AddDbContext<VeloDbContext>(options =>
-    options.UseSqlite("Data Source=velo35.db"));
+    options.UseSqlite(sqliteConnectionString));
 
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddHttpClient<GeminiService>();
