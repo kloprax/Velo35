@@ -235,7 +235,10 @@ async function authFetch(path, options = {}, requiresAuth = true) {
 
     if (!response.ok) {
       const errorMessage = (data && data.message) ? data.message : `İşlem başarısız oldu (Kod: ${response.status}).`;
-      throw new Error(errorMessage);
+      const err = new Error(errorMessage);
+      err.status = response.status;
+      err.payload = data;
+      throw err;
     }
 
     return data;
@@ -313,6 +316,11 @@ function handleUnauthorized() {
   const adminSummary = document.getElementById("admin-ai-summary");
   if (adminSummary) adminSummary.classList.add("hidden");
   document.getElementById("add-staff-form")?.reset();
+  ["staff-name", "staff-email", "staff-password"].forEach((id) => {
+    document.getElementById(id)?.classList.remove("is-invalid");
+    const errEl = document.getElementById(`${id}-error`);
+    if (errEl) errEl.textContent = "";
+  });
   document.getElementById("add-vehicle-form")?.reset();
 
   setActiveTab("shipments", false);
@@ -2021,6 +2029,71 @@ async function loadFleet() {
 /* --------------------------------------------------------------------------
    9. SEKME 4: TALEPLER & PERSONEL (SADECE ADMİN)
    -------------------------------------------------------------------------- */
+const STAFF_NAME_PATTERN = /^[\p{L}]+(?:\.|['’-][\p{L}]+)*(?: [\p{L}]+(?:\.|['’-][\p{L}]+)*)*$/u;
+const STAFF_EMAIL_PATTERN = /^[a-z0-9](?:[a-z0-9._%+-]*[a-z0-9])?@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/i;
+const STAFF_REPEATED_LETTER = /(\p{L})\1{2,}/u;
+const STAFF_VOWEL_PATTERN = /[aeıioöuüAEIİOÖUÜ]/;
+const STAFF_BLOCKED_TOKENS = new Set([
+  "asdf", "asdfg", "asdfgh", "qwer", "qwert", "qwerty", "zxcv", "zxcvb",
+  "jklm", "hjkl", "sdfg", "dfgh", "fghj", "yuiop"
+]);
+
+function validateStaffFields({ fullName, email, password }) {
+  const errors = {};
+  const normalizedName = String(fullName || "").trim().replace(/\s+/g, " ");
+  const normalizedEmail = String(email || "").trim().toLowerCase();
+  const rawPassword = String(password || "");
+
+  if (!normalizedName) {
+    errors.fullName = "Ad soyad alanı zorunludur.";
+  } else if (normalizedName.length < 4 || normalizedName.length > 80) {
+    errors.fullName = "Ad soyad en az 4, en fazla 80 karakter olmalıdır.";
+  } else if (!STAFF_NAME_PATTERN.test(normalizedName)) {
+    errors.fullName = "Ad soyad yalnızca harflerden oluşmalıdır (noktalama, rakam veya sembol kullanılamaz).";
+  } else {
+    const words = normalizedName.split(/[^\p{L}]+/u).filter((w) => w.length >= 2);
+    if (words.length < 2) {
+      errors.fullName = "Lütfen geçerli bir ad ve soyad girin (Örn: Caner Demir).";
+    } else {
+      for (const word of words) {
+        const lower = word.toLocaleLowerCase("tr-TR");
+        if (STAFF_REPEATED_LETTER.test(lower) || STAFF_BLOCKED_TOKENS.has(lower)) {
+          errors.fullName = "Lütfen rastgele karakterler yerine gerçek bir ad ve soyad girin.";
+          break;
+        }
+        if (lower.length >= 4 && !STAFF_VOWEL_PATTERN.test(lower)) {
+          errors.fullName = "Lütfen geçerli ve anlamlı bir ad ve soyad girin.";
+          break;
+        }
+      }
+    }
+  }
+
+  if (!normalizedEmail) {
+    errors.email = "E-posta alanı zorunludur.";
+  } else {
+    const tld = normalizedEmail.includes(".") ? normalizedEmail.slice(normalizedEmail.lastIndexOf(".") + 1) : "";
+    if (
+      normalizedEmail.length > 120 ||
+      normalizedEmail.includes("..") ||
+      !STAFF_EMAIL_PATTERN.test(normalizedEmail) ||
+      !/^[a-z]{2,}$/.test(tld)
+    ) {
+      errors.email = "Geçerli bir e-posta adresi girin (Örn: caner@velo35.com).";
+    }
+  }
+
+  if (!rawPassword.trim() || rawPassword.length < 6) {
+    errors.password = "Şifre en az 6 karakter olmalıdır (yalnızca boşluk olamaz).";
+  } else if (rawPassword.length > 128) {
+    errors.password = "Şifre en fazla 128 karakter olabilir.";
+  } else if (new Set(rawPassword).size < 2) {
+    errors.password = "Şifre tek bir tekrarlanan karakterden oluşamaz.";
+  }
+
+  return errors;
+}
+
 function initAdminControls() {
   const refreshContactsBtn = document.getElementById("refresh-contacts-btn");
   const staffForm = document.getElementById("add-staff-form");
@@ -2029,17 +2102,57 @@ function initAdminControls() {
   if (refreshContactsBtn) refreshContactsBtn.addEventListener("click", loadContactRequests);
   if (!staffForm) return;
 
+  const fieldMap = {
+    fullName: { input: document.getElementById("staff-name"), error: document.getElementById("staff-name-error") },
+    email: { input: document.getElementById("staff-email"), error: document.getElementById("staff-email-error") },
+    password: { input: document.getElementById("staff-password"), error: document.getElementById("staff-password-error") }
+  };
+
+  function clearFieldError(key) {
+    const entry = fieldMap[key];
+    if (!entry) return;
+    entry.input?.classList.remove("is-invalid");
+    if (entry.error) entry.error.textContent = "";
+  }
+
+  function clearAllStaffErrors() {
+    Object.keys(fieldMap).forEach(clearFieldError);
+  }
+
+  function showStaffFieldErrors(errors) {
+    let firstInvalid = null;
+    Object.entries(errors || {}).forEach(([key, msg]) => {
+      const normalizedKey = Object.keys(fieldMap).find((k) => k.toLowerCase() === key.toLowerCase());
+      if (!normalizedKey) return;
+      const entry = fieldMap[normalizedKey];
+      entry.input?.classList.add("is-invalid");
+      if (entry.error) entry.error.textContent = msg;
+      firstInvalid ??= entry.input;
+    });
+    firstInvalid?.focus();
+  }
+
+  Object.entries(fieldMap).forEach(([key, entry]) => {
+    entry.input?.addEventListener("input", () => clearFieldError(key));
+  });
+
   // POST /api/auth/staff
   staffForm.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (currentUser?.role !== "Admin") return;
 
-    const fullName = document.getElementById("staff-name").value.trim();
-    const email = document.getElementById("staff-email").value.trim();
-    const password = document.getElementById("staff-password").value;
+    clearAllStaffErrors();
+
+    const fullName = fieldMap.fullName.input.value.trim().replace(/\s+/g, " ");
+    const email = fieldMap.email.input.value.trim().toLowerCase();
+    const password = fieldMap.password.input.value;
     const role = document.getElementById("staff-role").value;
 
-    if (!fullName || !email || password.length < 6) {
-      showToast("Ad soyad, e-posta ve en az 6 karakterli şifre zorunludur.", "error");
+    const clientErrors = validateStaffFields({ fullName, email, password });
+    const firstClientError = Object.values(clientErrors)[0];
+    if (firstClientError) {
+      showStaffFieldErrors(clientErrors);
+      showToast(firstClientError, "error");
       return;
     }
 
@@ -2055,9 +2168,13 @@ function initAdminControls() {
 
       showToast(res.message || "Personel hesabı oluşturuldu.", "success");
       staffForm.reset();
+      clearAllStaffErrors();
       loadStaff();
       loadCouriers();
     } catch (err) {
+      if (err?.payload?.fieldErrors) {
+        showStaffFieldErrors(err.payload.fieldErrors);
+      }
       showToast(err.message, "error");
     } finally {
       staffBtn.disabled = false;
@@ -2129,22 +2246,66 @@ async function loadStaff() {
     const staff = await authFetch("/api/auth/staff");
 
     if (!Array.isArray(staff) || staff.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Kayıtlı personel yok.</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--text-muted); padding:24px;">Kayıtlı personel yok.</td></tr>`;
       return;
     }
 
-    tbody.innerHTML = staff.map((member) => `
-      <tr>
+    tbody.innerHTML = "";
+    const myId = Number(currentUser?.id);
+
+    staff.forEach((member) => {
+      const isSelf = Number(member.id) === myId;
+      const roleLabel = formatUserRole(member.role);
+      const badgeCls = member.role === "Admin" ? "badge-dark" : member.role === "Courier" ? "badge-info" : "";
+
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
         <td>
           <div style="font-weight:600;">${escapeHtml(member.fullName)}</div>
           <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(member.email)}</div>
         </td>
-        <td><span class="badge ${member.role === "Admin" ? "badge-dark" : member.role === "Courier" ? "badge-info" : ""}">${escapeHtml(formatUserRole(member.role))}</span></td>
+        <td><span class="badge ${badgeCls}">${escapeHtml(roleLabel)}</span></td>
         <td class="mono" style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(formatDate(member.createdAt))}</td>
-      </tr>
-    `).join("");
+        <td>
+          ${isSelf
+            ? `<span class="badge mono" style="font-size:0.72rem;">Siz</span>`
+            : `<button type="button" class="btn btn-danger-ghost btn-sm delete-staff-btn" aria-label="${escapeHtml(member.fullName)} hesabını sil">Sil</button>`
+          }
+        </td>
+      `;
+
+      const deleteBtn = tr.querySelector(".delete-staff-btn");
+      if (deleteBtn) {
+        deleteBtn.addEventListener("click", async () => {
+          const extraWarn = member.role === "Courier"
+            ? " Üzerinde aktif sefer varsa açık sefer havuzuna düşecektir."
+            : "";
+          if (!window.confirm(`${member.fullName} (${member.email}) hesabını kalıcı olarak silmek istediğinize emin misiniz?${extraWarn}`)) {
+            return;
+          }
+
+          deleteBtn.disabled = true;
+          deleteBtn.textContent = "Siliniyor...";
+          try {
+            const res = await authFetch(`/api/auth/staff/${member.id}`, { method: "DELETE" });
+            showToast(res.message || "Personel hesabı silindi.", "success");
+            loadStaff();
+            loadCouriers();
+            if (member.role === "Courier" || res.unassignedActiveRoutes > 0) {
+              loadRoutes();
+            }
+          } catch (err) {
+            showToast(err.message, "error");
+            deleteBtn.disabled = false;
+            deleteBtn.textContent = "Sil";
+          }
+        });
+      }
+
+      tbody.appendChild(tr);
+    });
   } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--error-text); padding:24px;">${escapeHtml(err.message)}</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="4" style="text-align:center; color:var(--error-text); padding:24px;">${escapeHtml(err.message)}</td></tr>`;
   }
 }
 
