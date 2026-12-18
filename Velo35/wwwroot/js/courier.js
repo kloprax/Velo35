@@ -69,17 +69,66 @@ function statusBadgeClass(status) {
   return "";
 }
 
+const TURKEY_TIME_ZONE = "Europe/Istanbul";
+const TURKEY_DATE_FORMATTER = typeof Intl !== "undefined" && Intl.DateTimeFormat
+  ? new Intl.DateTimeFormat("tr-TR", {
+      timeZone: TURKEY_TIME_ZONE,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    })
+  : null;
+
+function parseUtcDate(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+
+  const raw = String(value).trim();
+  if (!raw) return null;
+
+  let normalized = raw;
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(normalized)) {
+    normalized = normalized.replace(" ", "T");
+    if (!/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(normalized)) {
+      normalized += "Z";
+    }
+  }
+
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
 function formatDate(isoString) {
-  if (!isoString) return "—";
-  const d = new Date(isoString);
-  if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString("tr-TR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-    hour: "2-digit",
-    minute: "2-digit"
-  });
+  const date = parseUtcDate(isoString);
+  if (!date) return "—";
+
+  if (TURKEY_DATE_FORMATTER) {
+    try {
+      const parts = TURKEY_DATE_FORMATTER.formatToParts(date);
+      const get = (type) => parts.find((p) => p.type === type)?.value || "";
+      const day = get("day");
+      const month = get("month");
+      const year = get("year");
+      const hour = get("hour") === "24" ? "00" : get("hour");
+      const minute = get("minute");
+      if (day && month && year && hour && minute) {
+        return `${day}.${month}.${year} ${hour}:${minute}`;
+      }
+    } catch {
+      // Aşağıdaki UTC+3 yedeğine düş
+    }
+  }
+
+  const trDate = new Date(date.getTime() + 3 * 60 * 60 * 1000);
+  const day = String(trDate.getUTCDate()).padStart(2, "0");
+  const month = String(trDate.getUTCMonth() + 1).padStart(2, "0");
+  const year = trDate.getUTCFullYear();
+  const hours = String(trDate.getUTCHours()).padStart(2, "0");
+  const minutes = String(trDate.getUTCMinutes()).padStart(2, "0");
+  return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
 
 function showToast(message, type = "info") {
@@ -172,25 +221,20 @@ function initTheme() {
 /* --------------------------------------------------------------------------
    OTURUM VE GİRİŞ
    -------------------------------------------------------------------------- */
-function handleLogout(showMsg = true) {
+function handleLogout() {
   localStorage.removeItem(TOKEN_STORAGE_KEY);
   currentCourier = null;
   allVisibleRoutes = [];
   selectedRouteId = null;
 
-  document.getElementById("courier-dashboard")?.classList.add("hidden");
-  document.getElementById("courier-user-bar")?.classList.add("hidden");
-  document.getElementById("courier-nav-panel-link")?.classList.remove("hidden");
-  document.getElementById("courier-login-section")?.classList.remove("hidden");
-  setCourierTab("active");
-
-  if (showMsg) showToast("Oturum kapatıldı.");
+  // Tek ortak giriş ekranına (panel.html) yönlendir
+  window.location.replace("panel.html");
 }
 
 async function checkSessionOnLoad() {
   const token = localStorage.getItem(TOKEN_STORAGE_KEY);
   if (!token) {
-    handleLogout(false);
+    window.location.replace("panel.html");
     return;
   }
 
@@ -202,7 +246,7 @@ async function checkSessionOnLoad() {
     }
     enterCourierDashboard(user);
   } catch {
-    handleLogout(false);
+    handleLogout();
   }
 }
 
@@ -286,7 +330,6 @@ function enterCourierDashboard(user) {
   currentCourier = { ...user, id: Number(user.id) };
   document.getElementById("courier-display-name").textContent = currentCourier.fullName || currentCourier.email;
   document.getElementById("courier-user-bar")?.classList.remove("hidden");
-  document.getElementById("courier-nav-panel-link")?.classList.add("hidden");
   document.getElementById("courier-login-section")?.classList.add("hidden");
   document.getElementById("courier-dashboard")?.classList.remove("hidden");
 

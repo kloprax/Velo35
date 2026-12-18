@@ -84,17 +84,67 @@ function formatDistrictDisplay(name, districtId = null) {
   return name || "—";
 }
 
-// ISO tarih metnini Türkiye formatına çevirir (Örn: 30.11.2026 19:30)
-function formatDate(isoString) {
-  if (!isoString) return "—";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "—";
+const TURKEY_TIME_ZONE = "Europe/Istanbul";
+const TURKEY_DATE_FORMATTER = typeof Intl !== "undefined" && Intl.DateTimeFormat
+  ? new Intl.DateTimeFormat("tr-TR", {
+      timeZone: TURKEY_TIME_ZONE,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    })
+  : null;
 
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = date.getFullYear();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
+function parseUtcDate(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+
+  const raw = String(value).trim();
+  if (!raw) return null;
+
+  // ISO benzeri tarih-saat metninde zaman dilimi (Z veya +/-HH:MM) yoksa UTC kabul et
+  let normalized = raw;
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(normalized)) {
+    normalized = normalized.replace(" ", "T");
+    if (!/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(normalized)) {
+      normalized += "Z";
+    }
+  }
+
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+// ISO UTC tarih metnini her zaman Türkiye saatine (Europe/Istanbul, UTC+3) çevirir (Örn: 30.11.2026 19:30)
+function formatDate(isoString) {
+  const date = parseUtcDate(isoString);
+  if (!date) return "—";
+
+  if (TURKEY_DATE_FORMATTER) {
+    try {
+      const parts = TURKEY_DATE_FORMATTER.formatToParts(date);
+      const get = (type) => parts.find((p) => p.type === type)?.value || "";
+      const day = get("day");
+      const month = get("month");
+      const year = get("year");
+      const hour = get("hour") === "24" ? "00" : get("hour");
+      const minute = get("minute");
+      if (day && month && year && hour && minute) {
+        return `${day}.${month}.${year} ${hour}:${minute}`;
+      }
+    } catch {
+      // Aşağıdaki UTC+3 yedeğine düş
+    }
+  }
+
+  const trDate = new Date(date.getTime() + 3 * 60 * 60 * 1000);
+  const day = String(trDate.getUTCDate()).padStart(2, "0");
+  const month = String(trDate.getUTCMonth() + 1).padStart(2, "0");
+  const year = trDate.getUTCFullYear();
+  const hours = String(trDate.getUTCHours()).padStart(2, "0");
+  const minutes = String(trDate.getUTCMinutes()).padStart(2, "0");
   return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
 
@@ -153,10 +203,20 @@ function showToast(message, type = "info") {
   }, 4500);
 }
 
-// Tüm fetch istekleri için ortak hata yakalayıcı
+// Tüm fetch istekleri için ortak hata yakalayıcı ve isteğe bağlı zaman aşımı
 async function apiFetch(path, options = {}) {
+  const { timeoutMs, ...fetchOptions } = options;
+  let controller = null;
+  let timeoutId = null;
+
+  if (typeof timeoutMs === "number" && timeoutMs > 0 && !fetchOptions.signal && typeof AbortController !== "undefined") {
+    controller = new AbortController();
+    fetchOptions.signal = controller.signal;
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  }
+
   try {
-    const response = await fetch(`${API_BASE}${path}`, options);
+    const response = await fetch(`${API_BASE}${path}`, fetchOptions);
     let data = null;
 
     // Yanıt JSON ise ayrıştır, değilse boş bırak
@@ -178,12 +238,81 @@ async function apiFetch(path, options = {}) {
 
     return data;
   } catch (err) {
+    if (err?.name === "AbortError") {
+      const timeoutErr = new Error("Velo AI yanıt süresi doldu.");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
     // Sunucu kapalıysa veya yerel önizleme (file://) yapılıyorsa kullanıcı dostu mesaj üret
     if (err instanceof TypeError) {
-      throw new Error("Sunucuya ulaşılamadı. Bu işlem ASP.NET Core sunucusu çalıştığında aktif olur.");
+      const netErr = new Error("Sunucuya ulaşılamadı. Bu işlem ASP.NET Core sunucusu çalıştığında aktif olur.");
+      netErr.isNetworkError = true;
+      throw netErr;
     }
     throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
+}
+
+// Velo AI istekleri için otomatik yeniden deneme (ilk deneme + en fazla 2 tekrar = 3 deneme)
+const AI_MAX_RETRIES = 2;
+const AI_ATTEMPT_TIMEOUT_MS = 28000;
+const AI_RETRY_DELAYS_MS = [900, 1500];
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryableAiError(err) {
+  if (!err) return false;
+  if (err.isTimeout || err.isNetworkError || err.name === "AbortError") return true;
+  if (typeof err.status !== "number") return true;
+  return err.status === 408 || err.status >= 500;
+}
+
+async function runWithAiRetry(requestFn, onRetry) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= AI_MAX_RETRIES; attempt++) {
+    try {
+      return await requestFn(attempt);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= AI_MAX_RETRIES || !isRetryableAiError(err)) {
+        throw err;
+      }
+      const retryNumber = attempt + 1;
+      if (typeof onRetry === "function") {
+        onRetry(retryNumber, AI_MAX_RETRIES, err);
+      }
+      await waitMs(AI_RETRY_DELAYS_MS[attempt] || 1200);
+    }
+  }
+  throw lastError;
+}
+
+// Mobil ve tablet (tek sütunlu) görünümde gönderi etiketine yumuşakça kaydırır
+function isStackedLabelLayout() {
+  return Boolean(window.matchMedia && window.matchMedia("(max-width: 1024px)").matches);
+}
+
+function scrollToShippingLabel(force = false) {
+  if (!force && !isStackedLabelLayout()) return;
+  const labelEl = document.getElementById("shipping-label");
+  if (!labelEl) return;
+  if (document.activeElement && typeof document.activeElement.blur === "function") {
+    document.activeElement.blur();
+  }
+  labelEl.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function setLabelAnalyzingState(active, message = "Velo AI gönderi etiketini hazırlıyor...") {
+  const labelEl = document.getElementById("shipping-label");
+  const bannerEl = document.getElementById("lbl-analyzing-banner");
+  const textEl = document.getElementById("lbl-analyzing-text");
+  labelEl?.classList.toggle("is-analyzing", active);
+  if (bannerEl) bannerEl.classList.toggle("hidden", !active);
+  if (textEl && message) textEl.textContent = message;
 }
 
 /* --------------------------------------------------------------------------
@@ -624,6 +753,9 @@ function initAiShipment() {
     const current = textarea.value.trim();
     const separator = !current ? "" : /[,.\n;:]$/.test(current) ? " " : ", ";
     textarea.value = `${current}${separator}${snippet}`;
+    if (isStackedLabelLayout()) {
+      textarea.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
     textarea.focus();
     textarea.setSelectionRange(textarea.value.length, textarea.value.length);
   }
@@ -732,9 +864,12 @@ function initAiShipment() {
     fallbackManualRow?.classList.toggle("hidden", !isError);
     missingCard.classList.add("is-open");
     missingCard.setAttribute("aria-hidden", "false");
+    if (isError && isStackedLabelLayout()) {
+      missingCard.scrollIntoView({ behavior: "smooth", block: "center" });
+    }
   }
 
-  function showMissingCard(payload, showManualFallback = true) {
+  function showMissingCard(payload, showManualFallback = true, keepLabelInView = false) {
     if (!missingCard || !missingChips) return;
 
     missingCard.classList.remove("is-error");
@@ -806,7 +941,9 @@ function initAiShipment() {
 
     missingCard.classList.add("is-open");
     missingCard.setAttribute("aria-hidden", "false");
-    missingCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    if (!keepLabelInView || !isStackedLabelLayout()) {
+      missingCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   }
 
   missingCloseBtn?.addEventListener("click", () => hideMissingCard(true));
@@ -1123,19 +1260,39 @@ function initAiShipment() {
     clearValidation();
     hideMissingCard(false);
     clearLabelMissingState(false);
-    const formData = new FormData();
-    if (text) formData.append("text", text);
-    selectedImages.forEach((item) => formData.append("images", item.file, item.file.name));
-    if (selectedAudio) formData.append("audio", selectedAudio.file, selectedAudio.file.name);
 
+    const buildFormData = () => {
+      const fd = new FormData();
+      if (text) fd.append("text", text);
+      selectedImages.forEach((item) => fd.append("images", item.file, item.file.name));
+      if (selectedAudio) fd.append("audio", selectedAudio.file, selectedAudio.file.name);
+      return fd;
+    };
+
+    const initialStatusText = hasMedia ? "Medya ve bilgiler analiz ediliyor..." : "Velo AI analiz ediyor...";
     submitBtn.disabled = true;
-    submitBtn.textContent = hasMedia ? "Medya ve bilgiler analiz ediliyor..." : "Velo AI analiz ediyor...";
+    submitBtn.textContent = initialStatusText;
+    setLabelAnalyzingState(
+      true,
+      hasMedia ? "Medya ve gönderi bilgileri analiz ediliyor..." : "Velo AI gönderi etiketini hazırlıyor..."
+    );
+    scrollToShippingLabel();
 
     try {
-      const result = await apiFetch("/api/shipments/ai", {
-        method: "POST",
-        body: formData
-      });
+      const result = await runWithAiRetry(
+        () => apiFetch("/api/shipments/ai", {
+          method: "POST",
+          body: buildFormData(),
+          timeoutMs: AI_ATTEMPT_TIMEOUT_MS
+        }),
+        (retryNumber, maxRetries) => {
+          const retryMessage = retryNumber < maxRetries
+            ? `Yanıt alınamadı, tekrar deneniyor (${retryNumber}/${maxRetries})...`
+            : `Yanıt alınamadı, son deneme (${retryNumber}/${maxRetries})...`;
+          submitBtn.textContent = retryMessage;
+          setLabelAnalyzingState(true, retryMessage);
+        }
+      );
 
       // Sağdaki beyaz termal etiketi dinamik doldur
       hasCompletedLabel = true;
@@ -1163,11 +1320,12 @@ function initAiShipment() {
       showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
     } catch (err) {
       if (err?.status === 422 && err?.payload?.code === "MISSING_REQUIRED_FIELDS") {
-        showMissingCard(err.payload);
+        showMissingCard(err.payload, true, true);
       } else {
         showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true);
       }
     } finally {
+      setLabelAnalyzingState(false);
       submitBtn.disabled = false;
       submitBtn.textContent = "Gönderi oluştur";
     }
@@ -1212,17 +1370,32 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
   }
 
   async function transcribeAudioFile(file) {
+    const transcribingTextEl = transcribingBar?.querySelector("span:last-child");
+    const defaultStatusText = "Ses kaydı Velo AI ile metne çevriliyor...";
+    if (transcribingTextEl) transcribingTextEl.textContent = defaultStatusText;
     transcribingBar?.classList.remove("hidden");
     if (micBtn) micBtn.disabled = true;
     onBusyChange(true);
 
     try {
-      const formData = new FormData();
-      formData.append("audio", file, file.name);
-      const data = await apiFetch("/api/shipments/ai/transcribe", {
-        method: "POST",
-        body: formData
-      });
+      const data = await runWithAiRetry(
+        () => {
+          const formData = new FormData();
+          formData.append("audio", file, file.name);
+          return apiFetch("/api/shipments/ai/transcribe", {
+            method: "POST",
+            body: formData,
+            timeoutMs: AI_ATTEMPT_TIMEOUT_MS
+          });
+        },
+        (retryNumber, maxRetries) => {
+          if (transcribingTextEl) {
+            transcribingTextEl.textContent = retryNumber < maxRetries
+              ? `Ses çözümlenemedi, tekrar deneniyor (${retryNumber}/${maxRetries})...`
+              : `Ses çözümlenemedi, son deneme (${retryNumber}/${maxRetries})...`;
+          }
+        }
+      );
 
       if (data && data.text) {
         onTranscript(data.text);
@@ -1235,6 +1408,7 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
       onFallbackAttach(file);
       showToast(`${err.message} Ses kaydı eklendi, 'Gönderi oluştur' ile doğrudan gönderebilirsin.`, "error");
     } finally {
+      if (transcribingTextEl) transcribingTextEl.textContent = defaultStatusText;
       transcribingBar?.classList.add("hidden");
       if (micBtn) micBtn.disabled = false;
       onBusyChange(false);
@@ -1447,9 +1621,6 @@ const PACKAGE_LIMITS = {
     minDesi: 0.1,
     maxDesi: 2,
     maxDimCm: 45,
-    weightPlaceholder: "Örn: 0.5",
-    desiPlaceholder: "Örn: 1",
-    dimPlaceholder: { l: "32", w: "24", h: "3" },
     hint: "Zarf limiti: maks. 2 kg · 2 desi · kenar başına 45 cm",
     upgrade: "Daha ağır veya büyük gönderiler için Koli ya da Palet seçin."
   },
@@ -1460,9 +1631,6 @@ const PACKAGE_LIMITS = {
     minDesi: 0.1,
     maxDesi: 300,
     maxDimCm: 200,
-    weightPlaceholder: "Örn: 5",
-    desiPlaceholder: "Örn: 8",
-    dimPlaceholder: { l: "40", w: "30", h: "20" },
     hint: "Koli limiti: maks. 100 kg · 300 desi · kenar başına 200 cm",
     upgrade: "100 kg veya 300 desi üzerindeki yükler için Palet seçin."
   },
@@ -1473,9 +1641,6 @@ const PACKAGE_LIMITS = {
     minDesi: 0.1,
     maxDesi: 5000,
     maxDimCm: 400,
-    weightPlaceholder: "Örn: 450",
-    desiPlaceholder: "Örn: 600",
-    dimPlaceholder: { l: "120", w: "80", h: "100" },
     hint: "Palet limiti: maks. 3500 kg · 5000 desi · kenar başına 400 cm",
     upgrade: ""
   }
@@ -1692,17 +1857,11 @@ function initQuickQuote() {
   function syncQuotePackageLimits() {
     const limits = getPackageLimits(selectedPkg);
     if (pkgLimitHintEl) pkgLimitHintEl.textContent = limits.hint;
-    if (weightInput) {
-      weightInput.max = String(limits.maxWeight);
-      weightInput.placeholder = limits.weightPlaceholder;
-    }
-    if (desiInput) {
-      desiInput.max = String(limits.maxDesi);
-      desiInput.placeholder = limits.desiPlaceholder;
-    }
-    if (lenInput) { lenInput.max = String(limits.maxDimCm); lenInput.placeholder = limits.dimPlaceholder.l; }
-    if (widInput) { widInput.max = String(limits.maxDimCm); widInput.placeholder = limits.dimPlaceholder.w; }
-    if (heiInput) { heiInput.max = String(limits.maxDimCm); heiInput.placeholder = limits.dimPlaceholder.h; }
+    if (weightInput) weightInput.max = String(limits.maxWeight);
+    if (desiInput) desiInput.max = String(limits.maxDesi);
+    if (lenInput) lenInput.max = String(limits.maxDimCm);
+    if (widInput) widInput.max = String(limits.maxDimCm);
+    if (heiInput) heiInput.max = String(limits.maxDimCm);
   }
 
   pkgPillsWrap?.addEventListener("click", (e) => {
@@ -2073,16 +2232,11 @@ function initComposerModeAndManualForm() {
   function syncManualPackageLimits() {
     const limits = getPackageLimits(pkgSelect?.value || "Box");
     if (manPkgLimitHintEl) manPkgLimitHintEl.textContent = limits.hint;
-    if (weightInput) {
-      weightInput.max = String(limits.maxWeight);
-      weightInput.placeholder = limits.weightPlaceholder;
-    }
-    if (desiInput) {
-      desiInput.max = String(limits.maxDesi);
-    }
-    if (manLenInput) { manLenInput.max = String(limits.maxDimCm); manLenInput.placeholder = limits.dimPlaceholder.l; }
-    if (manWidInput) { manWidInput.max = String(limits.maxDimCm); manWidInput.placeholder = limits.dimPlaceholder.w; }
-    if (manHeiInput) { manHeiInput.max = String(limits.maxDimCm); manHeiInput.placeholder = limits.dimPlaceholder.h; }
+    if (weightInput) weightInput.max = String(limits.maxWeight);
+    if (desiInput) desiInput.max = String(limits.maxDesi);
+    if (manLenInput) manLenInput.max = String(limits.maxDimCm);
+    if (manWidInput) manWidInput.max = String(limits.maxDimCm);
+    if (manHeiInput) manHeiInput.max = String(limits.maxDimCm);
   }
 
   function validateManualMeasureInline(requireWeight = false) {
@@ -2247,6 +2401,8 @@ function initComposerModeAndManualForm() {
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Doğrulanıyor...";
+    setLabelAnalyzingState(true, "Gönderi talebiniz doğrulanıyor...");
+    scrollToShippingLabel();
 
     try {
       const result = await apiFetch("/api/shipments/manual", {
@@ -2268,7 +2424,9 @@ function initComposerModeAndManualForm() {
         `Gönderi talebiniz alındı (${result.trackingCode})! Operasyon teyidi ardından dağıtıma alınacaktır.`,
         "success"
       );
-      document.getElementById("shipping-label")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      if (!isStackedLabelLayout()) {
+        document.getElementById("shipping-label")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      }
     } catch (err) {
       if (err?.status === 422 && err?.payload?.fieldErrors) {
         let firstInvalidEl = null;
@@ -2282,12 +2440,18 @@ function initComposerModeAndManualForm() {
           const errSpan = document.getElementById(`err-man-${key}`);
           if (errSpan) errSpan.textContent = msg;
         });
-        firstInvalidEl?.focus();
+        if (firstInvalidEl) {
+          if (isStackedLabelLayout()) {
+            firstInvalidEl.scrollIntoView({ behavior: "smooth", block: "center" });
+          }
+          firstInvalidEl.focus();
+        }
         showToast(err.payload.message || "Lütfen işaretli alanları kontrol edin.", "error");
       } else {
         showToast(err.message || "Gönderi talebi oluşturulamadı.", "error");
       }
     } finally {
+      setLabelAnalyzingState(false);
       submitBtn.disabled = false;
       submitBtn.textContent = "Gönderi talebi oluştur";
     }
@@ -2723,6 +2887,127 @@ function initSectionScrollSpy() {
 }
 
 /* --------------------------------------------------------------------------
+   10B. MOBİLDE TAŞAN INPUT İPUÇLARINI (PLACEHOLDER) KAYDIRARAK GÖSTERME
+   -------------------------------------------------------------------------- */
+function initScrollingPlaceholders() {
+  const mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 768px)") : null;
+  const skippedTypes = new Set(["hidden", "checkbox", "radio", "file", "password", "submit", "button"]);
+  const inputs = Array.from(document.querySelectorAll("input[placeholder]")).filter((input) => {
+    const type = (input.getAttribute("type") || "text").toLowerCase();
+    return !skippedTypes.has(type) && (input.getAttribute("placeholder") || "").trim().length > 0;
+  });
+
+  if (inputs.length === 0) return;
+
+  const entries = [];
+  const resizeObserver = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((observed) => {
+      observed.forEach((item) => {
+        const entry = entries.find((e) => e.host === item.target);
+        if (entry) syncEntry(entry);
+      });
+    })
+    : null;
+
+  function isAutofilled(input) {
+    try {
+      return input.matches(":-webkit-autofill") || input.matches(":autofill");
+    } catch {
+      return false;
+    }
+  }
+
+  function syncEntry(entry) {
+    const { input, host, overlay, track } = entry;
+    const text = (input.getAttribute("placeholder") || "").trim();
+    const isMobile = Boolean(mobileQuery && mobileQuery.matches);
+
+    if (!isMobile || !text || input.value.length > 0 || document.activeElement === input || isAutofilled(input)) {
+      host.classList.remove("is-scrolling");
+      return;
+    }
+
+    if (track.textContent !== text) {
+      track.textContent = text;
+    }
+
+    const cs = window.getComputedStyle(input);
+    const leftInset = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0);
+    const rightInset = (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+    overlay.style.setProperty("--pm-left", `${leftInset}px`);
+    overlay.style.setProperty("--pm-right", `${rightInset}px`);
+    overlay.style.setProperty("--pm-font-size", cs.fontSize);
+    if (!host.classList.contains("is-track-host")) {
+      overlay.style.setProperty("--pm-font-family", cs.fontFamily);
+    }
+
+    const availableWidth = overlay.clientWidth;
+    if (availableWidth <= 0) {
+      host.classList.remove("is-scrolling");
+      return;
+    }
+
+    const overflowPx = Math.ceil(track.scrollWidth - availableWidth);
+    if (overflowPx > 2) {
+      const shiftPx = overflowPx + 10;
+      const durationSec = Math.max(4.8, Math.min(11.5, 2.8 + shiftPx / 28));
+      overlay.style.setProperty("--pm-shift", `-${shiftPx}px`);
+      overlay.style.setProperty("--pm-duration", `${durationSec.toFixed(2)}s`);
+      host.classList.add("is-scrolling");
+    } else {
+      host.classList.remove("is-scrolling");
+    }
+  }
+
+  function syncAll() {
+    entries.forEach(syncEntry);
+  }
+
+  inputs.forEach((input) => {
+    if (!input.parentElement || input.parentElement.classList.contains("placeholder-marquee-host")) return;
+
+    const host = document.createElement("span");
+    host.className = "placeholder-marquee-host";
+    if (input.classList.contains("track-input")) {
+      host.classList.add("is-track-host");
+    } else if (input.classList.contains("district-search-input") || input.classList.contains("panel-search-input")) {
+      host.classList.add("is-search-host");
+    }
+
+    const overlay = document.createElement("span");
+    overlay.className = "placeholder-marquee-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+
+    const track = document.createElement("span");
+    track.className = "placeholder-marquee-track";
+    track.textContent = (input.getAttribute("placeholder") || "").trim();
+    overlay.appendChild(track);
+
+    input.parentElement.insertBefore(host, input);
+    host.appendChild(input);
+    host.appendChild(overlay);
+
+    const entry = { input, host, overlay, track };
+    entries.push(entry);
+
+    const scheduleSync = () => syncEntry(entry);
+    input.addEventListener("input", scheduleSync);
+    input.addEventListener("change", scheduleSync);
+    input.addEventListener("focus", scheduleSync);
+    input.addEventListener("blur", scheduleSync);
+    input.form?.addEventListener("reset", () => setTimeout(scheduleSync, 0));
+
+    resizeObserver?.observe(host);
+  });
+
+  window.addEventListener("resize", syncAll, { passive: true });
+  mobileQuery?.addEventListener?.("change", syncAll);
+  document.fonts?.ready?.then(syncAll);
+  syncAll();
+  setTimeout(syncAll, 450);
+}
+
+/* --------------------------------------------------------------------------
    11. SAYFA BAŞLATICI
    -------------------------------------------------------------------------- */
 document.addEventListener("DOMContentLoaded", () => {
@@ -2738,4 +3023,5 @@ document.addEventListener("DOMContentLoaded", () => {
   initContactForm();
   initFaqAccordion();
   initSectionScrollSpy();
+  initScrollingPlaceholders();
 });

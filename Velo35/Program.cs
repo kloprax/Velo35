@@ -50,7 +50,7 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("public-ai", http =>
         RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 12,
+            PermitLimit = 18,
             Window = TimeSpan.FromMinutes(1),
             QueueLimit = 0
         }));
@@ -98,7 +98,10 @@ builder.Services.AddDbContext<VeloDbContext>(options =>
     options.UseSqlite(sqliteConnectionString));
 
 builder.Services.AddScoped<JwtService>();
-builder.Services.AddHttpClient<GeminiService>();
+builder.Services.AddHttpClient<GeminiService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+});
 builder.Services.AddHttpClient<OpenRouteService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(25);

@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261215a">
+  <link rel="stylesheet" href="css/style.css?v=20261218c">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -38,7 +38,6 @@
 
       <!-- Sağ Üst Kontroller -->
       <nav class="nav-actions" aria-label="Panel Üst Menü">
-        <a href="courier.html" class="btn btn-ghost btn-sm" id="nav-courier-link">Dağıtıcı paneli</a>
         <a href="index.html" class="btn btn-secondary btn-sm">Siteye dön</a>
 
         <!-- Ortak Aydınlık / Karanlık Tema Düğmesi -->
@@ -75,7 +74,7 @@
         <article class="login-card">
           <span class="section-eyebrow" style="margin-bottom:12px;">Operasyon Erişimi</span>
           <h1 style="font-size:1.55rem; letter-spacing:-0.02em; margin-bottom:6px;">Velo35 Panel Girişi</h1>
-          <p style="font-size:0.9rem; color:var(--text-body); margin-bottom:24px;">Devam etmek için yönetici, personel veya dağıtıcı hesabınla oturum aç. Dağıtıcı hesapları otomatik olarak <a href="courier.html" style="text-decoration:underline; font-weight:600;">Dağıtıcı Paneli</a>'ne yönlendirilir.</p>
+          <p style="font-size:0.9rem; color:var(--text-body); margin-bottom:24px;">Yönetici, personel veya dağıtıcı hesabınla giriş yap; yetkine göre ilgili panele otomatik yönlendirilirsin.</p>
 
           <form id="login-form" novalidate>
             <div class="form-group">
@@ -379,7 +378,7 @@
               </div>
               <div class="form-group" style="margin-bottom:0;">
                 <label for="veh-capacity" class="form-label">Kapasite (kg)</label>
-                <input type="number" id="veh-capacity" class="form-input mono" min="10" step="10" placeholder="1200" required>
+                <input type="number" id="veh-capacity" class="form-input mono" min="10" step="10" autocomplete="off" required>
               </div>
               <div class="form-group" style="margin-bottom:0;">
                 <label style="display:flex; align-items:center; gap:8px; height:44px; font-size:0.86rem; font-weight:600; cursor:pointer;">
@@ -799,14 +798,14 @@
           </div>
           <div class="form-group">
             <label for="sm-weight" class="form-label">Ağırlık (kg)</label>
-            <input type="number" id="sm-weight" class="form-input mono" min="0.1" max="100" step="0.1" value="2" required>
+            <input type="number" id="sm-weight" class="form-input mono" min="0.1" max="100" step="0.1" value="2" autocomplete="off" required>
           </div>
         </div>
 
         <div class="form-grid-2">
           <div class="form-group">
             <label for="sm-desi" class="form-label">Desi</label>
-            <input type="number" id="sm-desi" class="form-input mono" min="0.1" max="300" step="0.1" value="2" required>
+            <input type="number" id="sm-desi" class="form-input mono" min="0.1" max="300" step="0.1" value="2" autocomplete="off" required>
           </div>
           <div class="form-group">
             <span class="form-label">Özel Taşıma</span>
@@ -865,6 +864,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261217a" defer></script>
+  <script src="js/panel.js?v=20261218c" defer></script>
 </body>
 </html>

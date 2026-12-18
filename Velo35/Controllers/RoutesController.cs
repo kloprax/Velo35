@@ -575,10 +575,11 @@ public class RoutesController : ControllerBase
 
     private async Task<string> GenerateUniqueDispatchCodeAsync(CancellationToken ct)
     {
+        var turkeyNow = DateTime.UtcNow.AddHours(3);
         string code;
         do
         {
-            code = $"SFR-{DateTime.UtcNow:yyyyMMdd}-{Random.Shared.Next(100, 999)}";
+            code = $"SFR-{turkeyNow:yyyyMMdd}-{Random.Shared.Next(100, 999)}";
         } while (await _context.DeliveryRoutes.AnyAsync(r => r.DispatchCode == code, ct));
 
         return code;

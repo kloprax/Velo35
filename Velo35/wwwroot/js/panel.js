@@ -143,17 +143,66 @@ function statusBadgeClass(status) {
   return "";
 }
 
-// ISO tarih metnini Türkiye formatına çevirir (Örn: 30.11.2026 19:30)
-function formatDate(isoString) {
-  if (!isoString) return "—";
-  const date = new Date(isoString);
-  if (Number.isNaN(date.getTime())) return "—";
+const TURKEY_TIME_ZONE = "Europe/Istanbul";
+const TURKEY_DATE_FORMATTER = typeof Intl !== "undefined" && Intl.DateTimeFormat
+  ? new Intl.DateTimeFormat("tr-TR", {
+      timeZone: TURKEY_TIME_ZONE,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+      hour12: false
+    })
+  : null;
 
-  const day = String(date.getDate()).padStart(2, "0");
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const year = date.getFullYear();
-  const hours = String(date.getHours()).padStart(2, "0");
-  const minutes = String(date.getMinutes()).padStart(2, "0");
+function parseUtcDate(value) {
+  if (!value) return null;
+  if (value instanceof Date) return Number.isNaN(value.getTime()) ? null : value;
+
+  const raw = String(value).trim();
+  if (!raw) return null;
+
+  let normalized = raw;
+  if (/^\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}/.test(normalized)) {
+    normalized = normalized.replace(" ", "T");
+    if (!/(?:[zZ]|[+-]\d{2}:?\d{2})$/.test(normalized)) {
+      normalized += "Z";
+    }
+  }
+
+  const parsed = new Date(normalized);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+// ISO UTC tarih metnini her zaman Türkiye saatine (Europe/Istanbul, UTC+3) çevirir (Örn: 30.11.2026 19:30)
+function formatDate(isoString) {
+  const date = parseUtcDate(isoString);
+  if (!date) return "—";
+
+  if (TURKEY_DATE_FORMATTER) {
+    try {
+      const parts = TURKEY_DATE_FORMATTER.formatToParts(date);
+      const get = (type) => parts.find((p) => p.type === type)?.value || "";
+      const day = get("day");
+      const month = get("month");
+      const year = get("year");
+      const hour = get("hour") === "24" ? "00" : get("hour");
+      const minute = get("minute");
+      if (day && month && year && hour && minute) {
+        return `${day}.${month}.${year} ${hour}:${minute}`;
+      }
+    } catch {
+      // Aşağıdaki UTC+3 yedeğine düş
+    }
+  }
+
+  const trDate = new Date(date.getTime() + 3 * 60 * 60 * 1000);
+  const day = String(trDate.getUTCDate()).padStart(2, "0");
+  const month = String(trDate.getUTCMonth() + 1).padStart(2, "0");
+  const year = trDate.getUTCFullYear();
+  const hours = String(trDate.getUTCHours()).padStart(2, "0");
+  const minutes = String(trDate.getUTCMinutes()).padStart(2, "0");
   return `${day}.${month}.${year} ${hours}:${minutes}`;
 }
 
@@ -206,7 +255,8 @@ function showToast(message, type = "info") {
 
 // JWT destekli ortak API istek fonksiyonu
 async function authFetch(path, options = {}, requiresAuth = true) {
-  const headers = { ...(options.headers || {}) };
+  const { timeoutMs, ...fetchOptions } = options;
+  const headers = { ...(fetchOptions.headers || {}) };
 
   if (requiresAuth) {
     const token = localStorage.getItem(TOKEN_STORAGE_KEY);
@@ -215,9 +265,17 @@ async function authFetch(path, options = {}, requiresAuth = true) {
     }
   }
 
+  let controller = null;
+  let timeoutId = null;
+  if (typeof timeoutMs === "number" && timeoutMs > 0 && !fetchOptions.signal && typeof AbortController !== "undefined") {
+    controller = new AbortController();
+    fetchOptions.signal = controller.signal;
+    timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+  }
+
   try {
     const response = await fetch(`${API_BASE}${path}`, {
-      ...options,
+      ...fetchOptions,
       headers
     });
 
@@ -243,11 +301,56 @@ async function authFetch(path, options = {}, requiresAuth = true) {
 
     return data;
   } catch (err) {
+    if (err?.name === "AbortError") {
+      const timeoutErr = new Error("Velo AI yanıt süresi doldu.");
+      timeoutErr.isTimeout = true;
+      throw timeoutErr;
+    }
     if (err instanceof TypeError) {
-      throw new Error("Sunucuya ulaşılamadı. Bu işlem ASP.NET Core sunucusu çalıştığında aktif olur.");
+      const netErr = new Error("Sunucuya ulaşılamadı. Bu işlem ASP.NET Core sunucusu çalıştığında aktif olur.");
+      netErr.isNetworkError = true;
+      throw netErr;
     }
     throw err;
+  } finally {
+    if (timeoutId) clearTimeout(timeoutId);
   }
+}
+
+// Admin AI Test istekleri için otomatik 2 tekrar (toplam 3 deneme)
+const PANEL_AI_MAX_RETRIES = 2;
+const PANEL_AI_ATTEMPT_TIMEOUT_MS = 28000;
+const PANEL_AI_RETRY_DELAYS_MS = [900, 1500];
+
+function waitMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRetryablePanelAiError(err) {
+  if (!err) return false;
+  if (err.isTimeout || err.isNetworkError || err.name === "AbortError") return true;
+  if (typeof err.status !== "number") return true;
+  return err.status === 408 || err.status >= 500;
+}
+
+async function runPanelAiWithRetry(requestFn, onRetry) {
+  let lastError = null;
+  for (let attempt = 0; attempt <= PANEL_AI_MAX_RETRIES; attempt++) {
+    try {
+      return await requestFn(attempt);
+    } catch (err) {
+      lastError = err;
+      if (attempt >= PANEL_AI_MAX_RETRIES || !isRetryablePanelAiError(err)) {
+        throw err;
+      }
+      const retryNumber = attempt + 1;
+      if (typeof onRetry === "function") {
+        onRetry(retryNumber, PANEL_AI_MAX_RETRIES, err);
+      }
+      await waitMs(PANEL_AI_RETRY_DELAYS_MS[attempt] || 1200);
+    }
+  }
+  throw lastError;
 }
 
 /* --------------------------------------------------------------------------
@@ -295,7 +398,6 @@ function handleUnauthorized() {
 
   document.getElementById("dashboard-section")?.classList.add("hidden");
   document.getElementById("panel-user-bar")?.classList.add("hidden");
-  document.getElementById("nav-courier-link")?.classList.remove("hidden");
   document.getElementById("shipment-modal")?.classList.add("hidden");
   document.body.style.overflow = "";
 
@@ -455,7 +557,6 @@ function enterDashboard(user) {
   document.getElementById("user-display-name").textContent = currentUser.fullName || currentUser.email;
   document.getElementById("user-role-badge").textContent = formatUserRole(currentUser.role);
   document.getElementById("panel-user-bar").classList.remove("hidden");
-  document.getElementById("nav-courier-link")?.classList.add("hidden");
 
   // Sadece Admin rolüne özel alanları ve panelleri aç/kapat (rota planlama ileride personele de açılabilir)
   const canPlanRoutes = isAdmin;
@@ -2543,14 +2644,31 @@ function initAdminAiTest() {
   }
 
   async function transcribeRecording(file) {
+    const transcribingTextEl = transcribingBar?.querySelector("span:last-child");
+    const defaultText = transcribingTextEl?.textContent || "Ses kaydı Velo AI ile metne çevriliyor...";
     isTranscribing = true;
     submitBtn.disabled = true;
     if (micBtn) micBtn.disabled = true;
     transcribingBar?.classList.remove("hidden");
     try {
-      const fd = new FormData();
-      fd.append("audio", file, file.name);
-      const data = await authFetch("/api/shipments/ai/transcribe", { method: "POST", body: fd }, false);
+      const data = await runPanelAiWithRetry(
+        () => {
+          const fd = new FormData();
+          fd.append("audio", file, file.name);
+          return authFetch("/api/shipments/ai/transcribe", {
+            method: "POST",
+            body: fd,
+            timeoutMs: PANEL_AI_ATTEMPT_TIMEOUT_MS
+          }, false);
+        },
+        (retryNumber, maxRetries) => {
+          if (transcribingTextEl) {
+            transcribingTextEl.textContent = retryNumber < maxRetries
+              ? `Ses çözümlenemedi, tekrar deneniyor (${retryNumber}/${maxRetries})...`
+              : `Ses çözümlenemedi, son deneme (${retryNumber}/${maxRetries})...`;
+          }
+        }
+      );
       if (data?.text) {
         const prev = textarea.value.trim();
         textarea.value = prev ? `${prev} ${data.text}` : data.text;
@@ -2564,6 +2682,7 @@ function initAdminAiTest() {
       showToast(`${err.message} Ses dosyası eklendi.`, "error");
     } finally {
       isTranscribing = false;
+      if (transcribingTextEl) transcribingTextEl.textContent = defaultText;
       transcribingBar?.classList.add("hidden");
       if (micBtn) micBtn.disabled = false;
       submitBtn.disabled = false;
@@ -2705,20 +2824,31 @@ function initAdminAiTest() {
     }
 
     const saveToDatabase = Boolean(saveCheckbox?.checked);
-    const fd = new FormData();
-    if (text) fd.append("text", text);
-    fd.append("saveToDatabase", String(saveToDatabase));
-    selectedImages.forEach((item) => fd.append("images", item.file, item.file.name));
-    if (selectedAudio) fd.append("audio", selectedAudio.file, selectedAudio.file.name);
+    const buildTestFormData = () => {
+      const fd = new FormData();
+      if (text) fd.append("text", text);
+      fd.append("saveToDatabase", String(saveToDatabase));
+      selectedImages.forEach((item) => fd.append("images", item.file, item.file.name));
+      if (selectedAudio) fd.append("audio", selectedAudio.file, selectedAudio.file.name);
+      return fd;
+    };
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Test analiz ediliyor...";
 
     try {
-      const res = await authFetch("/api/shipments/ai/admin-test", {
-        method: "POST",
-        body: fd
-      });
+      const res = await runPanelAiWithRetry(
+        () => authFetch("/api/shipments/ai/admin-test", {
+          method: "POST",
+          body: buildTestFormData(),
+          timeoutMs: PANEL_AI_ATTEMPT_TIMEOUT_MS
+        }),
+        (retryNumber, maxRetries) => {
+          submitBtn.textContent = retryNumber < maxRetries
+            ? `Yanıt alınamadı, tekrar deneniyor (${retryNumber}/${maxRetries})...`
+            : `Yanıt alınamadı, son deneme (${retryNumber}/${maxRetries})...`;
+        }
+      );
 
       renderAdminLabel(res.shipment, res.saved);
       if (summaryBox && summaryText) {
@@ -2752,6 +2882,121 @@ function initAdminAiTest() {
   });
 }
 
+// Mobilde kutuya sığmayan input ipuçlarını (placeholder) yumuşakça kaydırarak okutur
+function initScrollingPlaceholders() {
+  const mobileQuery = window.matchMedia ? window.matchMedia("(max-width: 768px)") : null;
+  const skippedTypes = new Set(["hidden", "checkbox", "radio", "file", "password", "submit", "button"]);
+  const inputs = Array.from(document.querySelectorAll("input[placeholder]")).filter((input) => {
+    const type = (input.getAttribute("type") || "text").toLowerCase();
+    return !skippedTypes.has(type) && (input.getAttribute("placeholder") || "").trim().length > 0;
+  });
+
+  if (inputs.length === 0) return;
+
+  const entries = [];
+  const resizeObserver = typeof ResizeObserver !== "undefined"
+    ? new ResizeObserver((observed) => {
+      observed.forEach((item) => {
+        const entry = entries.find((e) => e.host === item.target);
+        if (entry) syncEntry(entry);
+      });
+    })
+    : null;
+
+  function isAutofilled(input) {
+    try {
+      return input.matches(":-webkit-autofill") || input.matches(":autofill");
+    } catch {
+      return false;
+    }
+  }
+
+  function syncEntry(entry) {
+    const { input, host, overlay, track } = entry;
+    const text = (input.getAttribute("placeholder") || "").trim();
+    const isMobile = Boolean(mobileQuery && mobileQuery.matches);
+
+    if (!isMobile || !text || input.value.length > 0 || document.activeElement === input || isAutofilled(input)) {
+      host.classList.remove("is-scrolling");
+      return;
+    }
+
+    if (track.textContent !== text) {
+      track.textContent = text;
+    }
+
+    const cs = window.getComputedStyle(input);
+    const leftInset = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.borderLeftWidth) || 0);
+    const rightInset = (parseFloat(cs.paddingRight) || 0) + (parseFloat(cs.borderRightWidth) || 0);
+    overlay.style.setProperty("--pm-left", `${leftInset}px`);
+    overlay.style.setProperty("--pm-right", `${rightInset}px`);
+    overlay.style.setProperty("--pm-font-size", cs.fontSize);
+    overlay.style.setProperty("--pm-font-family", cs.fontFamily);
+
+    const availableWidth = overlay.clientWidth;
+    if (availableWidth <= 0) {
+      host.classList.remove("is-scrolling");
+      return;
+    }
+
+    const overflowPx = Math.ceil(track.scrollWidth - availableWidth);
+    if (overflowPx > 2) {
+      const shiftPx = overflowPx + 10;
+      const durationSec = Math.max(4.8, Math.min(11.5, 2.8 + shiftPx / 28));
+      overlay.style.setProperty("--pm-shift", `-${shiftPx}px`);
+      overlay.style.setProperty("--pm-duration", `${durationSec.toFixed(2)}s`);
+      host.classList.add("is-scrolling");
+    } else {
+      host.classList.remove("is-scrolling");
+    }
+  }
+
+  function syncAll() {
+    entries.forEach(syncEntry);
+  }
+
+  inputs.forEach((input) => {
+    if (!input.parentElement || input.parentElement.classList.contains("placeholder-marquee-host")) return;
+
+    const host = document.createElement("span");
+    host.className = "placeholder-marquee-host";
+    if (input.classList.contains("panel-search-input")) {
+      host.classList.add("is-search-host");
+    }
+
+    const overlay = document.createElement("span");
+    overlay.className = "placeholder-marquee-overlay";
+    overlay.setAttribute("aria-hidden", "true");
+
+    const track = document.createElement("span");
+    track.className = "placeholder-marquee-track";
+    track.textContent = (input.getAttribute("placeholder") || "").trim();
+    overlay.appendChild(track);
+
+    input.parentElement.insertBefore(host, input);
+    host.appendChild(input);
+    host.appendChild(overlay);
+
+    const entry = { input, host, overlay, track };
+    entries.push(entry);
+
+    const scheduleSync = () => syncEntry(entry);
+    input.addEventListener("input", scheduleSync);
+    input.addEventListener("change", scheduleSync);
+    input.addEventListener("focus", scheduleSync);
+    input.addEventListener("blur", scheduleSync);
+    input.form?.addEventListener("reset", () => setTimeout(scheduleSync, 0));
+
+    resizeObserver?.observe(host);
+  });
+
+  window.addEventListener("resize", syncAll, { passive: true });
+  mobileQuery?.addEventListener?.("change", syncAll);
+  document.fonts?.ready?.then(syncAll);
+  syncAll();
+  setTimeout(syncAll, 450);
+}
+
 /* --------------------------------------------------------------------------
    11. SAYFA BAŞLATICI
    -------------------------------------------------------------------------- */
@@ -2765,5 +3010,6 @@ document.addEventListener("DOMContentLoaded", () => {
   initFleetControls();
   initAdminControls();
   initAdminAiTest();
+  initScrollingPlaceholders();
   checkSessionOnLoad();
 });

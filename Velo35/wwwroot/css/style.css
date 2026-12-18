@@ -7,6 +7,7 @@
    1. RENK PALETİ VE TEMA DEĞİŞKENLERİ (AYDINLIK & KARANLIK MOD)
    -------------------------------------------------------------------------- */
 :root {
+  color-scheme: light;
   /* Yüzey renkleri (Aydınlık Mod) */
   --bg-main: #F5F5F3;
   --bg-card: #FFFFFF;
@@ -65,6 +66,7 @@
 
 /* Karanlık Mod Değişkenleri */
 [data-theme="dark"] {
+  color-scheme: dark;
   --bg-main: #0C0D0F;
   --bg-card: #151619;
   --bg-soft: #1B1C20;
@@ -246,6 +248,8 @@ button {
   overflow: hidden;
   display: inline-flex;
   align-items: center;
+  justify-content: center;
+  text-align: center;
   gap: 8px;
   flex-wrap: wrap;
   padding: 11px 20px;
@@ -549,6 +553,118 @@ button {
   outline: none;
   border-color: var(--text-main);
   background: var(--bg-card);
+}
+
+/* Tarayıcı kayıtlı şifre / autofill parlak beyaz dolgusunu tema rengine uydur */
+.form-input:-webkit-autofill,
+.form-input:-webkit-autofill:hover,
+.form-input:-webkit-autofill:active,
+.form-textarea:-webkit-autofill,
+.form-textarea:-webkit-autofill:hover,
+.form-select:-webkit-autofill,
+.form-select:-webkit-autofill:hover {
+  -webkit-text-fill-color: var(--text-main) !important;
+  caret-color: var(--text-main);
+  box-shadow: 0 0 0 1000px var(--bg-soft) inset !important;
+  border-color: var(--border-mid);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+.form-input:-webkit-autofill:focus,
+.form-textarea:-webkit-autofill:focus,
+.form-select:-webkit-autofill:focus {
+  -webkit-text-fill-color: var(--text-main) !important;
+  caret-color: var(--text-main);
+  box-shadow: 0 0 0 1000px var(--bg-card) inset !important;
+  border-color: var(--text-main);
+  transition: background-color 99999s ease-in-out 0s;
+}
+
+.form-input:autofill,
+.form-textarea:autofill,
+.form-select:autofill {
+  color: var(--text-main);
+  background-color: var(--bg-soft);
+  box-shadow: 0 0 0 1000px var(--bg-soft) inset;
+}
+
+.form-input:autofill:focus,
+.form-textarea:autofill:focus,
+.form-select:autofill:focus {
+  background-color: var(--bg-card);
+  box-shadow: 0 0 0 1000px var(--bg-card) inset;
+}
+
+/* Mobilde kutuya sığmayan placeholder (ipucu) metinlerini yumuşakça kaydırarak okut */
+.placeholder-marquee-host {
+  position: relative;
+  display: block;
+  width: 100%;
+  min-width: 0;
+}
+
+.placeholder-marquee-host.is-track-host {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+}
+
+.placeholder-marquee-host.is-search-host {
+  width: auto;
+}
+
+.placeholder-marquee-overlay {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: var(--pm-left, 14px);
+  right: var(--pm-right, 14px);
+  display: flex;
+  align-items: center;
+  overflow: hidden;
+  pointer-events: none;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  color: var(--text-placeholder);
+  font-family: var(--pm-font-family, var(--font-sans));
+  font-size: var(--pm-font-size, 0.94rem);
+  font-weight: 400;
+  line-height: 1.25;
+  text-transform: none;
+  -webkit-mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 0%, #000 calc(100% - 16px), transparent 100%);
+}
+
+.placeholder-marquee-host.is-track-host .placeholder-marquee-overlay {
+  color: #737373;
+  font-family: var(--font-sans);
+}
+
+.placeholder-marquee-host.is-scrolling .placeholder-marquee-overlay {
+  opacity: 1;
+  visibility: visible;
+}
+
+.placeholder-marquee-host.is-scrolling > input::placeholder {
+  color: transparent !important;
+  opacity: 0 !important;
+}
+
+.placeholder-marquee-track {
+  display: inline-block;
+  white-space: nowrap;
+  will-change: transform;
+}
+
+.placeholder-marquee-host.is-scrolling .placeholder-marquee-track {
+  animation: placeholder-glide var(--pm-duration, 6.5s) ease-in-out infinite;
+}
+
+@keyframes placeholder-glide {
+  0%, 16%   { transform: translate3d(0, 0, 0); }
+  48%, 64%  { transform: translate3d(var(--pm-shift, 0px), 0, 0); }
+  92%, 100% { transform: translate3d(0, 0, 0); }
 }
 
 .form-input.is-invalid,
@@ -918,6 +1034,32 @@ button {
   100% { transform: translate3d(-1.8%, 0, 0) scale(1.045); }
 }
 
+/* Mobil 16:9 sahneye özel doğal açı ve zemin kilitli animasyonlar */
+@keyframes hero-plane-bg-mobile {
+  0%   { transform: translate3d(-1.8%, -0.8%, 0) scale(1.07); }
+  100% { transform: translate3d(2.0%, 0.9%, 0) scale(1.10); }
+}
+
+@keyframes hero-plane-fg-mobile {
+  0%   { transform: translate3d(2.6%, 1.4%, 0) scale(0.98); }
+  100% { transform: translate3d(-3.8%, -1.6%, 0) scale(1.03); }
+}
+
+@keyframes hero-courier-bg-mobile {
+  0%   { transform: translate3d(2.4%, 0, 0) scale(1.07); }
+  100% { transform: translate3d(-2.6%, 0, 0) scale(1.10); }
+}
+
+@keyframes hero-courier-fg-mobile {
+  0%   { transform: translate3d(-3.0%, 2.4%, 0) scale(1.00); }
+  100% { transform: translate3d(3.0%, 2.4%, 0) scale(1.035); }
+}
+
+@keyframes hero-van-bg-mobile {
+  0%   { transform: translate3d(1.8%, 0, 0) scale(1.05); }
+  100% { transform: translate3d(-2.0%, 0, 0) scale(1.05); }
+}
+
 /* Okunabilirlik için soldan sağa yumuşakça eriyen koyu gradient perde */
 .hero-stage::after {
   content: "";
@@ -1029,6 +1171,15 @@ button {
 
 .track-input:focus {
   outline: none;
+}
+
+.track-input:-webkit-autofill,
+.track-input:-webkit-autofill:hover,
+.track-input:-webkit-autofill:focus {
+  -webkit-text-fill-color: #181818 !important;
+  caret-color: #181818;
+  box-shadow: 0 0 0 1000px #FFFFFF inset !important;
+  transition: background-color 99999s ease-in-out 0s;
 }
 
 .track-submit {
@@ -2140,6 +2291,41 @@ button {
   border-radius: var(--radius-md);
   padding: 24px;
   box-shadow: var(--shadow-md);
+  scroll-margin-top: calc(var(--nav-height) + 16px);
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.shipping-label.is-analyzing {
+  border-color: #404040;
+}
+
+.shipping-label.is-analyzing .label-tracking,
+.shipping-label.is-analyzing .label-val,
+.shipping-label.is-analyzing .label-price {
+  opacity: 0.48;
+  transition: opacity 0.2s ease;
+}
+
+.label-analyzing-banner {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  margin: 4px 0 12px;
+  padding: 9px 12px;
+  background: #F5F5F5;
+  color: #181818;
+  border: 1px solid #D4D4D4;
+  border-radius: 8px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: center;
+}
+
+.label-analyzing-banner .ai-spinner {
+  border-color: #D4D4D4;
+  border-top-color: #181818;
 }
 
 .label-header {
@@ -4096,6 +4282,10 @@ button {
    14. RESPONSIVE KURALLAR (TABLET & MOBİL — SIFIR YATAY TAŞMA)
    -------------------------------------------------------------------------- */
 @media (max-width: 1024px) {
+  .hero-stage {
+    min-height: 440px;
+  }
+
   .kpi-grid {
     grid-template-columns: repeat(3, 1fr);
   }
@@ -4134,8 +4324,13 @@ button {
   }
 
   .district-search-input,
-  .panel-search-input {
+  .panel-search-input,
+  .placeholder-marquee-host.is-search-host {
     width: 100%;
+  }
+
+  .ai-textarea {
+    min-height: 184px;
   }
 
   .modal-dialog {
@@ -4159,36 +4354,125 @@ button {
     display: inline-flex;
   }
 
+  .hero-section {
+    padding-top: calc(var(--nav-height) + 16px);
+    padding-bottom: 36px;
+  }
+
+  /* Mobilde 9:16 dikey bozulmayı önlemek için üstte 16:9 sinematik sahne, altta içerik alanı */
   .hero-stage {
-    min-height: 460px;
+    flex-direction: column;
+    align-items: stretch;
+    min-height: 0;
+    border-radius: 20px;
+    background: #14171D;
+  }
+
+  [data-theme="dark"] .hero-stage {
+    background: #121418;
   }
 
   .hero-stage::after,
   [data-theme="dark"] .hero-stage::after {
+    display: none;
+  }
+
+  .hero-slides {
+    position: relative;
+    inset: auto;
+    width: 100%;
+    aspect-ratio: 16 / 9;
+    max-height: 320px;
+    overflow: hidden;
+    background: #14171D;
+  }
+
+  [data-theme="dark"] .hero-slides {
+    background: #121418;
+  }
+
+  .hero-slides::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -1px;
+    height: 38px;
+    z-index: 4;
+    pointer-events: none;
     background: linear-gradient(
       to top,
-      rgba(14, 17, 22, 0.90) 0%,
-      rgba(20, 25, 32, 0.48) 48%,
-      rgba(26, 31, 40, 0.12) 100%
+      #14171D 0%,
+      rgba(20, 23, 29, 0.52) 48%,
+      rgba(20, 23, 29, 0) 100%
     );
   }
 
-  .hero-slide .hero-layer-fg {
-    object-fit: contain;
-    object-position: center 26%;
+  [data-theme="dark"] .hero-slides::after {
+    background: linear-gradient(
+      to top,
+      #121418 0%,
+      rgba(18, 20, 24, 0.56) 48%,
+      rgba(18, 20, 24, 0) 100%
+    );
+  }
+
+  /* Arka plan ve ön plan birebir 16:9 cover ölçeğinde kilitlenir (havada süzülme olmaz) */
+  .hero-slide[data-slide] .hero-layer-bg,
+  .hero-slide[data-slide] .hero-layer-fg {
+    object-fit: cover;
+    object-position: center center;
+  }
+
+  .hero-slide[data-slide="2"] .hero-layer-bg {
+    object-position: center 34%;
+  }
+
+  .hero-slide[data-slide="0"].is-active .hero-bg-wrap,
+  .hero-slide[data-slide="0"].is-leaving .hero-bg-wrap {
+    animation-name: hero-plane-bg-mobile;
+  }
+
+  .hero-slide[data-slide="0"].is-active .hero-layer-fg,
+  .hero-slide[data-slide="0"].is-leaving .hero-layer-fg {
+    animation-name: hero-plane-fg-mobile;
+  }
+
+  .hero-slide[data-slide="1"].is-active .hero-bg-wrap,
+  .hero-slide[data-slide="1"].is-leaving .hero-bg-wrap {
+    animation-name: hero-courier-bg-mobile;
+  }
+
+  .hero-slide[data-slide="1"].is-active .hero-layer-fg,
+  .hero-slide[data-slide="1"].is-leaving .hero-layer-fg {
+    animation-name: hero-courier-fg-mobile;
+  }
+
+  .hero-slide[data-slide="2"] .hero-bg-wrap {
+    transform-origin: center 35%;
+  }
+
+  .hero-slide[data-slide="2"].is-active .hero-bg-wrap,
+  .hero-slide[data-slide="2"].is-leaving .hero-bg-wrap {
+    animation-name: hero-van-bg-mobile;
   }
 
   .hero-content {
     max-width: 100%;
-    padding: 24px 18px;
+    padding: 14px 18px 20px;
   }
 
   .hero-titles {
-    min-height: 84px;
+    min-height: 58px;
+    margin-bottom: 14px;
   }
 
   .hero-title-item {
-    font-size: clamp(1.38rem, 5.6vw, 1.75rem);
+    font-size: clamp(1.24rem, 5vw, 1.56rem);
+  }
+
+  .hero-indicators {
+    margin-top: 14px;
   }
 
   .track-form {
@@ -4228,6 +4512,62 @@ button {
 
   .panel-user-name {
     display: none;
+  }
+
+  /* Bölüm başlığı & sarı efektli hızlı fiyat kısayolu (mobilde ortalı, düzenli) */
+  .section-header-split {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 16px;
+  }
+
+  .price-shortcut-pill {
+    width: 100%;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    text-align: center;
+    gap: 3px;
+    padding: 13px 18px;
+    border-radius: var(--radius-md);
+    line-height: 1.38;
+  }
+
+  .price-shortcut-pill > span,
+  .price-shortcut-pill > strong {
+    display: block;
+    width: 100%;
+    text-align: center;
+  }
+
+  .price-shortcut-pill::before {
+    width: 900px;
+    height: 900px;
+  }
+
+  /* AI ve Manuel gönderi aksiyon çubukları (mobilde taşmasız dikey dizilim) */
+  .ai-actions,
+  .manual-submit-bar {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .ai-actions .btn-primary,
+  .manual-submit-bar .btn-primary {
+    width: 100%;
+  }
+
+  .ai-sample-chips {
+    justify-content: center;
+  }
+
+  .ai-media-toolbar {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .ai-media-hint {
+    width: 100%;
   }
 }
 
@@ -4448,6 +4788,7 @@ button {
   body:not(.panel-body):not(.courier-body) #how-it-works .section-header,
   body:not(.panel-body):not(.courier-body) #how-it-works .ai-grid > :not(#shipping-label),
   .label-print-btn,
+  .label-analyzing-banner,
   .section-rail,
   .toast-container,
   .mobile-menu,
