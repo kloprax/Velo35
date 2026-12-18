@@ -1,0 +1,50 @@
+name: Deploy Velo35 Alpha to Azure App Service
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: azure-deploy-velo35-alpha
+  cancel-in-progress: false
+
+jobs:
+  build-and-deploy:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Restore, publish & package Release build
+        run: |
+          dotnet publish Velo35/Velo35.csproj -c Release -o ./publish
+          rm -f ./publish/appsettings.Development.json ./publish/velo35.db ./publish/velo35.db-shm ./publish/velo35.db-wal
+          (cd ./publish && zip -qr ../velo35-release.zip .)
+
+      - name: Log in to Azure (OIDC)
+        uses: azure/login@v2
+        with:
+          client-id: 8ff549f7-405e-4d59-a30c-86ef16a301ca
+          tenant-id: 949d3da7-f65a-45ad-af95-25977711f264
+          subscription-id: d8ee5637-9ee5-4720-ad3f-03a6a440445b
+
+      - name: Deploy to Azure App Service (velo35-alpha)
+        run: |
+          az webapp deploy \
+            --resource-group velo35-rg \
+            --name velo35-alpha \
+            --src-path ./velo35-release.zip \
+            --type zip \
+            --clean true
