@@ -1,4 +1,4 @@
-name: Deploy Velo35 Alpha to Azure App Service
+name: Deploy Velo35 Beta to Azure App Service
 
 on:
   push:
@@ -11,7 +11,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: azure-deploy-velo35-alpha
+  group: azure-deploy-velo35-beta
   cancel-in-progress: false
 
 jobs:
@@ -40,11 +40,11 @@ jobs:
           tenant-id: 949d3da7-f65a-45ad-af95-25977711f264
           subscription-id: d8ee5637-9ee5-4720-ad3f-03a6a440445b
 
-      - name: Deploy to Azure App Service (velo35-alpha)
+      - name: Deploy to Azure App Service (velo35-beta)
         run: |
           az webapp deploy \
             --resource-group velo35-rg \
-            --name velo35-alpha \
+            --name velo35-beta \
             --src-path ./velo35-release.zip \
             --type zip \
             --clean true

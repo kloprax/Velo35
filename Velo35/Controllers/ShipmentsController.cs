@@ -38,12 +38,18 @@ public class ShipmentsController : ControllerBase
     private readonly VeloDbContext _context;
     private readonly GeminiService _geminiService;
     private readonly LogisticsEngine _logisticsEngine;
+    private readonly IHostEnvironment _env;
 
-    public ShipmentsController(VeloDbContext context, GeminiService geminiService, LogisticsEngine logisticsEngine)
+    public ShipmentsController(
+        VeloDbContext context,
+        GeminiService geminiService,
+        LogisticsEngine logisticsEngine,
+        IHostEnvironment env)
     {
         _context = context;
         _geminiService = geminiService;
         _logisticsEngine = logisticsEngine;
+        _env = env;
     }
 
     // POST: api/shipments/ai/transcribe
@@ -70,7 +76,11 @@ public class ShipmentsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(502, new { message = "Ses kaydı metne çevrilemedi.", detail = ex.Message });
+            return StatusCode(502, new
+            {
+                message = "Ses kaydı metne çevrilemedi.",
+                detail = _env.IsDevelopment() ? ex.Message : null
+            });
         }
     }
 
@@ -85,6 +95,18 @@ public class ShipmentsController : ControllerBase
         if (readError != null)
             return BadRequest(new { message = readError });
 
+        // Katman 1 (Gemini öncesi): XSS / HTML / script enjeksiyonunu en baştan yakalayıp kesin engelle
+        if (InputSecurityGuard.TryDetectUnsafeInput(text, out _))
+        {
+            return UnprocessableEntity(new
+            {
+                code = "SECURITY_VIOLATION",
+                message = InputSecurityGuard.DefaultRejectionMessage,
+                missingFields = Array.Empty<object>(),
+                detected = new { }
+            });
+        }
+
         AiShipmentAnalysisResult analysis;
         try
         {
@@ -92,7 +114,11 @@ public class ShipmentsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(502, new { message = "AI analiz servisine ulaşılamadı.", detail = ex.Message });
+            return StatusCode(502, new
+            {
+                message = "AI analiz servisine ulaşılamadı.",
+                detail = _env.IsDevelopment() ? ex.Message : null
+            });
         }
 
         var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
@@ -138,6 +164,24 @@ public class ShipmentsController : ControllerBase
         var rawRecipientName = CleanExtractedText(analysis.RecipientName);
         var rawStreetAddress = CleanExtractedText(analysis.StreetAddress);
         var rawContent = CleanExtractedText(analysis.ContentDescription);
+
+        // Katman 2 (Görsel/ses OCR sonrası): AI tarafından çıkarılan alanlarda da XSS / HTML etiketi varsa engelle
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawSenderName) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawRecipientName) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawStreetAddress) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawContent) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.SenderPhone) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.RecipientPhone) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.TranscribedSummary))
+        {
+            return UnprocessableEntity(new
+            {
+                code = "SECURITY_VIOLATION",
+                message = InputSecurityGuard.DefaultRejectionMessage,
+                missingFields = Array.Empty<object>(),
+                detected = new { }
+            });
+        }
 
         var senderNameValid = IsValidPersonOrCompanyName(rawSenderName, out var senderNameReason)
             && !aiInvalidSet.Contains("senderName");
@@ -404,7 +448,11 @@ public class ShipmentsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(502, new { message = "AI analiz servisine ulaşılamadı.", detail = ex.Message });
+            return StatusCode(502, new
+            {
+                message = "AI analiz servisine ulaşılamadı.",
+                detail = _env.IsDevelopment() ? ex.Message : null
+            });
         }
 
         var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
@@ -823,6 +871,18 @@ public class ShipmentsController : ControllerBase
         if (!string.IsNullOrWhiteSpace(request.Website))
             return BadRequest(new { message = "Geçersiz form gönderimi tespit edildi." });
 
+        // Layer 1B: XSS / HTML / script enjeksiyonu denetimi (hiçbir alan veritabanına yazılmadan önce)
+        var manualSecurityErrors = CollectManualXssErrors(request);
+        if (manualSecurityErrors.Count > 0)
+        {
+            return UnprocessableEntity(new
+            {
+                code = "SECURITY_VIOLATION",
+                message = InputSecurityGuard.DefaultRejectionMessage,
+                fieldErrors = manualSecurityErrors
+            });
+        }
+
         // Layer 2: Minimum human fill duration check (client elapsed ms — immune to clock skew)
         if (request.FillDurationMs.HasValue && request.FillDurationMs.Value < MinManualFormFillMs)
             return StatusCode(StatusCodes.Status429TooManyRequests, new
@@ -1218,6 +1278,8 @@ public class ShipmentsController : ControllerBase
         var userId = ParseCurrentUserId();
         var trackingCode = shipment.TrackingCode;
         var rawReason = request?.Reason?.Trim();
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawReason))
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
         var hasCustomReason = !string.IsNullOrWhiteSpace(rawReason) &&
                               !string.Equals(rawReason, "Admin tarafından reddedildi", StringComparison.OrdinalIgnoreCase);
 
@@ -1295,6 +1357,19 @@ public class ShipmentsController : ControllerBase
         UpdateShipmentRequest request,
         CancellationToken ct)
     {
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.SenderName) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.SenderPhone) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.RecipientName) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.RecipientPhone) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.StreetAddress) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ContentDescription) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.AiOperationNote) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.AiCustomerWarning) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ApprovalNote))
+        {
+            return (false, InputSecurityGuard.DefaultRejectionMessage, null);
+        }
+
         if (string.IsNullOrWhiteSpace(request.SenderName) || string.IsNullOrWhiteSpace(request.RecipientName))
             return (false, "Gönderici ve alıcı ad soyad alanları zorunludur.", null);
 
@@ -1375,6 +1450,10 @@ public class ShipmentsController : ControllerBase
         CancellationToken ct)
     {
         var errors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var (fieldKey, fieldError) in CollectManualXssErrors(request))
+            errors[fieldKey] = fieldError;
+
         var airCargoCode = CleanAirCargoCode(request.AirCargoDestinationCode);
 
         District? district = null;
@@ -1470,6 +1549,41 @@ public class ShipmentsController : ControllerBase
 
     private int? ParseCurrentUserId() =>
         int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier), out var parsedUserId) ? parsedUserId : null;
+
+    private static Dictionary<string, string> CollectManualXssErrors(ManualShipmentRequest request)
+    {
+        var xssErrors = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.SenderName))
+            xssErrors["senderName"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.SenderPhone))
+            xssErrors["senderPhone"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.RecipientName))
+            xssErrors["recipientName"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.RecipientPhone))
+            xssErrors["recipientPhone"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.StreetAddress))
+            xssErrors["streetAddress"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ContentDescription))
+            xssErrors["contentDescription"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.CustomerNote))
+            xssErrors["customerNote"] = InputSecurityGuard.FieldRejectionHint;
+        return xssErrors;
+    }
+
+    private static string MaskPersonOrCompanyName(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return "—";
+
+        var words = Regex.Split(value.Trim(), @"\s+").Where(w => w.Length > 0);
+        return string.Join(" ", words.Select(word =>
+        {
+            if (word.Length <= 1) return "*";
+            if (word.Length == 2) return $"{word[0]}*";
+            var maskLen = Math.Min(word.Length - 1, 5);
+            return $"{word[0]}{new string('*', maskLen)}";
+        }));
+    }
 
     private static string NormalizeWhitespace(string value) =>
         Regex.Replace((value ?? string.Empty).Trim(), @"\s+", " ");
@@ -1587,8 +1701,9 @@ public class ShipmentsController : ControllerBase
         return stream.ToArray();
     }
 
-    // GET: api/shipments/track/VL-10482
+    // GET: api/shipments/track/VL-7K9M2P4X
     [HttpGet("track/{trackingCode}")]
+    [EnableRateLimiting("public-track")]
     public async Task<IActionResult> TrackShipment(string trackingCode, CancellationToken ct)
     {
         var normalizedCode = trackingCode.Trim().ToUpper();
@@ -1627,14 +1742,14 @@ public class ShipmentsController : ControllerBase
         return Ok(new
         {
             shipment.TrackingCode,
-            shipment.SenderName,
-            shipment.RecipientName,
+            SenderName = MaskPersonOrCompanyName(shipment.SenderName),
+            RecipientName = MaskPersonOrCompanyName(shipment.RecipientName),
             DistrictId = shipment.DistrictId,
             District = shipment.District.Name,
             Corridor = shipment.District.Corridor.ToString(),
             shipment.District.Latitude,
             shipment.District.Longitude,
-            shipment.ContentDescription,
+            ContentDescription = (string?)null, // KVKK & güvenlik: hassas paket içeriği halka açık takip ucunda ifşa edilmez
             PackageType = shipment.PackageType.ToString(),
             shipment.WeightKg,
             shipment.VolumetricWeight,
@@ -1743,6 +1858,9 @@ public class ShipmentsController : ControllerBase
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateStatusRequest request)
     {
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Description))
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
+
         var shipment = await _context.Shipments
             .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id);

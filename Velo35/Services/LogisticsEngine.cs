@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Velo35.Models;
 
 namespace Velo35.Services;
@@ -99,9 +100,20 @@ public class LogisticsEngine
 
     public static string GetPackageTypeLabel(PackageType packageType) => GetPackageLimits(packageType).Label;
 
-    public string GenerateTrackingCode() => $"VL-{Random.Shared.Next(10000, 99999)}";
+    // Karışıklığa yol açan 0/O/1/I karakterleri hariç 32'lik güvenli alfabe (32^8 ≈ 1.1 trilyon kombinasyon)
+    private const string TrackingCodeAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
 
-    public string GenerateDeliveryPin() => Random.Shared.Next(1000, 9999).ToString();
+    public string GenerateTrackingCode()
+    {
+        var chars = new char[8];
+        for (int i = 0; i < chars.Length; i++)
+        {
+            chars[i] = TrackingCodeAlphabet[RandomNumberGenerator.GetInt32(TrackingCodeAlphabet.Length)];
+        }
+        return $"VL-{new string(chars)}";
+    }
+
+    public string GenerateDeliveryPin() => RandomNumberGenerator.GetInt32(1000, 10000).ToString();
 
     public FeeBreakdown CalculateFeeBreakdown(
         District district,

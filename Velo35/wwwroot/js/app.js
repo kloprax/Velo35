@@ -165,11 +165,15 @@ function isCriticalCustomerWarning(data) {
   return /sigortasız|elektronik|laptop|bilgisayar|telefon|monitör|tablet|kırıl|cam|porselen|seramik|ilaç|aşı|medikal|soğuk zincir|bozulabilir|sıvı|hasar|sorumluluğu|ruhsat|silah|mevzuat|şube|6136|2521/i.test(data.aiCustomerWarning);
 }
 
-// HTML enjeksiyonunu (XSS) önlemek için metinleri güvenli hale getirir
+// HTML enjeksiyonunu (XSS) ve attribute kırılmalarını önlemek için 5 özel karakteri (&, <, >, ", ') güvenli hale getirir
 function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text ?? "";
-  return div.innerHTML;
+  if (text === null || text === undefined) return "";
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // Ekranın sağ altında şık bildirim (toast) kutusu gösterir
@@ -1345,7 +1349,17 @@ function initAiShipment() {
         showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
       }
     } catch (err) {
-      if (err?.status === 422 && err?.payload?.code === "PROHIBITED_CONTENT") {
+      if (err?.status === 422 && err?.payload?.code === "SECURITY_VIOLATION") {
+        showInlineNotice(
+          err.message || "Girdiğiniz bilgilerde HTML etiketi veya zararlı kod parçacığı (XSS/script) tespit edildiği için güvenlik politikamız gereği işlem engellendi.",
+          true,
+          {
+            eyebrow: "Güvenlik Filtresi · XSS / Kod Koruması",
+            desc: "Gönderi talebi veritabanına kaydedilmedi. HTML etiketi veya script ifadelerini temizleyip yalnızca düz metin olarak tekrar deneyebilirsin.",
+            showManualFallback: false
+          }
+        );
+      } else if (err?.status === 422 && err?.payload?.code === "PROHIBITED_CONTENT") {
         showInlineNotice(
           err.message || "Bu ürün Türk mevzuatı gereği taşınamadığı için kargo kaydı açılamamaktadır.",
           true,
@@ -2387,7 +2401,8 @@ function initComposerModeAndManualForm() {
     streetAddress: "man-address",
     contentDescription: "man-content",
     weightKg: "man-weight",
-    volumetricWeight: "man-desi"
+    volumetricWeight: "man-desi",
+    customerNote: "man-note"
   };
 
   function clearManualFieldErrors() {

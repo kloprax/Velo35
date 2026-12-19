@@ -217,11 +217,15 @@ function formatCurrency(amount) {
   })} ₺`;
 }
 
-// XSS güvenliği için metinleri HTML'den arındırır
+// XSS ve HTML attribute kırılmalarını önlemek için 5 özel karakteri (&, <, >, ", ') dönüştürür
 function escapeHtml(text) {
-  const div = document.createElement("div");
-  div.textContent = text ?? "";
-  return div.innerHTML;
+  if (text === null || text === undefined) return "";
+  return String(text)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 // Sağ altta bildirim (toast) kutusu gösterir
@@ -1469,7 +1473,7 @@ function renderCurrentMapView() {
         : [KONAK_HUB_COORDS, ...(route.stops || []).map((s) => [s.latitude, s.longitude])];
 
       const polyline = window.L.polyline(path, { color, weight: 4.5, opacity: 0.88 });
-      polyline.bindTooltip(`${route.dispatchCode} · ${formatCorridor(route.corridor)} (${route.vehiclePlate})`);
+      polyline.bindTooltip(`${escapeHtml(route.dispatchCode)} · ${escapeHtml(formatCorridor(route.corridor))} (${escapeHtml(route.vehiclePlate)})`);
       routeLayerGroup.addLayer(polyline);
       path.forEach((pt) => bounds.push(pt));
 

@@ -4,6 +4,7 @@ using Microsoft.EntityFrameworkCore;
 using Velo35.Data;
 using Velo35.DTOs;
 using Velo35.Models;
+using Velo35.Services;
 
 namespace Velo35.Controllers;
 
@@ -45,6 +46,12 @@ public class VehiclesController : ControllerBase
     [HttpPost]
     public async Task<IActionResult> CreateVehicle([FromBody] CreateVehicleRequest request)
     {
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.LicensePlate) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.MakeModel))
+        {
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
+        }
+
         var normalizedPlate = request.LicensePlate.Trim().ToUpper();
         if (await _context.Vehicles.AnyAsync(v => v.LicensePlate == normalizedPlate))
             return BadRequest(new { message = "Bu plaka zaten kayıtlı." });

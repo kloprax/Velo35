@@ -1,3 +1,4 @@
+using System.Security.Claims;
 using System.Text;
 using System.Threading.RateLimiting;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
@@ -9,12 +10,26 @@ using Microsoft.IdentityModel.Tokens;
 using Velo35.Data;
 using Velo35.Services;
 
+const string DefaultDevJwtFallbackKey = "Velo35_Izmir_Lojistik_Super_Gizli_Anahtar_2026!";
+
 var builder = WebApplication.CreateBuilder(args);
+
+var configuredJwtKey = builder.Configuration["Jwt:Key"];
+if (!builder.Environment.IsDevelopment())
+{
+    if (string.IsNullOrWhiteSpace(configuredJwtKey) ||
+        configuredJwtKey.Length < 32 ||
+        string.Equals(configuredJwtKey.Trim(), DefaultDevJwtFallbackKey, StringComparison.Ordinal))
+    {
+        throw new InvalidOperationException(
+            "Güvenlik hatası: Production ortamında en az 32 karakterli, varsayılandan farklı bir Jwt:Key ortam değişkeni tanımlanmalıdır.");
+    }
+}
 
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
-// Reverse proxy (Nginx / Cloudflare vb.) arkasında gerçek istemci IP'sini koru
+// Reverse proxy (Azure App Service / Nginx / Cloudflare) arkasında gerçek istemci IP'sini koru
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
@@ -38,6 +53,22 @@ builder.Services.AddRateLimiter(options =>
 
     static string GetClientIp(HttpContext http) =>
         http.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+
+    options.AddPolicy("auth-login", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 10,
+            Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("public-track", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 30,
+            Window = TimeSpan.FromMinutes(1),
+            QueueLimit = 0
+        }));
 
     options.AddPolicy("public-quote", http =>
         RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
@@ -72,13 +103,34 @@ builder.Services.AddRateLimiter(options =>
         }));
 });
 
+var configuredCorsOrigins = builder.Configuration
+    .GetSection("Cors:AllowedOrigins")
+    .Get<string[]>()?
+    .Where(o => !string.IsNullOrWhiteSpace(o))
+    .Select(o => o.Trim().TrimEnd('/'))
+    .Distinct(StringComparer.OrdinalIgnoreCase)
+    .ToArray();
+
+var productionAllowedOrigins = configuredCorsOrigins is { Length: > 0 }
+    ? configuredCorsOrigins
+    : new[] { "https://velo35-beta.azurewebsites.net" };
+
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("AllowFrontend", policy =>
     {
-        policy.AllowAnyOrigin()
-              .AllowAnyHeader()
-              .AllowAnyMethod();
+        if (builder.Environment.IsDevelopment())
+        {
+            policy.AllowAnyOrigin()
+                  .AllowAnyHeader()
+                  .AllowAnyMethod();
+        }
+        else
+        {
+            policy.WithOrigins(productionAllowedOrigins)
+                  .AllowAnyHeader()
+                  .AllowAnyMethod();
+        }
     });
 });
 
@@ -120,7 +172,34 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidIssuer = builder.Configuration["Jwt:Issuer"],
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(
-                Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
+                Encoding.UTF8.GetBytes(configuredJwtKey!))
+        };
+
+        // Silinen, pasife alınan veya rolü değişen personelin eski JWT token'ını anında geçersiz kıl
+        options.Events = new JwtBearerEvents
+        {
+            OnTokenValidated = async context =>
+            {
+                var idClaim = context.Principal?.FindFirstValue(ClaimTypes.NameIdentifier);
+                var roleClaim = context.Principal?.FindFirstValue(ClaimTypes.Role);
+                if (!int.TryParse(idClaim, out var userId))
+                {
+                    context.Fail("Geçersiz kullanıcı kimliği.");
+                    return;
+                }
+
+                var db = context.HttpContext.RequestServices.GetRequiredService<VeloDbContext>();
+                var activeUser = await db.Users
+                    .AsNoTracking()
+                    .Where(u => u.Id == userId && u.IsActive)
+                    .Select(u => new { u.Id, u.Role })
+                    .FirstOrDefaultAsync(context.HttpContext.RequestAborted);
+
+                if (activeUser == null || !string.Equals(activeUser.Role.ToString(), roleClaim, StringComparison.Ordinal))
+                {
+                    context.Fail("Oturum artık aktif değil.");
+                }
+            }
         };
     });
 
@@ -134,9 +213,51 @@ if (app.Environment.IsDevelopment())
 {
     app.MapOpenApi();
 }
+else
+{
+    // Production'da beklenmeyen hatalarda stack trace / iç detay sızdırmadan temiz JSON dön
+    app.UseExceptionHandler(errorApp =>
+    {
+        errorApp.Run(async context =>
+        {
+            context.Response.StatusCode = StatusCodes.Status500InternalServerError;
+            context.Response.ContentType = "application/json; charset=utf-8";
+            await context.Response.WriteAsJsonAsync(new
+            {
+                message = "İşlem sırasında beklenmeyen bir sunucu hatası oluştu. Lütfen kısa bir süre sonra tekrar deneyin."
+            });
+        });
+    });
+    app.UseHsts();
+}
 
 app.UseForwardedHeaders();
 app.UseHttpsRedirection();
+
+// Tüm HTML sayfaları ve API yanıtları için zorunlu tarayıcı güvenlik başlıkları (Strict CSP + Anti-Clickjacking)
+const string contentSecurityPolicy =
+    "default-src 'self'; " +
+    "script-src 'self' https://unpkg.com; " +
+    "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; " +
+    "font-src 'self' https://fonts.gstatic.com data:; " +
+    "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; " +
+    "media-src 'self' blob:; " +
+    "connect-src 'self' https://*.tile.openstreetmap.org; " +
+    "object-src 'none'; " +
+    "base-uri 'self'; " +
+    "form-action 'self'; " +
+    "frame-ancestors 'none'";
+
+app.Use(async (context, next) =>
+{
+    var headers = context.Response.Headers;
+    headers["Content-Security-Policy"] = contentSecurityPolicy;
+    headers["X-Content-Type-Options"] = "nosniff";
+    headers["X-Frame-Options"] = "DENY";
+    headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
+    headers["Permissions-Policy"] = "microphone=(self), geolocation=(), camera=(), payment=(), usb=()";
+    await next();
+});
 
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
@@ -157,6 +278,12 @@ app.UseRateLimiter();
 
 app.UseAuthentication();
 app.UseAuthorization();
+
+app.MapGet("/health", () => Results.Ok(new
+{
+    status = "ok",
+    timestampUtc = DateTime.UtcNow
+}));
 
 app.MapControllers();
 

@@ -17,11 +17,13 @@ public class ContactsController : ControllerBase
 
     private readonly VeloDbContext _context;
     private readonly GeminiService _geminiService;
+    private readonly IHostEnvironment _env;
 
-    public ContactsController(VeloDbContext context, GeminiService geminiService)
+    public ContactsController(VeloDbContext context, GeminiService geminiService, IHostEnvironment env)
     {
         _context = context;
         _geminiService = geminiService;
+        _env = env;
     }
 
     // POST: api/contacts
@@ -31,6 +33,17 @@ public class ContactsController : ControllerBase
     {
         if (string.IsNullOrWhiteSpace(request.FullNameOrCompany) || string.IsNullOrWhiteSpace(request.Email))
             return BadRequest(new { message = "Ad/Firma ve E-posta alanları zorunludur." });
+
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.FullNameOrCompany) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Email) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Message))
+        {
+            return BadRequest(new
+            {
+                code = "SECURITY_VIOLATION",
+                message = InputSecurityGuard.DefaultRejectionMessage
+            });
+        }
 
         var contactRequest = new ContactRequest
         {
@@ -167,7 +180,11 @@ public class ContactsController : ControllerBase
         }
         catch (Exception ex)
         {
-            return StatusCode(502, new { message = "Velo AI yeniden analiz sırasında yanıt veremedi.", detail = ex.Message });
+            return StatusCode(502, new
+            {
+                message = "Velo AI yeniden analiz sırasında yanıt veremedi.",
+                detail = _env.IsDevelopment() ? ex.Message : null
+            });
         }
 
         if (updatedCount == 0)
