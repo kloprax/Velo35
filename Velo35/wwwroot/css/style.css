@@ -4750,6 +4750,194 @@ button {
   }
 }
 
+/* Admin Paneli — AI Etiketli İletişim Talepleri Kartları */
+.contact-filter-pills {
+  margin-bottom: 14px;
+}
+
+.contact-filter-pills .filter-pill {
+  padding: 6px 12px;
+  font-size: 0.78rem;
+}
+
+.contact-cards-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.contact-empty-state {
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+  padding: 26px 20px;
+}
+
+.contact-request-card {
+  position: relative;
+  padding: 16px 18px 14px;
+  border-left: 3.5px solid var(--border-mid);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  transition: border-color 0.2s ease, opacity 0.2s ease;
+}
+
+.contact-request-card.is-read {
+  opacity: 0.86;
+}
+
+.contact-request-card.is-triage-genuine {
+  border-left-color: var(--success-text);
+}
+
+.contact-request-card.is-triage-urgent {
+  border-left-color: #D97706;
+}
+
+.contact-request-card.is-triage-spam {
+  border-left-color: #EA580C;
+}
+
+.contact-request-card.is-triage-troll {
+  border-left-color: var(--error-text);
+}
+
+.contact-request-card.is-triage-uncertain,
+.contact-request-card.is-triage-pending {
+  border-left-color: var(--border-strong);
+}
+
+.contact-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.contact-sender-meta {
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.contact-sender-name {
+  font-size: 0.94rem;
+  font-weight: 700;
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.contact-sender-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 3px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  word-break: break-all;
+}
+
+.contact-card-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.contact-card-message {
+  font-size: 0.87rem;
+  line-height: 1.55;
+  color: var(--text-body);
+  white-space: pre-line;
+  word-break: break-word;
+}
+
+.contact-card-foot {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--border-thin);
+}
+
+.contact-ai-reason {
+  font-size: 0.75rem;
+  line-height: 1.4;
+  color: var(--text-muted);
+  min-width: 0;
+}
+
+.contact-ai-tag {
+  margin-left: auto;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  font-size: 0.73rem;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: 1px solid var(--border-mid);
+  background: var(--bg-soft);
+  color: var(--text-body);
+}
+
+.contact-ai-tag-spark {
+  font-size: 0.72rem;
+  line-height: 1;
+}
+
+.contact-ai-tag.is-genuine {
+  background: var(--success-bg);
+  color: var(--success-text);
+  border-color: var(--success-border);
+}
+
+.contact-ai-tag.is-urgent {
+  background: var(--warn-bg);
+  color: var(--warn-text);
+  border-color: var(--warn-border);
+}
+
+.contact-ai-tag.is-spam {
+  background: rgba(234, 88, 12, 0.10);
+  color: #C2410C;
+  border-color: rgba(234, 88, 12, 0.30);
+}
+
+[data-theme="dark"] .contact-ai-tag.is-spam {
+  background: rgba(251, 146, 60, 0.14);
+  color: #FDBA74;
+  border-color: rgba(251, 146, 60, 0.34);
+}
+
+.contact-ai-tag.is-troll {
+  background: var(--error-bg);
+  color: var(--error-text);
+  border-color: var(--error-border);
+}
+
+.contact-ai-tag.is-pending {
+  border-style: dashed;
+  color: var(--text-muted);
+}
+
+@media (max-width: 560px) {
+  .contact-card-foot {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+  }
+
+  .contact-ai-tag {
+    align-self: flex-end;
+  }
+}
+
 /* --------------------------------------------------------------------------
    15. ETİKET YAZDIRMA STİLİ (@media print)
    Etiket dışındaki tüm bölümleri display:none ile akıştan çıkararak

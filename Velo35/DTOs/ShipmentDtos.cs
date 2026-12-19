@@ -26,6 +26,9 @@ public class AiShipmentAnalysisResult
     public string? AssistantReply { get; set; }          // Polite contextual Turkish request when required fields are missing
     public bool? IsSuspiciousOrFake { get; set; }        // True when public input appears to be gibberish, spam, or fabricated
     public List<string>? InvalidFields { get; set; }     // Field keys rejected as fake/unrealistic (senderName, senderPhone, recipientName, recipientPhone, district, streetAddress, contentDescription)
+    public bool? IsProhibitedContent { get; set; }       // True when content is strictly illegal/prohibited (full-auto weapons, explosives, ammunition, narcotics)
+    public string? ProhibitedReason { get; set; }        // Clear Turkish legal explanation when IsProhibitedContent is true
+    public bool? RequiresBranchApproval { get; set; }    // True when legal regulated item (e.g. licensed semi-auto firearm / shotgun) requires in-person branch & license check before PIN issuance
 }
 
 public record UpdateStatusRequest(

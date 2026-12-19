@@ -8,4 +8,9 @@ public class ContactRequest
     public string Message { get; set; } = string.Empty;
     public bool IsRead { get; set; } = false;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    // Velo AI iletişim talebi ön eleme (triage) alanları
+    public string? AiTriageLabel { get; set; }
+    public string? AiTriageReason { get; set; }
+    public DateTime? AiTriagedAt { get; set; }
 }

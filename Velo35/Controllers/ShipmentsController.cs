@@ -96,6 +96,36 @@ public class ShipmentsController : ControllerBase
         }
 
         var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+
+        // Yasaklı / mevzuat dışı içerikleri (tam otomatik silah, mühimmat, patlayıcı, uyuşturucu vb.) kayıt açmadan kesin reddet
+        if (analysis.IsProhibitedContent == true)
+        {
+            var prohibitedMessage = SanitizeAssistantReply(analysis.ProhibitedReason);
+            if (string.IsNullOrWhiteSpace(prohibitedMessage))
+                prohibitedMessage = SanitizeAssistantReply(analysis.AssistantReply);
+            if (string.IsNullOrWhiteSpace(prohibitedMessage))
+            {
+                prohibitedMessage = "Talep edilen ürün Türk mevzuatı (6136 sayılı Kanun ve tehlikeli/yasaklı madde düzenlemeleri) kapsamında taşınması kesinlikle yasak içerikler arasında yer aldığı için gönderi kaydı oluşturulamamaktadır.";
+            }
+
+            return UnprocessableEntity(new
+            {
+                code = "PROHIBITED_CONTENT",
+                message = prohibitedMessage,
+                missingFields = new object[]
+                {
+                    new
+                    {
+                        key = "contentDescription",
+                        label = "Ürün bilgisi",
+                        hint = "Mevzuat gereği taşınması yasaklı içerik",
+                        snippet = "ürün: "
+                    }
+                },
+                detected = new { }
+            });
+        }
+
         var aiInvalidSet = new HashSet<string>(
             (analysis.InvalidFields ?? new List<string>()).Where(k => !string.IsNullOrWhiteSpace(k)).Select(k => k.Trim()),
             StringComparer.OrdinalIgnoreCase);
@@ -542,21 +572,63 @@ public class ShipmentsController : ControllerBase
             isColdChain,
             airCargoCode);
 
+        var requiresBranchApproval = !isAdminTest && analysis.RequiresBranchApproval == true;
         var sourceParts = new List<string>();
         if (isAdminTest) sourceParts.Add("[Admin Test]");
+        if (requiresBranchApproval) sourceParts.Add("[Şube / Mevzuat Ön Kontrolü]");
         if (imageCount > 0) sourceParts.Add($"[{imageCount} görsel]");
         if (hasAudio) sourceParts.Add("[Ses kaydı]");
         if (!string.IsNullOrWhiteSpace(rawText)) sourceParts.Add(rawText);
         if (!string.IsNullOrWhiteSpace(analysis.TranscribedSummary)) sourceParts.Add($"AI Özeti: {analysis.TranscribedSummary.Trim()}");
 
+        string? customerWarning = string.IsNullOrWhiteSpace(analysis.AiCustomerWarning)
+            ? null
+            : analysis.AiCustomerWarning.Trim();
+
+        if (requiresBranchApproval)
+        {
+            const string defaultBranchWarning =
+                "6136 / 2521 sayılı mevzuat gereği ruhsata tabi silah gönderileri kapıdan kurye ile alınamamaktadır. Kimlik aslınız, geçerli taşıma/bulundurma ruhsatınız (veya yivsiz tüfek ruhsatnamesi / fatura / nakil belgesi aslı) ile birlikte silahı boş ve mühimmatsız olarak yalnızca Velo35 şubesine fiziki kontrol için teslim etmenizi rica ederiz. Ön kayıt takip kodunuz oluşturulmuştur; teslimat PIN kodunuz şubeye fiziki teslim ve belge doğrulaması tamamlandıktan sonra verilecektir.";
+
+            if (string.IsNullOrWhiteSpace(customerWarning))
+            {
+                customerWarning = defaultBranchWarning;
+            }
+            else if (!customerWarning.Contains("PIN", StringComparison.OrdinalIgnoreCase))
+            {
+                customerWarning = $"{customerWarning} Teslimat PIN kodunuz şubeye fiziki teslim ve belge kontrolü tamamlandıktan sonra verilecektir.";
+            }
+        }
+
         var operationNote = string.IsNullOrWhiteSpace(analysis.AiOperationNote)
             ? (isAdminTest ? "Admin test modu ile oluşturuldu." : null)
             : analysis.AiOperationNote.Trim();
 
+        if (requiresBranchApproval)
+        {
+            const string defaultBranchOpNote =
+                "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu fiziki olarak doğrulayıp ardından talebi onaylayın; teslimat PIN kodu onay anında üretilir.";
+            if (string.IsNullOrWhiteSpace(operationNote))
+                operationNote = defaultBranchOpNote;
+            else if (!operationNote.Contains("6136", StringComparison.OrdinalIgnoreCase) && !operationNote.Contains("ŞUBE", StringComparison.OrdinalIgnoreCase))
+                operationNote = $"{defaultBranchOpNote} Not: {operationNote}";
+        }
+
+        var initialStatus = requiresBranchApproval ? ShipmentStatus.PendingApproval : ShipmentStatus.Received;
+        var deliveryPin = requiresBranchApproval
+            ? "----"
+            : (saveToDatabase ? _logisticsEngine.GenerateDeliveryPin() : "0000");
+
+        var initialEventDescription = requiresBranchApproval
+            ? "Mevzuat ve ruhsat ön kontrolü için ön kayıt oluşturuldu. Gönderi yalnızca kimlik ve ruhsat belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilir; teslimat PIN kodu şube tesliminde üretilecektir."
+            : (airCargoCode == null
+                ? $"Kargo kaydı oluşturuldu. Konak aktarma merkezi kabulü bekleniyor ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
+                : $"Şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).");
+
         var shipment = new ShipmentOrder
         {
             TrackingCode = trackingCode,
-            DeliveryPin = saveToDatabase ? _logisticsEngine.GenerateDeliveryPin() : "0000",
+            DeliveryPin = deliveryPin,
             SenderName = senderName,
             SenderPhone = senderPhone,
             RecipientName = recipientName,
@@ -571,21 +643,19 @@ public class ShipmentsController : ControllerBase
             IsColdChain = isColdChain,
             AirCargoDestinationCode = airCargoCode,
             Fee = fee,
-            Status = ShipmentStatus.Received,
+            Status = initialStatus,
             EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, isExpress),
             RawAiInput = string.Join(" ", sourceParts),
-            AiCustomerWarning = string.IsNullOrWhiteSpace(analysis.AiCustomerWarning) ? null : analysis.AiCustomerWarning.Trim(),
+            AiCustomerWarning = customerWarning,
             AiOperationNote = operationNote,
-            SubmissionSource = isAdminTest ? "AdminTest" : "AI",
+            SubmissionSource = isAdminTest ? "AdminTest" : (requiresBranchApproval ? "AiBranchApproval" : "AI"),
             DistrictId = district.Id,
             Events = new List<ShipmentEvent>
             {
                 new()
                 {
-                    Status = ShipmentStatus.Received,
-                    Description = airCargoCode == null
-                        ? $"Kargo kaydı oluşturuldu. Konak aktarma merkezi kabulü bekleniyor ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
-                        : $"Şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)})."
+                    Status = initialStatus,
+                    Description = initialEventDescription
                 }
             }
         };
@@ -600,7 +670,9 @@ public class ShipmentsController : ControllerBase
         {
             shipment.Id,
             shipment.TrackingCode,
-            shipment.DeliveryPin,
+            DeliveryPin = requiresBranchApproval ? null : shipment.DeliveryPin,
+            RequiresBranchApproval = requiresBranchApproval,
+            RequiresAdminApproval = requiresBranchApproval,
             shipment.SenderName,
             shipment.SenderPhone,
             shipment.RecipientName,
@@ -1085,12 +1157,21 @@ public class ShipmentsController : ControllerBase
         }
 
         var userId = ParseCurrentUserId();
+        var generatedPinOnApproval = false;
+        if (string.IsNullOrWhiteSpace(shipment.DeliveryPin) || shipment.DeliveryPin == "----")
+        {
+            shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
+            generatedPinOnApproval = true;
+        }
+
         shipment.Status = ShipmentStatus.Received;
         shipment.ApprovedAt = DateTime.UtcNow;
         shipment.ApprovedByUserId = userId;
 
         var approvalDescription = string.IsNullOrWhiteSpace(request?.ApprovalNote)
-            ? $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
+            ? (generatedPinOnApproval
+                ? $"Şube fiziki ve mevzuat kontrolü tamamlandı, teslimat PIN kodu üretildi ve gönderi kabul edildi ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
+                : $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru).")
             : $"Operasyon ekibi tarafından onaylandı: {request!.ApprovalNote!.Trim()}";
 
         _context.ShipmentEvents.Add(new ShipmentEvent
@@ -1105,9 +1186,13 @@ public class ShipmentsController : ControllerBase
 
         return Ok(new
         {
-            message = $"{shipment.TrackingCode} onaylandı ve Konak hub kabulüne alındı.",
+            message = generatedPinOnApproval
+                ? $"{shipment.TrackingCode} şube onayı tamamlandı ve kabul edildi. Yeni teslimat PIN kodu: {shipment.DeliveryPin}"
+                : $"{shipment.TrackingCode} onaylandı ve Konak hub kabulüne alındı.",
             shipment.Id,
             shipment.TrackingCode,
+            shipment.DeliveryPin,
+            GeneratedPinOnApproval = generatedPinOnApproval,
             District = targetDistrict.Name,
             Corridor = targetDistrict.Corridor.ToString(),
             shipment.Fee,
@@ -2284,7 +2369,7 @@ public class ShipmentsController : ControllerBase
         }
 
         // Fall back to deterministic Turkish message if internal schema jargon still leaked
-        if (Regex.IsMatch(text, @"\b(invalidFields|isSuspiciousOrFake|assistantReply|transcribedSummary|aiOperationNote|aiCustomerWarning|json|null)\b", RegexOptions.IgnoreCase))
+        if (Regex.IsMatch(text, @"\b(invalidFields|isSuspiciousOrFake|isProhibitedContent|prohibitedReason|requiresBranchApproval|assistantReply|transcribedSummary|aiOperationNote|aiCustomerWarning|json|null)\b", RegexOptions.IgnoreCase))
             return string.Empty;
 
         return text.Trim();

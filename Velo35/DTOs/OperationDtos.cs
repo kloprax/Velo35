@@ -22,3 +22,16 @@ public record CreateContactRequest(
     string Email,
     string Message
 );
+
+public record ContactTriageInput(
+    int Id,
+    string FullNameOrCompany,
+    string Email,
+    string Message
+);
+
+public record ContactTriageResult(
+    int Id,
+    string Label,
+    string Reason
+);

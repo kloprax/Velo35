@@ -107,6 +107,13 @@ public static class DbInitializer
                 ["ApprovedAt"] = "TEXT NULL",
                 ["ApprovedByUserId"] = "INTEGER NULL"
             });
+
+            EnsureColumns(connection, "IletisimTalepleri", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["AiTriageLabel"] = "TEXT NULL",
+                ["AiTriageReason"] = "TEXT NULL",
+                ["AiTriagedAt"] = "TEXT NULL"
+            });
         }
         finally
         {

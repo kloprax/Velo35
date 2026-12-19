@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261218c">
+  <link rel="stylesheet" href="css/style.css?v=20261219a">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -418,25 +418,21 @@
           <div class="admin-split">
             <!-- Sol: Gelen İletişim Talepleri -->
             <div>
-              <div class="panel-toolbar">
+              <div class="panel-toolbar" style="margin-bottom:12px;">
                 <h2 style="font-size:1.1rem;">İletişim Talepleri</h2>
-                <button type="button" class="btn btn-secondary btn-sm" id="refresh-contacts-btn">Yenile</button>
+                <div class="toolbar-group">
+                  <button type="button" class="btn btn-secondary btn-sm" id="retriage-contacts-btn" title="Mevcut talepleri güncel Velo AI kurallarıyla yeniden etiketle">AI Yeniden Analiz</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="refresh-contacts-btn">Yenile</button>
+                </div>
               </div>
-              <div class="table-responsive">
-                <table class="data-table" style="min-width:460px;">
-                  <thead>
-                    <tr>
-                      <th>Gönderen</th>
-                      <th>Mesaj</th>
-                      <th>Durum</th>
-                    </tr>
-                  </thead>
-                  <tbody id="contacts-tbody">
-                    <tr>
-                      <td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Talepler yükleniyor...</td>
-                    </tr>
-                  </tbody>
-                </table>
+              <div class="filter-pills contact-filter-pills" id="contact-triage-filters" role="group" aria-label="İletişim talebi filtresi">
+                <button type="button" class="filter-pill is-active" data-contact-filter="all">Tümü</button>
+                <button type="button" class="filter-pill" data-contact-filter="genuine">Gerçek</button>
+                <button type="button" class="filter-pill" data-contact-filter="junk">Troll / Spam</button>
+                <button type="button" class="filter-pill" data-contact-filter="unread">Okunmamış</button>
+              </div>
+              <div class="contact-cards-list" id="contacts-list" aria-live="polite">
+                <div class="card contact-empty-state">Talepler analiz ediliyor...</div>
               </div>
             </div>
 
@@ -864,6 +860,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261218c" defer></script>
+  <script src="js/panel.js?v=20261219b" defer></script>
 </body>
 </html>

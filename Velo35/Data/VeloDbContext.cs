@@ -258,6 +258,9 @@ public class VeloDbContext : DbContext
             entity.Property(c => c.Message).HasColumnName("Mesaj");
             entity.Property(c => c.IsRead).HasColumnName("OkunduMu");
             entity.Property(c => c.CreatedAt).HasColumnName("OlusturmaTarihi");
+            entity.Property(c => c.AiTriageLabel).HasColumnName("AiTriageLabel");
+            entity.Property(c => c.AiTriageReason).HasColumnName("AiTriageReason");
+            entity.Property(c => c.AiTriagedAt).HasColumnName("AiTriagedAt");
         });
 
         // SQLite tarihleri timezone bilgisi olmadan sakladığı için okurken UTC Kind ata

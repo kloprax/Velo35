@@ -161,8 +161,8 @@ function formatCurrency(amount) {
 // Müşteri uyarısının yüksek önemde olup olmadığını belirler (önemliyse sakin sarı yanıp sönme uygulanır)
 function isCriticalCustomerWarning(data) {
   if (!data || !data.aiCustomerWarning) return false;
-  if (data.isFragile || data.isColdChain) return true;
-  return /sigortasız|elektronik|laptop|bilgisayar|telefon|monitör|tablet|kırıl|cam|porselen|seramik|ilaç|aşı|medikal|soğuk zincir|bozulabilir|sıvı|hasar|sorumluluğu/i.test(data.aiCustomerWarning);
+  if (data.isFragile || data.isColdChain || data.requiresBranchApproval || data.submissionSource === "AiBranchApproval") return true;
+  return /sigortasız|elektronik|laptop|bilgisayar|telefon|monitör|tablet|kırıl|cam|porselen|seramik|ilaç|aşı|medikal|soğuk zincir|bozulabilir|sıvı|hasar|sorumluluğu|ruhsat|silah|mevzuat|şube|6136|2521/i.test(data.aiCustomerWarning);
 }
 
 // HTML enjeksiyonunu (XSS) önlemek için metinleri güvenli hale getirir
@@ -542,7 +542,21 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
     }
 
     const pendingNotice = document.getElementById("tr-pending-notice");
-    pendingNotice?.classList.toggle("hidden", shipment.status !== "PendingApproval");
+    const pendingBadgeEl = document.getElementById("tr-pending-badge");
+    const pendingTextEl = document.getElementById("tr-pending-text");
+    const isPendingApproval = shipment.status === "PendingApproval";
+    pendingNotice?.classList.toggle("hidden", !isPendingApproval);
+    if (isPendingApproval) {
+      const isBranchCheck = shipment.submissionSource === "AiBranchApproval";
+      if (pendingBadgeEl) {
+        pendingBadgeEl.textContent = isBranchCheck ? "Şube / Mevzuat Kontrolü" : "Operasyon Onayı Bekliyor";
+      }
+      if (pendingTextEl) {
+        pendingTextEl.textContent = isBranchCheck
+          ? "Ön kayıt takip kodunuz oluşturulmuştur. Bu gönderi yalnızca gerekli ruhsat/kimlik belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilebilir. Teslimat PIN kodunuz şubeye teslim ve onay tamamlandıktan sonra oluşturulup tarafınıza verilecektir."
+          : "Ön gönderi talebiniz alındı. Operasyon ekibimiz adres ve paket bilgilerini teyit ettikten sonra gönderiniz merkez şube kabulüne ve dağıtım sırasına alınacaktır.";
+      }
+    }
 
     const rejectedNotice = document.getElementById("tr-rejected-notice");
     const rejectedTextEl = document.getElementById("tr-rejected-text");
@@ -846,22 +860,27 @@ function initAiShipment() {
     missingCard.setAttribute("aria-hidden", "true");
   }
 
-  function showInlineNotice(message, isError = false) {
+  function showInlineNotice(message, isError = false, options = {}) {
     if (!missingCard || !missingChips) return;
+    const {
+      eyebrow = isError ? "Bağlantı / Analiz Uyarısı" : "Velo AI Asistan",
+      desc = isError
+        ? "Girdiğin metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya aşağıdaki manuel gönderi formuyla devam edebilirsin."
+        : "",
+      showManualFallback = isError
+    } = options;
     clearLabelMissingState(false);
     missingCard.classList.toggle("is-error", isError);
-    if (missingEyebrow) missingEyebrow.textContent = isError ? "Bağlantı / Analiz Uyarısı" : "Velo AI Asistan";
+    if (missingEyebrow) missingEyebrow.textContent = eyebrow;
     if (missingTitle) missingTitle.textContent = message;
     if (missingDesc) {
-      missingDesc.textContent = isError
-        ? "Girdiğin metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya aşağıdaki manuel gönderi formuyla devam edebilirsin."
-        : "";
-      missingDesc.classList.toggle("hidden", !isError);
+      missingDesc.textContent = desc;
+      missingDesc.classList.toggle("hidden", !desc);
     }
     missingChips.innerHTML = "";
     missingChips.classList.add("hidden");
     missingDetected?.classList.add("hidden");
-    fallbackManualRow?.classList.toggle("hidden", !isError);
+    fallbackManualRow?.classList.toggle("hidden", !showManualFallback);
     missingCard.classList.add("is-open");
     missingCard.setAttribute("aria-hidden", "false");
     if (isError && isStackedLabelLayout()) {
@@ -1317,9 +1336,26 @@ function initAiShipment() {
       saveRecentShipment(result);
       renderRecentShipments();
 
-      showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
+      if (result.requiresBranchApproval || result.submissionSource === "AiBranchApproval") {
+        showToast(
+          `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; PIN kodunuz şube tesliminden sonra verilecektir.`,
+          "success"
+        );
+      } else {
+        showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
+      }
     } catch (err) {
-      if (err?.status === 422 && err?.payload?.code === "MISSING_REQUIRED_FIELDS") {
+      if (err?.status === 422 && err?.payload?.code === "PROHIBITED_CONTENT") {
+        showInlineNotice(
+          err.message || "Bu ürün Türk mevzuatı gereği taşınamadığı için kargo kaydı açılamamaktadır.",
+          true,
+          {
+            eyebrow: "Mevzuat / Yasaklı İçerik",
+            desc: "Yasa dışı, tam otomatik ateşli silahlar, mühimmat, patlayıcı veya yasaklı maddeler taşınamamaktadır.",
+            showManualFallback: false
+          }
+        );
+      } else if (err?.status === 422 && err?.payload?.code === "MISSING_REQUIRED_FIELDS") {
         showMissingCard(err.payload, true, true);
       } else {
         showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true);
@@ -1527,8 +1563,11 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 
 // POST /api/shipments/ai veya /api/shipments/manual yanıtıyla sağdaki termal etiketi günceller
 function updateShippingLabel(data) {
+  const isBranchApproval = Boolean(data.requiresBranchApproval) || data.submissionSource === "AiBranchApproval";
   document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
-  document.getElementById("lbl-pin").textContent = data.deliveryPin || "----";
+  document.getElementById("lbl-pin").textContent = isBranchApproval
+    ? "ŞUBE SONRASI"
+    : (data.deliveryPin || "----");
   document.getElementById("lbl-sender").textContent = data.senderName || "—";
   document.getElementById("lbl-sender-phone").textContent = data.senderPhone || "—";
   document.getElementById("lbl-receiver").textContent = data.recipientName || "—";
@@ -1544,7 +1583,10 @@ function updateShippingLabel(data) {
 
   const pendingBanner = document.getElementById("lbl-pending-banner");
   if (pendingBanner) {
-    const isPending = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval);
+    const isPending = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval) || isBranchApproval;
+    pendingBanner.textContent = isBranchApproval
+      ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE TESLİMİ SONRASI VERİLİR"
+      : "ÖN KAYIT ALINDI · OPERASYON TEYİDİNDEN SONRA AKTİF OLUR";
     pendingBanner.classList.toggle("hidden", !isPending);
   }
 

@@ -97,6 +97,7 @@ function formatSubmissionSource(source) {
     ManualPublic: "Manuel Talep",
     ManualRejected: "Reddedildi (48s)",
     ManualAdmin: "Panel Manuel",
+    AiBranchApproval: "Şube / Mevzuat Onayı",
     AdminTest: "Admin Test",
     AI: "Velo AI"
   };
@@ -407,8 +408,13 @@ function handleUnauthorized() {
   document.getElementById("tab-admin")?.classList.add("hidden");
   document.getElementById("tab-ai-test")?.classList.add("hidden");
 
-  const contactsTbody = document.getElementById("contacts-tbody");
-  if (contactsTbody) contactsTbody.innerHTML = "";
+  allContactRequests = [];
+  activeContactFilter = "all";
+  document.querySelectorAll("#contact-triage-filters [data-contact-filter]").forEach((pill) => {
+    pill.classList.toggle("is-active", pill.getAttribute("data-contact-filter") === "all");
+  });
+  const contactsList = document.getElementById("contacts-list");
+  if (contactsList) contactsList.innerHTML = "";
   const staffTbody = document.getElementById("staff-tbody");
   if (staffTbody) staffTbody.innerHTML = "";
   const adminJsonBox = document.getElementById("admin-ai-json-box");
@@ -884,10 +890,14 @@ async function loadShipments() {
           </div>
         `;
 
+      const pinDisplayText = shipment.submissionSource === "AiBranchApproval" && (!shipment.deliveryPin || shipment.deliveryPin === "----")
+        ? "Şube onayında üretilir"
+        : (shipment.deliveryPin || "----");
+
       tr.innerHTML = `
         <td>
           <div class="mono" style="font-weight:600;">${escapeHtml(shipment.trackingCode)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">PIN: ${escapeHtml(shipment.deliveryPin || "----")}</div>
+          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">PIN: ${escapeHtml(pinDisplayText)}</div>
           <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:4px;">
             <span class="badge ${statusBadgeClass(shipment.status)}">${escapeHtml(formatStatus(shipment.status))}</span>
             ${sourceLabel ? `<span class="badge mono">${escapeHtml(sourceLabel)}</span>` : ""}
@@ -2195,12 +2205,70 @@ function validateStaffFields({ fullName, email, password }) {
   return errors;
 }
 
+let allContactRequests = [];
+let activeContactFilter = "all";
+
+function getContactTriageMeta(label) {
+  const key = String(label || "").trim().toLowerCase();
+  if (key === "genuine") {
+    return { text: "Gerçek", tagClass: "is-genuine", cardClass: "is-triage-genuine" };
+  }
+  if (key === "urgent") {
+    return { text: "Acil", tagClass: "is-urgent", cardClass: "is-triage-urgent" };
+  }
+  if (key === "spam") {
+    return { text: "Spam", tagClass: "is-spam", cardClass: "is-triage-spam" };
+  }
+  if (key === "troll") {
+    return { text: "Troll", tagClass: "is-troll", cardClass: "is-triage-troll" };
+  }
+  if (key === "uncertain") {
+    return { text: "Belirsiz", tagClass: "is-uncertain", cardClass: "is-triage-uncertain" };
+  }
+  return { text: "İnceleniyor", tagClass: "is-pending", cardClass: "is-triage-pending" };
+}
+
 function initAdminControls() {
   const refreshContactsBtn = document.getElementById("refresh-contacts-btn");
+  const retriageContactsBtn = document.getElementById("retriage-contacts-btn");
+  const contactFiltersWrap = document.getElementById("contact-triage-filters");
   const staffForm = document.getElementById("add-staff-form");
   const staffBtn = document.getElementById("add-staff-btn");
 
   if (refreshContactsBtn) refreshContactsBtn.addEventListener("click", loadContactRequests);
+  if (retriageContactsBtn) {
+    retriageContactsBtn.addEventListener("click", async () => {
+      retriageContactsBtn.disabled = true;
+      const originalText = retriageContactsBtn.textContent;
+      retriageContactsBtn.textContent = "Analiz ediliyor...";
+      try {
+        const res = await authFetch("/api/contacts/retriage", { method: "POST" });
+        if (Array.isArray(res?.requests)) {
+          allContactRequests = res.requests;
+          renderContactRequests();
+        } else {
+          await loadContactRequests();
+        }
+        showToast(res?.message || "İletişim talepleri yeniden analiz edildi.", "success");
+      } catch (err) {
+        showToast(err.message || "Yeniden analiz yapılamadı.", "error");
+      } finally {
+        retriageContactsBtn.disabled = false;
+        retriageContactsBtn.textContent = originalText;
+      }
+    });
+  }
+  if (contactFiltersWrap) {
+    contactFiltersWrap.addEventListener("click", (e) => {
+      const btn = e.target.closest("[data-contact-filter]");
+      if (!btn) return;
+      activeContactFilter = btn.getAttribute("data-contact-filter") || "all";
+      contactFiltersWrap.querySelectorAll("[data-contact-filter]").forEach((pill) => {
+        pill.classList.toggle("is-active", pill === btn);
+      });
+      renderContactRequests();
+    });
+  }
   if (!staffForm) return;
 
   const fieldMap = {
@@ -2284,58 +2352,120 @@ function initAdminControls() {
   });
 }
 
-// GET /api/contacts
+// GET /api/contacts (panelde göstermeden önce AI sınıflandırması tamamlanmış talepleri çeker)
 async function loadContactRequests() {
-  const tbody = document.getElementById("contacts-tbody");
-  if (!tbody) return;
+  const listEl = document.getElementById("contacts-list");
+  if (!listEl) return;
+
+  listEl.innerHTML = `<div class="card contact-empty-state">Talepler Velo AI ile inceleniyor...</div>`;
 
   try {
     const requests = await authFetch("/api/contacts");
+    allContactRequests = Array.isArray(requests) ? requests : [];
+    renderContactRequests();
+  } catch (err) {
+    listEl.innerHTML = `<div class="card contact-empty-state" style="color:var(--error-text);">${escapeHtml(err.message)}</div>`;
+  }
+}
 
-    if (!Array.isArray(requests) || requests.length === 0) {
-      tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--text-muted); padding:24px;">Gelen iletişim talebi bulunmuyor.</td></tr>`;
-      return;
-    }
+function renderContactRequests() {
+  const listEl = document.getElementById("contacts-list");
+  if (!listEl) return;
 
-    tbody.innerHTML = "";
-    requests.forEach((request) => {
-      const tr = document.createElement("tr");
-      tr.innerHTML = `
-        <td>
-          <div style="font-weight:600;">${escapeHtml(request.fullNameOrCompany)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(request.email)}</div>
-          <div class="mono" style="font-size:0.74rem; color:var(--text-muted); margin-top:3px;">${escapeHtml(formatDate(request.createdAt))}</div>
-        </td>
-        <td style="font-size:0.84rem; color:var(--text-body);">${escapeHtml(request.message)}</td>
-        <td>
+  if (allContactRequests.length === 0) {
+    listEl.innerHTML = `<div class="card contact-empty-state">Gelen iletişim talebi bulunmuyor.</div>`;
+    return;
+  }
+
+  const filtered = allContactRequests.filter((request) => {
+    const label = String(request.aiTriageLabel || "").toLowerCase();
+    if (activeContactFilter === "genuine") return label === "genuine" || label === "urgent";
+    if (activeContactFilter === "junk") return label === "troll" || label === "spam";
+    if (activeContactFilter === "unread") return !request.isRead;
+    return true;
+  });
+
+  if (filtered.length === 0) {
+    listEl.innerHTML = `<div class="card contact-empty-state">Bu filtreye uyan iletişim talebi bulunmuyor.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  filtered.forEach((request) => {
+    const triage = getContactTriageMeta(request.aiTriageLabel);
+    const reasonText = (request.aiTriageReason || "").trim();
+    const card = document.createElement("article");
+    card.className = `card contact-request-card ${triage.cardClass}${request.isRead ? " is-read" : ""}`;
+
+    card.innerHTML = `
+      <div class="contact-card-head">
+        <div class="contact-sender-meta">
+          <div class="contact-sender-name">${escapeHtml(request.fullNameOrCompany)}</div>
+          <div class="contact-sender-sub mono">
+            <span>${escapeHtml(request.email)}</span>
+            <span aria-hidden="true">·</span>
+            <span>${escapeHtml(formatDate(request.createdAt))}</span>
+          </div>
+        </div>
+        <div class="contact-card-actions">
           ${request.isRead
             ? `<span class="badge badge-success">Okundu</span>`
             : `<button type="button" class="btn btn-primary btn-sm mark-read-btn">Okundu İşaretle</button>`
           }
-        </td>
-      `;
+          <button type="button" class="btn btn-danger-ghost btn-sm delete-contact-btn" title="Talebi sil">Sil</button>
+        </div>
+      </div>
 
-      // PATCH /api/contacts/{id}/read
-      const readBtn = tr.querySelector(".mark-read-btn");
-      if (readBtn) {
-        readBtn.addEventListener("click", async () => {
-          readBtn.disabled = true;
-          try {
-            const res = await authFetch(`/api/contacts/${request.id}/read`, { method: "PATCH" });
-            showToast(res.message || "Okundu olarak işaretlendi.", "success");
-            loadContactRequests();
-          } catch (err) {
-            showToast(err.message, "error");
-            readBtn.disabled = false;
-          }
-        });
-      }
+      <p class="contact-card-message">${escapeHtml(request.message || "—")}</p>
 
-      tbody.appendChild(tr);
-    });
-  } catch (err) {
-    tbody.innerHTML = `<tr><td colspan="3" style="text-align:center; color:var(--error-text); padding:24px;">${escapeHtml(err.message)}</td></tr>`;
-  }
+      <div class="contact-card-foot">
+        <span class="contact-ai-reason">${reasonText ? `Velo AI: ${escapeHtml(reasonText)}` : ""}</span>
+        <span class="contact-ai-tag mono ${triage.tagClass}" title="${escapeHtml(reasonText || `Velo AI sınıflandırması: ${triage.text}`)}">
+          <span class="contact-ai-tag-spark" aria-hidden="true">✦</span>
+          <span>${escapeHtml(triage.text)}</span>
+        </span>
+      </div>
+    `;
+
+    // PATCH /api/contacts/{id}/read
+    const readBtn = card.querySelector(".mark-read-btn");
+    if (readBtn) {
+      readBtn.addEventListener("click", async () => {
+        readBtn.disabled = true;
+        try {
+          const res = await authFetch(`/api/contacts/${request.id}/read`, { method: "PATCH" });
+          request.isRead = true;
+          showToast(res.message || "Okundu olarak işaretlendi.", "success");
+          renderContactRequests();
+        } catch (err) {
+          showToast(err.message, "error");
+          readBtn.disabled = false;
+        }
+      });
+    }
+
+    // DELETE /api/contacts/{id}
+    const deleteBtn = card.querySelector(".delete-contact-btn");
+    if (deleteBtn) {
+      deleteBtn.addEventListener("click", async () => {
+        if (!window.confirm(`"${request.fullNameOrCompany}" iletişim talebini silmek istediğine emin misin?`)) {
+          return;
+        }
+        deleteBtn.disabled = true;
+        try {
+          const res = await authFetch(`/api/contacts/${request.id}`, { method: "DELETE" });
+          allContactRequests = allContactRequests.filter((item) => item.id !== request.id);
+          showToast(res.message || "İletişim talebi silindi.", "success");
+          renderContactRequests();
+        } catch (err) {
+          showToast(err.message, "error");
+          deleteBtn.disabled = false;
+        }
+      });
+    }
+
+    listEl.appendChild(card);
+  });
 }
 
 // GET /api/auth/staff
