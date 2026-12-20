@@ -29,11 +29,11 @@ if (!builder.Environment.IsDevelopment())
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
-// Reverse proxy (Azure App Service / Nginx / Cloudflare) arkasında gerçek istemci IP'sini koru
+// Reverse proxy (Azure App Service / Nginx) arkasında gerçek istemci IP'sini koru (ForwardLimit = 1 ile X-Forwarded-For sahteciliğini engelle)
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.ForwardLimit = 2;
+    options.ForwardLimit = 1;
     options.KnownIPNetworks.Clear();
     options.KnownProxies.Clear();
 });
@@ -101,6 +101,18 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(5),
             QueueLimit = 0
         }));
+
+    options.AddPolicy("shipment-status-pin", http =>
+    {
+        var userKey = http.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "anon";
+        var partitionKey = $"{userKey}:{GetClientIp(http)}";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 20,
+            Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0
+        });
+    });
 });
 
 var configuredCorsOrigins = builder.Configuration

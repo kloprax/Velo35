@@ -854,7 +854,10 @@ async function loadShipments() {
     shipments.forEach((shipment) => {
       const tr = document.createElement("tr");
       const isPendingApproval = shipment.status === "PendingApproval";
-      const isEditable = isAdmin && shipment.status !== "Delivered" && shipment.status !== "Cancelled";
+      const isEditable = isAdmin &&
+        shipment.status !== "Delivered" &&
+        shipment.status !== "Cancelled" &&
+        shipment.status !== "OutForDelivery";
 
       if (isPendingApproval) tr.classList.add("is-pending-approval");
 
@@ -894,9 +897,11 @@ async function loadShipments() {
           </div>
         `;
 
-      const pinDisplayText = shipment.submissionSource === "AiBranchApproval" && (!shipment.deliveryPin || shipment.deliveryPin === "----")
-        ? "Şube onayında üretilir"
-        : (shipment.deliveryPin || "----");
+      const pinDisplayText = (!shipment.deliveryPin || shipment.deliveryPin === "----")
+        ? (shipment.submissionSource === "AiBranchApproval"
+          ? "Şube onayında üretilir"
+          : (isPendingApproval ? "Onay sonrası üretilir" : "----"))
+        : shipment.deliveryPin;
 
       tr.innerHTML = `
         <td>
@@ -974,6 +979,13 @@ async function loadShipments() {
           const newStatus = selectEl.value;
           const deliveryPin = newStatus === "Delivered" ? pinInput.value.trim() : null;
 
+          if (newStatus === "Delivered" && !isAdmin && !deliveryPin) {
+            pinInput?.classList.remove("hidden");
+            pinInput?.focus();
+            showToast("Teslimatı tamamlamak için müşterinin 4 haneli teslimat PIN kodunu girin.", "error");
+            return;
+          }
+
           updateBtn.disabled = true;
           updateBtn.textContent = "Kaydediliyor...";
 
@@ -992,6 +1004,8 @@ async function loadShipments() {
             loadKpiSummary();
             loadShipments();
             loadPendingOverview();
+            loadRoutes();
+            loadFleet();
           } catch (err) {
             showToast(err.message, "error");
             updateBtn.disabled = false;
@@ -1663,6 +1677,18 @@ function renderCourierManifest(route) {
 
     const deliverBtn = li.querySelector(".deliver-stop-btn");
     deliverBtn?.addEventListener("click", async () => {
+      const isAdminUser = currentUser?.role === "Admin";
+      let enteredPin = null;
+      if (!isAdminUser) {
+        const prompted = window.prompt(`${stop.trackingCode} teslimatı için müşterinin 4 haneli teslimat PIN kodunu girin:`, "");
+        if (prompted === null) return;
+        enteredPin = prompted.trim();
+        if (!/^\d{4}$/.test(enteredPin)) {
+          showToast("Teslimatı tamamlamak için geçerli 4 haneli PIN kodunu girin.", "error");
+          return;
+        }
+      }
+
       deliverBtn.disabled = true;
       deliverBtn.textContent = "Kaydediliyor...";
       try {
@@ -1672,7 +1698,7 @@ function renderCourierManifest(route) {
           body: JSON.stringify({
             newStatus: "Delivered",
             description: `${route.dispatchCode} seferinde ${stop.sequence}. durakta teslim edildi.`,
-            deliveryPin: stop.deliveryPin || null
+            deliveryPin: isAdminUser ? null : enteredPin
           })
         });
         showToast(res.message || `${stop.trackingCode} teslim edildi.`, "success");

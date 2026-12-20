@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Claims;
 using System.Text.Json;
@@ -29,6 +30,11 @@ public class ShipmentsController : ControllerBase
     private const int MinManualFormFillMs = 2500;
     private const int DuplicateSubmitGuardSeconds = 45;
     private const int PendingExpiryHours = 48;
+
+    // 4-digit delivery PIN brute-force protection
+    private const int MaxFailedPinAttempts = 5;
+    private const int PinLockoutMinutes = 15;
+    private static readonly ConcurrentDictionary<int, (int Failures, DateTime LockedUntilUtc)> PinFailureTracker = new();
 
     private static readonly JsonSerializerOptions RequestJsonOptions = new()
     {
@@ -941,6 +947,21 @@ public class ShipmentsController : ControllerBase
 
         var trimmedAddress = request.StreetAddress.Trim();
         var trimmedContent = request.ContentDescription.Trim();
+
+        var (isProhibited, isRegulatedFirearm, complianceMessage) = EvaluateManualContentCompliance(trimmedContent, request.CustomerNote);
+        if (isProhibited)
+        {
+            return UnprocessableEntity(new
+            {
+                code = "PROHIBITED_CONTENT",
+                message = complianceMessage,
+                fieldErrors = new Dictionary<string, string>
+                {
+                    ["contentDescription"] = complianceMessage!
+                }
+            });
+        }
+
         var dupCutoff = DateTime.UtcNow.AddSeconds(-DuplicateSubmitGuardSeconds);
         var isDuplicate = await _context.Shipments.AnyAsync(s =>
             s.CreatedAt >= dupCutoff &&
@@ -967,13 +988,21 @@ public class ShipmentsController : ControllerBase
             request.IsColdChain,
             airCargoCode);
 
-        var customerWarning = BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent);
-        var operationNote = BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode);
+        var customerWarning = isRegulatedFirearm
+            ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu şube onayı tamamlandığında üretilir."
+            : BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent);
+
+        var operationNote = isRegulatedFirearm
+            ? $"MEVZUAT KONTROLÜ (6136/2521): Şube fiziki incelemesi ve taşıma/bulundurma ruhsatı teyidi zorunludur. {BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode)}"
+            : BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode);
+
+        var submissionSource = isRegulatedFirearm ? "AiBranchApproval" : "ManualPublic";
 
         var shipment = new ShipmentOrder
         {
             TrackingCode = trackingCode,
-            DeliveryPin = _logisticsEngine.GenerateDeliveryPin(),
+            // Onay bekleyen manuel ve ruhsatlı gönderilerde teslimat PIN'i yalnızca Admin onayıyla üretilir
+            DeliveryPin = "----",
             SenderName = NormalizeWhitespace(request.SenderName),
             SenderPhone = senderPhone,
             RecipientName = NormalizeWhitespace(request.RecipientName),
@@ -991,11 +1020,11 @@ public class ShipmentsController : ControllerBase
             Status = ShipmentStatus.PendingApproval,
             EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district!, request.IsExpress),
             RawAiInput = string.IsNullOrWhiteSpace(request.CustomerNote)
-                ? "[Manuel Form — Onay Bekliyor]"
+                ? (isRegulatedFirearm ? "[Manuel Form — 6136/2521 Şube Onayı Bekliyor]" : "[Manuel Form — Onay Bekliyor]")
                 : $"[Manuel Form — Onay Bekliyor] Müşteri Notu: {request.CustomerNote.Trim()}",
             AiCustomerWarning = customerWarning,
             AiOperationNote = operationNote,
-            SubmissionSource = "ManualPublic",
+            SubmissionSource = submissionSource,
             RequesterIp = clientIp,
             DistrictId = district!.Id,
             Events = new List<ShipmentEvent>
@@ -1003,9 +1032,11 @@ public class ShipmentsController : ControllerBase
                 new()
                 {
                     Status = ShipmentStatus.PendingApproval,
-                    Description = airCargoCode == null
-                        ? $"Ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Operasyon ekibimizin adres teyidi bekleniyor."
-                        : $"Şehir dışı hava kargo ön talebi oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}). Operasyon ekibimizin adres teyidi bekleniyor."
+                    Description = isRegulatedFirearm
+                        ? $"6136/2521 kapsamı şube ön kontrol talebi oluşturuldu ({district.Name}). Ruhsat kontrolü ve yönetici onayı sonrası teslimat PIN kodu üretilecektir."
+                        : (airCargoCode == null
+                            ? $"Ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Operasyon ekibimizin adres teyidi bekleniyor; onay sonrası teslimat PIN kodu üretilecektir."
+                            : $"Şehir dışı hava kargo ön talebi oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}). Operasyon ekibimizin adres teyidi bekleniyor; onay sonrası teslimat PIN kodu üretilecektir.")
                 }
             }
         };
@@ -1038,6 +1069,7 @@ public class ShipmentsController : ControllerBase
             Status = shipment.Status.ToString(),
             shipment.SubmissionSource,
             RequiresAdminApproval = true,
+            RequiresBranchApproval = isRegulatedFirearm,
             shipment.EstimatedDeliveryAt,
             shipment.AiCustomerWarning,
             shipment.AiOperationNote
@@ -1066,10 +1098,25 @@ public class ShipmentsController : ControllerBase
             });
         }
 
-        var userId = ParseCurrentUserId();
-        var trackingCode = await GenerateUniqueTrackingCodeAsync(ct);
         var trimmedAddress = request.StreetAddress.Trim();
         var trimmedContent = request.ContentDescription.Trim();
+        var (isProhibited, isRegulatedFirearm, complianceMessage) = EvaluateManualContentCompliance(trimmedContent, request.CustomerNote);
+        if (isProhibited)
+        {
+            return UnprocessableEntity(new
+            {
+                code = "PROHIBITED_CONTENT",
+                message = complianceMessage,
+                fieldErrors = new Dictionary<string, string>
+                {
+                    ["contentDescription"] = complianceMessage!
+                }
+            });
+        }
+
+        var userId = ParseCurrentUserId();
+        var isAdmin = User.IsInRole("Admin");
+        var trackingCode = await GenerateUniqueTrackingCodeAsync(ct);
         var fee = _logisticsEngine.CalculateFee(
             district!,
             weightKg,
@@ -1079,10 +1126,15 @@ public class ShipmentsController : ControllerBase
             request.IsColdChain,
             airCargoCode);
 
+        // Ruhsatlı silah girişini personel doğrudan dağıtıma sokamaz; yönetici şube onayına düşer
+        var requiresAdminBranchApproval = isRegulatedFirearm && !isAdmin;
+        var initialStatus = requiresAdminBranchApproval ? ShipmentStatus.PendingApproval : ShipmentStatus.Received;
+        var deliveryPin = requiresAdminBranchApproval ? "----" : _logisticsEngine.GenerateDeliveryPin();
+
         var shipment = new ShipmentOrder
         {
             TrackingCode = trackingCode,
-            DeliveryPin = _logisticsEngine.GenerateDeliveryPin(),
+            DeliveryPin = deliveryPin,
             SenderName = NormalizeWhitespace(request.SenderName),
             SenderPhone = string.IsNullOrWhiteSpace(senderPhone) ? CleanOptionalPhone(request.SenderPhone) : senderPhone,
             RecipientName = NormalizeWhitespace(request.RecipientName),
@@ -1097,23 +1149,29 @@ public class ShipmentsController : ControllerBase
             IsColdChain = request.IsColdChain,
             AirCargoDestinationCode = airCargoCode,
             Fee = fee,
-            Status = ShipmentStatus.Received,
+            Status = initialStatus,
             EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district!, request.IsExpress),
-            RawAiInput = "[Panel Manuel Kayıt]",
-            AiCustomerWarning = BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent),
-            AiOperationNote = string.IsNullOrWhiteSpace(request.CustomerNote) ? null : request.CustomerNote.Trim(),
-            SubmissionSource = "ManualAdmin",
-            ApprovedAt = DateTime.UtcNow,
-            ApprovedByUserId = userId,
+            RawAiInput = requiresAdminBranchApproval ? "[Panel Manuel Kayıt — 6136/2521 Yönetici Onayı Bekliyor]" : "[Panel Manuel Kayıt]",
+            AiCustomerWarning = isRegulatedFirearm
+                ? "6136 / 2521 sayılı Kanun kapsamında ruhsatlı ateşli silah prosedürü uygulanır; kimlik ve ruhsat ibrazı zorunludur."
+                : BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent),
+            AiOperationNote = isRegulatedFirearm
+                ? $"MEVZUAT KONTROLÜ (6136/2521): Fiziki ruhsat kontrolü zorunludur. {(string.IsNullOrWhiteSpace(request.CustomerNote) ? string.Empty : request.CustomerNote.Trim())}".Trim()
+                : (string.IsNullOrWhiteSpace(request.CustomerNote) ? null : request.CustomerNote.Trim()),
+            SubmissionSource = requiresAdminBranchApproval ? "AiBranchApproval" : "ManualAdmin",
+            ApprovedAt = requiresAdminBranchApproval ? null : DateTime.UtcNow,
+            ApprovedByUserId = requiresAdminBranchApproval ? null : userId,
             DistrictId = district!.Id,
             Events = new List<ShipmentEvent>
             {
                 new()
                 {
-                    Status = ShipmentStatus.Received,
-                    Description = airCargoCode == null
-                        ? $"Panelden manuel kargo kaydı oluşturuldu ve Konak aktarma merkezi kabulüne alındı ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
-                        : $"Panelden şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).",
+                    Status = initialStatus,
+                    Description = requiresAdminBranchApproval
+                        ? $"6136/2521 kapsamı gönderi personel tarafından kaydedildi ve yönetici şube onayına alındı ({district.Name})."
+                        : (airCargoCode == null
+                            ? $"Panelden manuel kargo kaydı oluşturuldu ve Konak aktarma merkezi kabulüne alındı ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
+                            : $"Panelden şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)})."),
                     PerformedByUserId = userId
                 }
             }
@@ -1124,7 +1182,9 @@ public class ShipmentsController : ControllerBase
 
         return Ok(new
         {
-            message = $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu.",
+            message = requiresAdminBranchApproval
+                ? $"{shipment.TrackingCode} 6136/2521 mevzuat kontrolü nedeniyle yönetici onay kuyruğuna alındı."
+                : $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu.",
             shipment.Id,
             shipment.TrackingCode,
             shipment.DeliveryPin,
@@ -1142,6 +1202,7 @@ public class ShipmentsController : ControllerBase
     {
         var shipment = await _context.Shipments
             .Include(s => s.District)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -1149,6 +1210,16 @@ public class ShipmentsController : ControllerBase
 
         if (shipment.Status == ShipmentStatus.Delivered || shipment.Status == ShipmentStatus.Cancelled)
             return BadRequest(new { message = "Teslim edilmiş veya iptal edilmiş kargolar düzenlenemez." });
+
+        if (shipment.Status == ShipmentStatus.OutForDelivery ||
+            (shipment.DeliveryRouteId != null && shipment.DeliveryRoute is { IsCompleted: false }))
+        {
+            return BadRequest(new { message = "Aktif seferdeki (Dağıtımda) bir kargo düzenlenemez. Önce kargoyu şubeye iade edin veya aktif seferi sonlandırın." });
+        }
+
+        var (isProhibited, _, complianceMessage) = EvaluateManualContentCompliance(request.ContentDescription, request.AiOperationNote);
+        if (isProhibited)
+            return UnprocessableEntity(new { code = "PROHIBITED_CONTENT", message = complianceMessage });
 
         var (ok, errorMessage, updatedDistrict) = await ApplyAdminEditsAsync(shipment, request, ct);
         if (!ok)
@@ -1792,25 +1863,15 @@ public class ShipmentsController : ControllerBase
             .Include(s => s.DeliveryRoute).ThenInclude(r => r!.Vehicle)
             .AsQueryable();
 
-        if (!string.IsNullOrWhiteSpace(status) && Enum.TryParse<ShipmentStatus>(status, true, out var parsedStatus))
+        if (!string.IsNullOrWhiteSpace(status) &&
+            Enum.TryParse<ShipmentStatus>(status, true, out var parsedStatus) &&
+            Enum.IsDefined(typeof(ShipmentStatus), parsedStatus))
             query = query.Where(s => s.Status == parsedStatus);
 
-        if (!string.IsNullOrWhiteSpace(corridor) && Enum.TryParse<CorridorType>(corridor, true, out var parsedCorridor))
+        if (!string.IsNullOrWhiteSpace(corridor) &&
+            Enum.TryParse<CorridorType>(corridor, true, out var parsedCorridor) &&
+            Enum.IsDefined(typeof(CorridorType), parsedCorridor))
             query = query.Where(s => s.District.Corridor == parsedCorridor);
-
-        if (!string.IsNullOrWhiteSpace(search))
-        {
-            var term = search.Trim().ToLower();
-            query = query.Where(s =>
-                s.TrackingCode.ToLower().Contains(term) ||
-                s.SenderName.ToLower().Contains(term) ||
-                s.RecipientName.ToLower().Contains(term) ||
-                s.StreetAddress.ToLower().Contains(term) ||
-                s.ContentDescription.ToLower().Contains(term) ||
-                s.District.Name.ToLower().Contains(term) ||
-                (s.RecipientPhone != null && s.RecipientPhone.ToLower().Contains(term)) ||
-                (s.SenderPhone != null && s.SenderPhone.ToLower().Contains(term)));
-        }
 
         var shipments = await query
             .OrderByDescending(s => s.Status == ShipmentStatus.PendingApproval)
@@ -1850,11 +1911,38 @@ public class ShipmentsController : ControllerBase
             })
             .ToListAsync();
 
+        // SQLite yerleşik lower() yalnızca ASCII harfleri küçülttüğü için Türkçe (Ç, Ğ, İ, Ö, Ş, Ü) aramayı bellek içi tr-TR + ASCII katlama ile uygula
+        if (!string.IsNullOrWhiteSpace(search))
+        {
+            var trCulture = CultureInfo.GetCultureInfo("tr-TR");
+            var trimmedSearch = search.Trim();
+            var trTerm = trimmedSearch.ToLower(trCulture);
+            var asciiTerm = FoldTurkishToAscii(trimmedSearch, trCulture);
+
+            bool Matches(string? value)
+            {
+                if (string.IsNullOrWhiteSpace(value)) return false;
+                return value.ToLower(trCulture).Contains(trTerm, StringComparison.Ordinal) ||
+                       FoldTurkishToAscii(value, trCulture).Contains(asciiTerm, StringComparison.Ordinal);
+            }
+
+            shipments = shipments.Where(s =>
+                Matches(s.TrackingCode) ||
+                Matches(s.SenderName) ||
+                Matches(s.RecipientName) ||
+                Matches(s.StreetAddress) ||
+                Matches(s.ContentDescription) ||
+                Matches(s.District) ||
+                Matches(s.RecipientPhone) ||
+                Matches(s.SenderPhone)).ToList();
+        }
+
         return Ok(shipments);
     }
 
     // PATCH: api/shipments/5/status
     [Authorize(Roles = "Admin,Staff,Courier")]
+    [EnableRateLimiting("shipment-status-pin")]
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateStatus(int id, [FromBody] UpdateStatusRequest request)
     {
@@ -1867,11 +1955,13 @@ public class ShipmentsController : ControllerBase
         if (shipment == null)
             return NotFound(new { message = "Kargo bulunamadı." });
 
-        if (!Enum.TryParse<ShipmentStatus>(request.NewStatus, true, out var newStatus))
+        if (!Enum.TryParse<ShipmentStatus>(request.NewStatus, true, out var newStatus) ||
+            !Enum.IsDefined(typeof(ShipmentStatus), newStatus))
             return BadRequest(new { message = "Geçersiz kargo durumu." });
 
         int? userId = ParseCurrentUserId();
         var isCourier = User.IsInRole("Courier");
+        var isAdmin = User.IsInRole("Admin");
 
         if (isCourier)
         {
@@ -1880,9 +1970,6 @@ public class ShipmentsController : ControllerBase
 
             if (newStatus != ShipmentStatus.Delivered && newStatus != ShipmentStatus.InTransit)
                 return BadRequest(new { message = "Dağıtıcı yalnızca 'Teslim Edildi' veya 'Şubeye İade / Aktarmada' durumuna geçebilir." });
-
-            if (newStatus == ShipmentStatus.Delivered && string.IsNullOrWhiteSpace(request.DeliveryPin))
-                return BadRequest(new { message = "Teslimatı tamamlamak için müşterinin 4 haneli teslimat PIN kodunu girin." });
         }
 
         if (shipment.Status == ShipmentStatus.PendingApproval && newStatus != ShipmentStatus.Cancelled)
@@ -1895,20 +1982,98 @@ public class ShipmentsController : ControllerBase
             return BadRequest(new { message = "Onaylanmış gönderi tekrar 'Onay Bekliyor' durumuna alınamaz." });
         }
 
-        if (newStatus == ShipmentStatus.Delivered && !string.IsNullOrWhiteSpace(request.DeliveryPin))
+        // İptal edilmiş veya reddedilmiş gönderiyi personel yeniden açamaz (PIN'siz yetim kayıt oluşmasını engelle)
+        if (shipment.Status == ShipmentStatus.Cancelled && newStatus != ShipmentStatus.Cancelled)
         {
-            if (request.DeliveryPin.Trim() != shipment.DeliveryPin)
-                return BadRequest(new { message = "Teslimat PIN kodu hatalı." });
+            if (!isAdmin)
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "İptal edilmiş veya reddedilmiş bir gönderi yalnızca yönetici tarafından yeniden açılabilir." });
+
+            if (string.IsNullOrWhiteSpace(shipment.DeliveryPin) || shipment.DeliveryPin == "----")
+                shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
+        }
+
+        // Teslim edilmiş gönderi yalnızca yönetici tarafından geri alınabilir
+        if (shipment.Status == ShipmentStatus.Delivered && newStatus != ShipmentStatus.Delivered && !isAdmin)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Teslim edilmiş gönderinin durumu yalnızca yönetici tarafından değiştirilebilir." });
+        }
+
+        // Rotası/aracı olmayan kargo doğrudan 'Dağıtımda' yapılamaz (yetim kalmasını engelle)
+        if (newStatus == ShipmentStatus.OutForDelivery && shipment.DeliveryRouteId == null)
+        {
+            return BadRequest(new { message = "Rotaya atanmamış bir kargo doğrudan 'Dağıtımda' yapılamaz. Lütfen Rotalar sekmesinden sefer oluşturun." });
+        }
+
+        var adminPinOverride = false;
+        if (newStatus == ShipmentStatus.Delivered)
+        {
+            if (string.IsNullOrWhiteSpace(shipment.DeliveryPin) || shipment.DeliveryPin == "----")
+                return BadRequest(new { message = "Bu gönderi için geçerli bir teslimat PIN kodu bulunmuyor. Önce yönetici onayını tamamlayın." });
+
+            var trimmedPin = request.DeliveryPin?.Trim();
+
+            if (!isAdmin && string.IsNullOrWhiteSpace(trimmedPin))
+                return BadRequest(new { message = "Teslimatı tamamlamak için müşterinin 4 haneli teslimat PIN kodunu girin." });
+
+            if (!string.IsNullOrWhiteSpace(trimmedPin))
+            {
+                // Kargo bazlı hatalı PIN kilidi (brute-force koruması)
+                if (PinFailureTracker.TryGetValue(shipment.Id, out var lockState) && lockState.LockedUntilUtc > DateTime.UtcNow)
+                {
+                    var remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockState.LockedUntilUtc - DateTime.UtcNow).TotalMinutes));
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new
+                    {
+                        message = $"Bu kargo için çok fazla hatalı PIN denemesi yapıldı. Güvenlik nedeniyle {remainingMinutes} dakika sonra tekrar deneyin."
+                    });
+                }
+
+                if (trimmedPin != shipment.DeliveryPin)
+                {
+                    var updated = PinFailureTracker.AddOrUpdate(
+                        shipment.Id,
+                        _ => (1, DateTime.MinValue),
+                        (_, prev) =>
+                        {
+                            var count = prev.LockedUntilUtc <= DateTime.UtcNow && prev.Failures >= MaxFailedPinAttempts
+                                ? 1
+                                : prev.Failures + 1;
+                            var lockUntil = count >= MaxFailedPinAttempts
+                                ? DateTime.UtcNow.AddMinutes(PinLockoutMinutes)
+                                : DateTime.MinValue;
+                            return (count, lockUntil);
+                        });
+
+                    if (updated.Failures >= MaxFailedPinAttempts)
+                    {
+                        return StatusCode(StatusCodes.Status429TooManyRequests, new
+                        {
+                            message = $"Art arda {MaxFailedPinAttempts} kez hatalı PIN girildi. Bu kargonun teslimat PIN doğrulaması {PinLockoutMinutes} dakika kilitlendi."
+                        });
+                    }
+
+                    return BadRequest(new { message = $"Teslimat PIN kodu hatalı. (Kalan deneme: {MaxFailedPinAttempts - updated.Failures})" });
+                }
+
+                PinFailureTracker.TryRemove(shipment.Id, out _);
+            }
+            else if (isAdmin)
+            {
+                adminPinOverride = true;
+            }
         }
 
         shipment.Status = newStatus;
+        var eventDescription = string.IsNullOrWhiteSpace(request.Description)
+            ? (adminPinOverride
+                ? $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi (Yönetici manuel teslim onayı)."
+                : $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi.")
+            : request.Description;
+
         _context.ShipmentEvents.Add(new ShipmentEvent
         {
             ShipmentOrderId = shipment.Id,
             Status = newStatus,
-            Description = string.IsNullOrWhiteSpace(request.Description)
-                ? $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi."
-                : request.Description,
+            Description = eventDescription,
             PerformedByUserId = userId
         });
 
@@ -2515,5 +2680,40 @@ public class ShipmentsController : ControllerBase
             return $"{contentDescription} gönderini not aldım. Kaydı tamamlayabilmem için {formattedList} de girer misin?";
 
         return $"Gönderini eksiksiz oluşturabilmem için {formattedList} de paylaşır mısın?";
+    }
+
+    private static (bool IsProhibited, bool IsRegulatedFirearm, string? Message) EvaluateManualContentCompliance(
+        string? contentDescription,
+        string? extraNote)
+    {
+        var combined = $"{contentDescription ?? string.Empty} {extraNote ?? string.Empty}".Trim();
+        if (string.IsNullOrWhiteSpace(combined))
+            return (false, false, null);
+
+        var trCulture = CultureInfo.GetCultureInfo("tr-TR");
+        var ascii = FoldTurkishToAscii(combined, trCulture);
+
+        // 1) Kesin yasaklı içerikler (tam otomatik / harp silahları, glock, ruhsatsız silah, mühimmat, patlayıcı, uyuşturucu)
+        var prohibitedPattern =
+            @"\b(glock(\s*\d+)?|ak\s*-?\s*47|ak\s*-?\s*74|kalasnikof|keles|mp5|uzi|m16|m4a1|g3\s+tufek|tam\s+otomatik|makineli\s+tufek|roketatar|el\s+bombasi|mermi|fisek|cephane|muhimmat|barut|9\s*mm|7\.62|5\.56|patlayici|dinamit|molotof|c4|tnt|havai\s+fisek|uyusturucu|esrar|eroin|kokain|metamfetamin|bonzai|ekstazi|ruhsatsiz\s+(silah|tabanca|tufek)|kacak\s+(silah|tabanca|tufek))\b";
+
+        if (Regex.IsMatch(ascii, prohibitedPattern, RegexOptions.IgnoreCase))
+        {
+            return (
+                true,
+                false,
+                "Talep edilen ürün Türk mevzuatı (6136 sayılı Kanun ve tehlikeli/yasaklı madde düzenlemeleri) kapsamında taşınması kesinlikle yasak içerikler arasında yer aldığı için gönderi kaydı oluşturulamamaktadır.");
+        }
+
+        // 2) 6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar — yalnızca şube ön kontrolü & yönetici onayı ile
+        var regulatedFirearmPattern =
+            @"\b(canik|sarsilmaz|zigana|beretta|tabanca|av\s+tufegi|pompali\s+tufek|yivsiz\s+tufek|yivli\s+tufek|atesli\s+silah|kurusiki|havali\s+tufek)\b";
+
+        if (Regex.IsMatch(ascii, regulatedFirearmPattern, RegexOptions.IgnoreCase))
+        {
+            return (false, true, null);
+        }
+
+        return (false, false, null);
     }
 }

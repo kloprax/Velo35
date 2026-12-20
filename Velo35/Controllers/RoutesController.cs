@@ -344,21 +344,31 @@ public class RoutesController : ControllerBase
         var isCourier = User.IsInRole("Courier");
         var currentUserId = ParseCurrentUserId();
 
-        if (isCourier)
-        {
-            if (!currentUserId.HasValue || route.AssignedCourierId != currentUserId.Value)
-                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Yalnızca size atanmış seferi tamamlayabilirsiniz." });
+        if (isCourier && (!currentUserId.HasValue || route.AssignedCourierId != currentUserId.Value))
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Yalnızca size atanmış seferi tamamlayabilirsiniz." });
 
-            var remainingActiveStops = route.Shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery);
-            if (remainingActiveStops > 0)
-                return BadRequest(new { message = $"Seferi tamamlamadan önce kalan {remainingActiveStops} durağı 'Teslim Edildi' veya 'Teslim Edilemedi' olarak işaretleyin." });
+        var remainingActiveStops = route.Shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery);
+        if (remainingActiveStops > 0)
+            return BadRequest(new { message = $"Seferi tamamlamadan önce kalan {remainingActiveStops} durağı 'Teslim Edildi' veya 'Şubeye İade / Aktarmada' olarak işaretleyin." });
+
+        // Teslim edilemeyip şubeye iade edilen (InTransit) kargoların sefer bağını çöz ki bir sonraki dağıtım planına tekrar girebilsinler
+        var returnedToHubCount = 0;
+        foreach (var stop in route.Shipments.Where(s => s.Status == ShipmentStatus.InTransit || s.Status == ShipmentStatus.Received))
+        {
+            stop.DeliveryRouteId = null;
+            stop.RouteStopOrder = null;
+            returnedToHubCount++;
         }
 
         route.IsCompleted = true;
         route.Vehicle.IsAvailable = true;
         await _context.SaveChangesAsync(ct);
 
-        return Ok(new { message = $"{route.DispatchCode} seferi tamamlandı, {route.Vehicle.LicensePlate} tekrar filoya döndü." });
+        var returnNote = returnedToHubCount > 0
+            ? $" Şubeye iade edilen {returnedToHubCount} kargo yeniden dağıtım havuzuna aktarıldı."
+            : string.Empty;
+
+        return Ok(new { message = $"{route.DispatchCode} seferi tamamlandı, {route.Vehicle.LicensePlate} tekrar filoya döndü.{returnNote}" });
     }
 
     private async Task<(List<DeliveryRoute> Routes, int ErrorStatus, string? ErrorMessage)> OptimizeAndDispatchCorridorAsync(

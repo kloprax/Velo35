@@ -4514,6 +4514,52 @@ button {
     display: none;
   }
 
+  /* Panel ve Dağıtıcı mobil üst bar — taşma ve kırpılmayı engelle, Çıkış yap görünür kalsın */
+  .panel-body .navbar {
+    gap: 8px;
+  }
+
+  .panel-body .brand-logo {
+    gap: 8px;
+    font-size: 1rem;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .panel-body .brand-mark {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+  }
+
+  .panel-body .brand-sub {
+    display: none;
+  }
+
+  .panel-body .nav-actions,
+  .panel-body .panel-user-bar {
+    gap: 6px;
+    flex-shrink: 0;
+  }
+
+  .panel-body .nav-actions .btn-sm,
+  .panel-body .panel-user-bar .btn-sm {
+    padding: 6px 10px;
+    font-size: 0.78rem;
+    white-space: nowrap;
+  }
+
+  .panel-body .nav-actions .icon-btn {
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    flex-shrink: 0;
+  }
+
+  .panel-body .panel-user-bar .badge {
+    display: none;
+  }
+
   /* Bölüm başlığı & sarı efektli hızlı fiyat kısayolu (mobilde ortalı, düzenli) */
   .section-header-split {
     flex-direction: column;

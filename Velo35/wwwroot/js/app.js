@@ -1578,10 +1578,11 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 // POST /api/shipments/ai veya /api/shipments/manual yanıtıyla sağdaki termal etiketi günceller
 function updateShippingLabel(data) {
   const isBranchApproval = Boolean(data.requiresBranchApproval) || data.submissionSource === "AiBranchApproval";
+  const isPendingPin = (data.status === "PendingApproval" || Boolean(data.requiresAdminApproval)) && (!data.deliveryPin || data.deliveryPin === "----");
   document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
   document.getElementById("lbl-pin").textContent = isBranchApproval
     ? "ŞUBE SONRASI"
-    : (data.deliveryPin || "----");
+    : (isPendingPin ? "ONAY SONRASI" : (data.deliveryPin || "----"));
   document.getElementById("lbl-sender").textContent = data.senderName || "—";
   document.getElementById("lbl-sender-phone").textContent = data.senderPhone || "—";
   document.getElementById("lbl-receiver").textContent = data.recipientName || "—";
