@@ -1480,8 +1480,16 @@ function initAiShipment() {
           `Gönderi oluşturuldu (${result.trackingCode})! Alıcıya takip bilgisi e-posta ile iletildi; 4 haneli teslimat PIN kodu kargo dağıtıma çıktığında gönderilecektir.`,
           "success"
         );
+      } else if (result.isDoorPickup) {
+        showToast(
+          `Gönderi kaydınız oluşturuldu (${result.trackingCode})! Kuryemiz paketi adresinizden teslim aldığında alıcıya kargoya verildi e-postası gönderilecektir.`,
+          "success"
+        );
       } else {
-        showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
+        showToast(
+          `Gönderi kaydınız oluşturuldu (${result.trackingCode})! Paketi şube bankosuna teslim ettiğinizde alıcıya kargoya verildi e-postası gönderilecektir.`,
+          "success"
+        );
       }
     } catch (err) {
       if (switchedToManualDuringWait) {

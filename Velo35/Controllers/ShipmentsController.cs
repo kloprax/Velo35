@@ -1002,29 +1002,8 @@ public class ShipmentsController : ControllerBase
         {
             await _context.SaveChangesAsync(ct);
 
-            if (_emailService.IsConfigured)
-            {
-                using var emailGate = new SemaphoreSlim(4, 4);
-                var emailTasks = createdOrders
-                    .Where(x => x.Order.Status == ShipmentStatus.Received && !string.IsNullOrWhiteSpace(x.Order.RecipientEmail))
-                    .Select(async x =>
-                    {
-                        await emailGate.WaitAsync(ct);
-                        try
-                        {
-                            await _emailService.SendShipmentCreatedEmailAsync(x.Order, x.District.Name, ct);
-                        }
-                        catch
-                        {
-                            // E-posta hatası toplu gönderi kaydını bozmaz
-                        }
-                        finally
-                        {
-                            emailGate.Release();
-                        }
-                    });
-                await Task.WhenAll(emailTasks);
-            }
+            // "Kargoya Verildi" e-postası online toplu ön kayıt anında gönderilmez;
+            // yalnızca paket şube bankosunda teslim alındığında (branch-intake) veya kapıdan alındığında (confirm-pickup) iletilir.
         }
 
         var createdPayload = createdOrders.Select(x => new
@@ -1331,12 +1310,8 @@ public class ShipmentsController : ControllerBase
             _context.Shipments.Add(shipment);
             await _context.SaveChangesAsync(ct);
 
-            if (!requiresBranchApproval && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
-            {
-                var (sent, sendErr) = await _emailService.SendShipmentCreatedEmailAsync(shipment, district.Name, ct);
-                createdEmailSent = sent;
-                createdEmailError = sendErr;
-            }
+            // "Kargoya Verildi" e-postası online ön kayıt anında gönderilmez;
+            // yalnızca paket şube bankosunda teslim alındığında (branch-intake) veya kapıdan alındığında (confirm-pickup) iletilir.
         }
 
         return new
@@ -1930,7 +1905,7 @@ public class ShipmentsController : ControllerBase
         await _context.SaveChangesAsync(ct);
 
         var createdEmailSent = false;
-        if (!requiresAdminBranchApproval && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+        if (!requiresAdminBranchApproval && shipment.IsPickedUp && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
         {
             var (sent, _) = await _emailService.SendShipmentCreatedEmailAsync(shipment, district.Name, ct);
             createdEmailSent = sent;
@@ -1940,9 +1915,11 @@ public class ShipmentsController : ControllerBase
         {
             message = requiresAdminBranchApproval
                 ? $"{shipment.TrackingCode} 6136/2521 mevzuat kontrolü nedeniyle yönetici onay kuyruğuna alındı."
-                : (createdEmailSent
-                    ? $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; PIN dağıtıma çıkınca iletilecek."
-                    : $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu."),
+                : (!shipment.IsPickedUp
+                    ? $"{shipment.TrackingCode} adresten alım kaydı oluşturuldu. Alıcı bilgilendirme e-postası kurye paketi kapıdan aldığında gönderilecektir."
+                    : (createdEmailSent
+                        ? $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; PIN dağıtıma çıkınca iletilecek."
+                        : $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu.")),
             shipment.Id,
             shipment.TrackingCode,
             // Güvenlik: Staff rolüne PIN dönülmez; yalnızca Admin görebilir
@@ -2094,18 +2071,20 @@ public class ShipmentsController : ControllerBase
 
         var createdEmailSent = false;
         string? createdEmailError = null;
-        if (!string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+        if (shipment.IsPickedUp && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
         {
             var (sent, sendErr) = await _emailService.SendShipmentCreatedEmailAsync(shipment, targetDistrict.Name, ct);
             createdEmailSent = sent;
             createdEmailError = sendErr;
         }
 
-        var approvalMessage = createdEmailSent
-            ? $"{shipment.TrackingCode} onaylandı ve kabul edildi. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; teslimat PIN kodu dağıtıma çıktığında iletilecektir."
-            : (string.IsNullOrWhiteSpace(shipment.RecipientEmail)
-                ? $"{shipment.TrackingCode} onaylandı ve kabul edildi. (Alıcı e-postası tanımlı olmadığı için bilgilendirme gönderilemedi.)"
-                : $"{shipment.TrackingCode} onaylandı ve kabul edildi, ancak bilgilendirme e-postası gönderilemedi ({createdEmailError ?? "servis hatası"}).");
+        var approvalMessage = !shipment.IsPickedUp
+            ? $"{shipment.TrackingCode} onaylandı. Paket şube bankosunda veya kapıdan fiziksel olarak teslim alındığında alıcıya kargoya verildi e-postası gönderilecektir."
+            : (createdEmailSent
+                ? $"{shipment.TrackingCode} onaylandı ve kabul edildi. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; teslimat PIN kodu dağıtıma çıktığında iletilecektir."
+                : (string.IsNullOrWhiteSpace(shipment.RecipientEmail)
+                    ? $"{shipment.TrackingCode} onaylandı ve kabul edildi. (Alıcı e-postası tanımlı olmadığı için bilgilendirme gönderilemedi.)"
+                    : $"{shipment.TrackingCode} onaylandı ve kabul edildi, ancak bilgilendirme e-postası gönderilemedi ({createdEmailError ?? "servis hatası"})."));
 
         return Ok(new
         {
@@ -3128,14 +3107,26 @@ public class ShipmentsController : ControllerBase
 
         await _context.SaveChangesAsync(ct);
 
+        var createdEmailSent = false;
+        if (!wasAlreadyReceivedPhysically && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+        {
+            var (sent, _) = await _emailService.SendShipmentCreatedEmailAsync(shipment, shipment.District.Name, ct);
+            createdEmailSent = sent;
+        }
+
+        var intakeEmailSuffix = !wasAlreadyReceivedPhysically && createdEmailSent
+            ? $" Alıcıya ({shipment.RecipientEmail}) kargoya verildi e-postası gönderildi."
+            : string.Empty;
+
         return Ok(new
         {
             message = !wasAlreadyReceivedPhysically
-                ? $"{shipment.TrackingCode} şubede fiziksel olarak teslim alındı ve dağıtım havuzuna eklendi (Ücret: {shipment.Fee:F2} ₺)."
+                ? $"{shipment.TrackingCode} şubede fiziksel olarak teslim alındı ve dağıtım havuzuna eklendi (Ücret: {shipment.Fee:F2} ₺).{intakeEmailSuffix}"
                 : $"{shipment.TrackingCode} tartım/kabul bilgileri güncellendi (Ücret: {shipment.Fee:F2} ₺).",
             shipment.Id,
             shipment.TrackingCode,
             IsPickedUp = shipment.IsPickedUp,
+            CreatedEmailSent = createdEmailSent,
             PackageType = shipment.PackageType.ToString(),
             shipment.WeightKg,
             shipment.VolumetricWeight,
@@ -3523,6 +3514,7 @@ public class ShipmentsController : ControllerBase
     public async Task<IActionResult> ConfirmDoorPickup(int id, CancellationToken ct)
     {
         var shipment = await _context.Shipments
+            .Include(s => s.District)
             .Include(s => s.OriginDistrict)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
@@ -3555,11 +3547,21 @@ public class ShipmentsController : ControllerBase
 
         await _context.SaveChangesAsync(ct);
 
+        var createdEmailSent = false;
+        if (!string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+        {
+            var (sent, _) = await _emailService.SendShipmentCreatedEmailAsync(shipment, shipment.District.Name, ct);
+            createdEmailSent = sent;
+        }
+
         return Ok(new
         {
-            message = $"{shipment.TrackingCode} kapıdan teslim alındı olarak işaretlendi.",
+            message = createdEmailSent
+                ? $"{shipment.TrackingCode} kapıdan teslim alındı olarak işaretlendi. Alıcıya ({shipment.RecipientEmail}) kargoya verildi e-postası gönderildi."
+                : $"{shipment.TrackingCode} kapıdan teslim alındı olarak işaretlendi.",
             shipment.TrackingCode,
-            IsPickedUp = true
+            IsPickedUp = true,
+            CreatedEmailSent = createdEmailSent
         });
     }
 
