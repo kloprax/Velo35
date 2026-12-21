@@ -313,7 +313,7 @@ public class EmailService
                               <tr>
                                 <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
                                   <div class="gmail-blend-screen">
-                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11px;line-height:1.2;letter-spacing:0.04em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
+                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;font-size:11px;line-height:1.2;font-weight:600;letter-spacing:0.06em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
                                   </div>
                                 </td>
                               </tr>
@@ -499,7 +499,7 @@ public class EmailService
                               <tr>
                                 <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
                                   <div class="gmail-blend-screen">
-                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11px;line-height:1.2;letter-spacing:0.04em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
+                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;font-size:11px;line-height:1.2;font-weight:600;letter-spacing:0.06em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
                                   </div>
                                 </td>
                               </tr>
@@ -554,7 +554,7 @@ public class EmailService
                               </div>
                             </div>
                             <div class="gmail-blend-screen">
-                              <div class="gmail-blend-difference v-code" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:26px;font-weight:700;letter-spacing:0.09em;color:#FFFFFF;text-align:center;">
+                              <div class="gmail-blend-difference v-code" style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-variant-numeric:tabular-nums;font-size:27px;line-height:1.2;font-weight:700;letter-spacing:0.12em;color:#FFFFFF;text-align:center;">
                                 {{safeCode}}
                               </div>
                             </div>

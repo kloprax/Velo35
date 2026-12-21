@@ -152,7 +152,7 @@ builder.Services.AddDbContext<VeloDbContext>(options =>
 builder.Services.AddScoped<JwtService>();
 builder.Services.AddHttpClient<GeminiService>(client =>
 {
-    client.Timeout = TimeSpan.FromSeconds(25);
+    client.Timeout = TimeSpan.FromSeconds(90);
 });
 builder.Services.AddHttpClient<OpenRouteService>(client =>
 {
@@ -241,12 +241,12 @@ app.UseHttpsRedirection();
 // Tüm HTML sayfaları ve API yanıtları için zorunlu tarayıcı güvenlik başlıkları (Strict CSP + Anti-Clickjacking)
 const string contentSecurityPolicy =
     "default-src 'self'; " +
-    "script-src 'self' https://unpkg.com; " +
+    "script-src 'self' 'wasm-unsafe-eval' https://unpkg.com; " +
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; " +
     "font-src 'self' https://fonts.gstatic.com data:; " +
     "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; " +
     "media-src 'self' blob:; " +
-    "connect-src 'self' https://*.tile.openstreetmap.org; " +
+    "connect-src 'self' blob: https://*.tile.openstreetmap.org; " +
     "object-src 'none'; " +
     "base-uri 'self'; " +
     "form-action 'self'; " +
@@ -259,13 +259,17 @@ app.Use(async (context, next) =>
     headers["X-Content-Type-Options"] = "nosniff";
     headers["X-Frame-Options"] = "DENY";
     headers["Referrer-Policy"] = "strict-origin-when-cross-origin";
-    headers["Permissions-Policy"] = "microphone=(self), geolocation=(), camera=(), payment=(), usb=()";
+    headers["Permissions-Policy"] = "microphone=(self), geolocation=(), camera=(self), payment=(), usb=()";
     await next();
 });
+
+var staticContentTypeProvider = new Microsoft.AspNetCore.StaticFiles.FileExtensionContentTypeProvider();
+staticContentTypeProvider.Mappings[".wasm"] = "application/wasm";
 
 app.UseDefaultFiles();
 app.UseStaticFiles(new StaticFileOptions
 {
+    ContentTypeProvider = staticContentTypeProvider,
     OnPrepareResponse = ctx =>
     {
         if (ctx.File.Name.EndsWith(".html", StringComparison.OrdinalIgnoreCase))

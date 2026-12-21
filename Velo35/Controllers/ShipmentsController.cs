@@ -185,6 +185,8 @@ public class ShipmentsController : ControllerBase
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawContent) ||
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.SenderPhone) ||
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.RecipientPhone) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.OriginDistrictName) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.PickupAddress) ||
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(analysis.TranscribedSummary))
         {
             return UnprocessableEntity(new
@@ -644,6 +646,24 @@ public class ShipmentsController : ControllerBase
             trackingCode = "VL-ONIZL";
         }
 
+        var requiresBranchApproval = !isAdminTest && analysis.RequiresBranchApproval == true;
+        bool isDoorPickup = !requiresBranchApproval && analysis.IsDoorPickup == true;
+        District? originDistrict = null;
+        string? pickupAddress = null;
+        if (isDoorPickup)
+        {
+            var allDistricts = await _context.Districts.ToListAsync(ct);
+            var rawOriginName = CleanExtractedText(analysis.OriginDistrictName);
+            originDistrict = MatchDistrict(allDistricts, rawOriginName, null, CultureInfo.GetCultureInfo("tr-TR"));
+            if (originDistrict == null || originDistrict.Id == 19)
+            {
+                originDistrict = allDistricts.FirstOrDefault(d => d.Id == 1);
+            }
+            var rawPickupAddr = CleanExtractedText(analysis.PickupAddress);
+            pickupAddress = string.IsNullOrWhiteSpace(rawPickupAddr) ? null : rawPickupAddr;
+            isDoorPickup = originDistrict != null;
+        }
+
         var fee = _logisticsEngine.CalculateFee(
             district,
             weightKg,
@@ -651,9 +671,11 @@ public class ShipmentsController : ControllerBase
             isFragile,
             isExpress,
             isColdChain,
-            airCargoCode);
+            airCargoCode,
+            packageType,
+            isDoorPickup,
+            originDistrict);
 
-        var requiresBranchApproval = !isAdminTest && analysis.RequiresBranchApproval == true;
         var sourceParts = new List<string>();
         if (isAdminTest) sourceParts.Add("[Admin Test]");
         if (requiresBranchApproval) sourceParts.Add("[Şube / Mevzuat Ön Kontrolü]");
@@ -699,11 +721,14 @@ public class ShipmentsController : ControllerBase
         // Seçenek B: Teslimat PIN kodu güvenlik gereği kargo dağıtıma çıktığı anda üretilir; kabul aşamasında yalnızca takip bilgisi gönderilir
         var deliveryPin = (isAdminTest && !saveToDatabase) ? "0000" : "----";
 
+        var pickupEventNote = isDoorPickup && originDistrict != null
+            ? $" Adresten alım ({originDistrict.Name}) için kurye planlandı."
+            : " Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde dağıtım havuzuna alınır.";
         var initialEventDescription = requiresBranchApproval
             ? "Mevzuat ve ruhsat ön kontrolü için ön kayıt oluşturuldu. Gönderi yalnızca kimlik ve ruhsat belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilir; teslimat PIN kodu şube tesliminde üretilecektir."
             : (airCargoCode == null
-                ? $"Kargo kaydı oluşturuldu. Konak aktarma merkezi kabulü bekleniyor ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru)."
-                : $"Şehir dışı hava kargo kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).");
+                ? $"Ön kayıt oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru).{pickupEventNote}"
+                : $"Şehir dışı hava kargo ön kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).{pickupEventNote}");
 
         var shipment = new ShipmentOrder
         {
@@ -723,9 +748,23 @@ public class ShipmentsController : ControllerBase
             IsExpress = isExpress,
             IsColdChain = isColdChain,
             AirCargoDestinationCode = airCargoCode,
+            IsDoorPickup = isDoorPickup,
+            OriginDistrictId = originDistrict?.Id,
+            PickupAddress = pickupAddress,
+            // Online müşteri kayıtları fiziksel kabul (kapıdan alım veya şube barkod okutma) tamamlanana kadar havuza girmez
+            IsPickedUp = false,
             Fee = fee,
             Status = initialStatus,
-            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, isExpress),
+            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+                district,
+                isExpress,
+                packageType,
+                weightKg,
+                volumetricWeight,
+                isColdChain,
+                airCargoCode,
+                isDoorPickup,
+                originDistrict),
             RawAiInput = string.Join(" ", sourceParts),
             AiCustomerWarning = customerWarning,
             AiOperationNote = operationNote,
@@ -785,6 +824,10 @@ public class ShipmentsController : ControllerBase
             shipment.IsExpress,
             shipment.IsColdChain,
             shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrictId,
+            OriginDistrict = originDistrict?.Name,
+            shipment.PickupAddress,
             shipment.Fee,
             Status = shipment.Status.ToString(),
             shipment.SubmissionSource,
@@ -852,6 +895,16 @@ public class ShipmentsController : ControllerBase
         if (!LogisticsEngine.ValidatePackageSpecs(packageType, weightKg, volumetricWeight, out _, out _, out var specError))
             return BadRequest(new { message = specError });
 
+        District? originDistrict = null;
+        bool isDoorPickup = request.IsDoorPickup;
+        if (isDoorPickup)
+        {
+            var originId = request.OriginDistrictId is > 0 and not 19 ? request.OriginDistrictId.Value : 1;
+            originDistrict = await _context.Districts.FirstOrDefaultAsync(d => d.Id == originId && d.Id != 19, ct)
+                ?? await _context.Districts.FirstOrDefaultAsync(d => d.Id == 1, ct);
+            isDoorPickup = originDistrict != null;
+        }
+
         var breakdown = _logisticsEngine.CalculateFeeBreakdown(
             district,
             weightKg,
@@ -859,16 +912,27 @@ public class ShipmentsController : ControllerBase
             request.IsFragile,
             request.IsExpress,
             request.IsColdChain,
-            airCargoCode);
+            airCargoCode,
+            packageType,
+            isDoorPickup,
+            originDistrict);
 
-        var estimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, request.IsExpress);
-        var recommendedVehicle = _logisticsEngine.RecommendVehicleType(weightKg, volumetricWeight, packageType, request.IsColdChain);
-        var baseHours = request.IsExpress ? 2.0 : 5.0;
-        var totalHours = baseHours + (district.DistanceFromKonakKm / 30.0);
+        var deliveryEstimate = _logisticsEngine.CalculateDeliveryEstimate(
+            district,
+            request.IsExpress,
+            packageType,
+            weightKg,
+            volumetricWeight,
+            request.IsColdChain,
+            airCargoCode,
+            isDoorPickup,
+            originDistrict);
+        var recommendedVehicle = breakdown.VehicleType;
         var isAirCargo = airCargoCode != null;
+        var vehicleLabel = LogisticsEngine.GetVehicleTypeLabel(recommendedVehicle);
         var recommendedVehicleLabel = isAirCargo
-            ? (request.IsColdChain ? "Hava Kargo + Frigorifik" : "Hava Kargo + Kurye")
-            : LogisticsEngine.GetVehicleTypeLabel(recommendedVehicle);
+            ? $"Hava Kargo + {vehicleLabel}"
+            : vehicleLabel;
 
         return Ok(new
         {
@@ -877,6 +941,10 @@ public class ShipmentsController : ControllerBase
             Corridor = district.Corridor.ToString(),
             CorridorLabel = LogisticsEngine.GetCorridorLabel(district.Corridor),
             district.DistanceFromKonakKm,
+            EffectiveDistanceKm = breakdown.EffectiveDistanceKm,
+            IsDoorPickup = breakdown.IsDoorPickup,
+            OriginDistrictId = originDistrict?.Id,
+            OriginDistrict = originDistrict?.Name,
             AirCargoDestinationCode = airCargoCode,
             IsAirCargo = isAirCargo,
             PackageType = packageType.ToString(),
@@ -889,22 +957,34 @@ public class ShipmentsController : ControllerBase
             request.IsColdChain,
             RecommendedVehicleType = recommendedVehicle.ToString(),
             RecommendedVehicleLabel = recommendedVehicleLabel,
-            EstimatedDeliveryAt = estimatedDeliveryAt,
-            EstimatedDurationHours = Math.Round(totalHours, 1),
-            EstimatedDurationLabel = isAirCargo
-                ? (request.IsExpress ? "Aynı gün uçuş" : "Ertesi iş günü")
-                : $"~{Math.Round(totalHours, 1):0.0} saat",
+            EstimatedDeliveryAt = deliveryEstimate.EstimatedDeliveryUtc,
+            EstimatedDurationHours = deliveryEstimate.EstimatedDurationHours,
+            EstimatedDurationLabel = deliveryEstimate.EstimatedDurationLabel,
+            DispatchNote = deliveryEstimate.DispatchNote,
             TotalFee = breakdown.TotalFee,
             Breakdown = new
             {
+                VehicleType = recommendedVehicle.ToString(),
+                VehicleLabel = vehicleLabel,
+                breakdown.IsEnvelopeTariff,
+                breakdown.IsTieredDistance,
                 breakdown.BaseFee,
+                breakdown.EffectiveDistanceKm,
+                breakdown.DistanceRatePerKm,
                 breakdown.DistanceFee,
+                breakdown.IsDoorPickup,
+                breakdown.OriginDistrictName,
+                breakdown.PickupFee,
                 breakdown.VolumeFee,
                 breakdown.BillableWeight,
                 breakdown.FragileFee,
-                breakdown.ExpressExtraFee,
                 breakdown.ColdChainFee,
+                breakdown.AirCargoZoneLabel,
                 breakdown.AirCargoFee,
+                breakdown.ExpressExtraFee,
+                breakdown.DieselReferencePrice,
+                breakdown.FuelSurchargeRate,
+                breakdown.FuelSurchargeFee,
                 breakdown.TotalFee
             }
         });
@@ -1020,6 +1100,30 @@ public class ShipmentsController : ControllerBase
             });
         }
 
+        bool isDoorPickup = request.IsDoorPickup && !isRegulatedFirearm;
+        District? originDistrict = null;
+        string? pickupAddress = null;
+        if (isDoorPickup)
+        {
+            var originId = request.OriginDistrictId is > 0 and not 19 ? request.OriginDistrictId.Value : 1;
+            originDistrict = await _context.Districts.FirstOrDefaultAsync(d => d.Id == originId && d.Id != 19, ct)
+                ?? await _context.Districts.FirstOrDefaultAsync(d => d.Id == 1, ct);
+            pickupAddress = string.IsNullOrWhiteSpace(request.PickupAddress) ? null : request.PickupAddress.Trim();
+            if (string.IsNullOrWhiteSpace(pickupAddress) || pickupAddress.Length < 5)
+            {
+                return UnprocessableEntity(new
+                {
+                    code = "VALIDATION_FAILED",
+                    message = "Adresten alım için gönderici alım adresini (mahalle, cadde/sokak, bina no) girin.",
+                    fieldErrors = new Dictionary<string, string>
+                    {
+                        ["pickupAddress"] = "Adresten alım için açık alım adresi en az 5 karakter olmalıdır."
+                    }
+                });
+            }
+            isDoorPickup = originDistrict != null;
+        }
+
         var trackingCode = await GenerateUniqueTrackingCodeAsync(ct);
         var fee = _logisticsEngine.CalculateFee(
             district!,
@@ -1028,7 +1132,10 @@ public class ShipmentsController : ControllerBase
             request.IsFragile,
             request.IsExpress,
             request.IsColdChain,
-            airCargoCode);
+            airCargoCode,
+            packageType,
+            isDoorPickup,
+            originDistrict);
 
         var customerWarning = isRegulatedFirearm
             ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu şube onayı tamamlandığında yalnızca alıcının e-posta adresine gönderilir."
@@ -1037,6 +1144,11 @@ public class ShipmentsController : ControllerBase
         var operationNote = isRegulatedFirearm
             ? $"MEVZUAT KONTROLÜ (6136/2521): Şube fiziki incelemesi ve taşıma/bulundurma ruhsatı teyidi zorunludur. {BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode)}"
             : BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode);
+        if (isDoorPickup && originDistrict != null)
+        {
+            var pickupOpPrefix = $"ADRESTEN ALIM ({originDistrict.Name}): {pickupAddress}";
+            operationNote = string.IsNullOrWhiteSpace(operationNote) ? pickupOpPrefix : $"{pickupOpPrefix} · {operationNote}";
+        }
 
         var submissionSource = isRegulatedFirearm ? "AiBranchApproval" : "ManualPublic";
 
@@ -1059,9 +1171,23 @@ public class ShipmentsController : ControllerBase
             IsExpress = request.IsExpress,
             IsColdChain = request.IsColdChain,
             AirCargoDestinationCode = airCargoCode,
+            IsDoorPickup = isDoorPickup,
+            OriginDistrictId = originDistrict?.Id,
+            PickupAddress = pickupAddress,
+            // Halka açık manuel talepler onay sonrası fiziksel teslim (kapıdan alım veya şube banko okutma) ile havuza girer
+            IsPickedUp = false,
             Fee = fee,
             Status = ShipmentStatus.PendingApproval,
-            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district!, request.IsExpress),
+            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+                district!,
+                request.IsExpress,
+                packageType,
+                weightKg,
+                volumetricWeight,
+                request.IsColdChain,
+                airCargoCode,
+                isDoorPickup,
+                originDistrict),
             RawAiInput = string.IsNullOrWhiteSpace(request.CustomerNote)
                 ? (isRegulatedFirearm ? "[Manuel Form — 6136/2521 Şube Onayı Bekliyor]" : "[Manuel Form — Onay Bekliyor]")
                 : $"[Manuel Form — Onay Bekliyor] Müşteri Notu: {request.CustomerNote.Trim()}",
@@ -1110,6 +1236,10 @@ public class ShipmentsController : ControllerBase
             shipment.IsExpress,
             shipment.IsColdChain,
             shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrictId,
+            OriginDistrict = originDistrict?.Name,
+            shipment.PickupAddress,
             shipment.Fee,
             Status = shipment.Status.ToString(),
             shipment.SubmissionSource,
@@ -1159,6 +1289,18 @@ public class ShipmentsController : ControllerBase
             });
         }
 
+        bool staffDoorPickup = request.IsDoorPickup && !isRegulatedFirearm;
+        District? staffOriginDistrict = null;
+        string? staffPickupAddress = null;
+        if (staffDoorPickup)
+        {
+            var originId = request.OriginDistrictId is > 0 and not 19 ? request.OriginDistrictId.Value : 1;
+            staffOriginDistrict = await _context.Districts.FirstOrDefaultAsync(d => d.Id == originId && d.Id != 19, ct)
+                ?? await _context.Districts.FirstOrDefaultAsync(d => d.Id == 1, ct);
+            staffPickupAddress = string.IsNullOrWhiteSpace(request.PickupAddress) ? null : request.PickupAddress.Trim();
+            staffDoorPickup = staffOriginDistrict != null;
+        }
+
         var userId = ParseCurrentUserId();
         var isAdmin = User.IsInRole("Admin");
         var trackingCode = await GenerateUniqueTrackingCodeAsync(ct);
@@ -1169,7 +1311,10 @@ public class ShipmentsController : ControllerBase
             request.IsFragile,
             request.IsExpress,
             request.IsColdChain,
-            airCargoCode);
+            airCargoCode,
+            packageType,
+            staffDoorPickup,
+            staffOriginDistrict);
 
         // Ruhsatlı silah girişini personel doğrudan dağıtıma sokamaz; yönetici şube onayına düşer
         var requiresAdminBranchApproval = isRegulatedFirearm && !isAdmin;
@@ -1195,9 +1340,22 @@ public class ShipmentsController : ControllerBase
             IsExpress = request.IsExpress,
             IsColdChain = request.IsColdChain,
             AirCargoDestinationCode = airCargoCode,
+            IsDoorPickup = staffDoorPickup,
+            OriginDistrictId = staffOriginDistrict?.Id,
+            PickupAddress = staffPickupAddress,
+            IsPickedUp = !staffDoorPickup,
             Fee = fee,
             Status = initialStatus,
-            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district!, request.IsExpress),
+            EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+                district!,
+                request.IsExpress,
+                packageType,
+                weightKg,
+                volumetricWeight,
+                request.IsColdChain,
+                airCargoCode,
+                staffDoorPickup,
+                staffOriginDistrict),
             RawAiInput = requiresAdminBranchApproval ? "[Panel Manuel Kayıt — 6136/2521 Yönetici Onayı Bekliyor]" : "[Panel Manuel Kayıt]",
             AiCustomerWarning = isRegulatedFirearm
                 ? "6136 / 2521 sayılı Kanun kapsamında ruhsatlı ateşli silah prosedürü uygulanır; kimlik ve ruhsat ibrazı zorunludur."
@@ -1318,6 +1476,7 @@ public class ShipmentsController : ControllerBase
     {
         var shipment = await _context.Shipments
             .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -1348,8 +1507,20 @@ public class ShipmentsController : ControllerBase
                 shipment.IsFragile,
                 shipment.IsExpress,
                 shipment.IsColdChain,
-                shipment.AirCargoDestinationCode);
-            shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(targetDistrict, shipment.IsExpress);
+                shipment.AirCargoDestinationCode,
+                shipment.PackageType,
+                shipment.IsDoorPickup,
+                shipment.OriginDistrict);
+            shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+                targetDistrict,
+                shipment.IsExpress,
+                shipment.PackageType,
+                shipment.WeightKg,
+                shipment.VolumetricWeight,
+                shipment.IsColdChain,
+                shipment.AirCargoDestinationCode,
+                shipment.IsDoorPickup,
+                shipment.OriginDistrict);
         }
 
         var userId = ParseCurrentUserId();
@@ -1416,6 +1587,7 @@ public class ShipmentsController : ControllerBase
     {
         var shipment = await _context.Shipments
             .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -1609,7 +1781,8 @@ public class ShipmentsController : ControllerBase
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ContentDescription) ||
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.AiOperationNote) ||
             InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.AiCustomerWarning) ||
-            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ApprovalNote))
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.ApprovalNote) ||
+            InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.PickupAddress))
         {
             return (false, InputSecurityGuard.DefaultRejectionMessage, null);
         }
@@ -1676,6 +1849,29 @@ public class ShipmentsController : ControllerBase
         shipment.AiOperationNote = string.IsNullOrWhiteSpace(request.AiOperationNote) ? null : request.AiOperationNote.Trim();
         shipment.AiCustomerWarning = string.IsNullOrWhiteSpace(request.AiCustomerWarning) ? null : request.AiCustomerWarning.Trim();
 
+        if (request.IsDoorPickup.HasValue)
+            shipment.IsDoorPickup = request.IsDoorPickup.Value;
+
+        District? editOriginDistrict = null;
+        if (shipment.IsDoorPickup)
+        {
+            var originId = request.OriginDistrictId ?? shipment.OriginDistrictId ?? 1;
+            if (originId == 19) originId = 1;
+            editOriginDistrict = await _context.Districts.FirstOrDefaultAsync(d => d.Id == originId && d.Id != 19, ct)
+                ?? await _context.Districts.FirstOrDefaultAsync(d => d.Id == 1, ct);
+            shipment.OriginDistrictId = editOriginDistrict?.Id;
+            shipment.OriginDistrict = editOriginDistrict;
+            if (request.PickupAddress != null)
+                shipment.PickupAddress = string.IsNullOrWhiteSpace(request.PickupAddress) ? null : request.PickupAddress.Trim();
+            shipment.IsDoorPickup = editOriginDistrict != null;
+        }
+        else
+        {
+            shipment.OriginDistrictId = null;
+            shipment.OriginDistrict = null;
+            shipment.PickupAddress = null;
+        }
+
         shipment.Fee = _logisticsEngine.CalculateFee(
             district,
             shipment.WeightKg,
@@ -1683,9 +1879,21 @@ public class ShipmentsController : ControllerBase
             shipment.IsFragile,
             shipment.IsExpress,
             shipment.IsColdChain,
-            airCargoCode);
+            airCargoCode,
+            shipment.PackageType,
+            shipment.IsDoorPickup,
+            editOriginDistrict);
 
-        shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(district, shipment.IsExpress);
+        shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+            district,
+            shipment.IsExpress,
+            shipment.PackageType,
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            shipment.IsColdChain,
+            airCargoCode,
+            shipment.IsDoorPickup,
+            editOriginDistrict);
 
         // Clear cached geocode when address or district is corrected so ORS re-geocodes cleanly
         if (addressOrDistrictChanged)
@@ -1846,6 +2054,8 @@ public class ShipmentsController : ControllerBase
             xssErrors["contentDescription"] = InputSecurityGuard.FieldRejectionHint;
         if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.CustomerNote))
             xssErrors["customerNote"] = InputSecurityGuard.FieldRejectionHint;
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.PickupAddress))
+            xssErrors["pickupAddress"] = InputSecurityGuard.FieldRejectionHint;
         return xssErrors;
     }
 
@@ -1988,6 +2198,7 @@ public class ShipmentsController : ControllerBase
         var normalizedCode = trackingCode.Trim().ToUpper();
         var shipment = await _context.Shipments
             .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
             .Include(s => s.DeliveryRoute).ThenInclude(r => r!.Vehicle)
             .Include(s => s.Events.OrderBy(e => e.Timestamp))
             .FirstOrDefaultAsync(s => s.TrackingCode == normalizedCode, ct);
@@ -2036,6 +2247,12 @@ public class ShipmentsController : ControllerBase
             shipment.IsExpress,
             shipment.IsColdChain,
             shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrictId,
+            OriginDistrict = shipment.OriginDistrict?.Name,
+            shipment.IsPickedUp,
+            shipment.DeliveryAttemptCount,
+            shipment.IsAirportHandedOver,
             shipment.Fee,
             Status = shipment.Status.ToString(),
             StatusCode = shipment.Status == ShipmentStatus.PendingApproval ? 0 : (int)shipment.Status,
@@ -2068,6 +2285,7 @@ public class ShipmentsController : ControllerBase
     {
         var query = _context.Shipments
             .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
             .Include(s => s.DeliveryRoute).ThenInclude(r => r!.Vehicle)
             .AsQueryable();
 
@@ -2111,6 +2329,13 @@ public class ShipmentsController : ControllerBase
                 s.IsExpress,
                 s.IsColdChain,
                 s.AirCargoDestinationCode,
+                s.IsDoorPickup,
+                s.OriginDistrictId,
+                OriginDistrict = s.OriginDistrict != null ? s.OriginDistrict.Name : null,
+                s.PickupAddress,
+                s.IsPickedUp,
+                s.DeliveryAttemptCount,
+                s.IsAirportHandedOver,
                 s.Fee,
                 Status = s.Status.ToString(),
                 s.SubmissionSource,
@@ -2155,6 +2380,327 @@ public class ShipmentsController : ControllerBase
         return Ok(shipments);
     }
 
+    // GET: api/shipments/lookup/VL-7K9M2P4X (Admin & Staff — şube bankosu hızlı barkod / VL kodu sorgusu)
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpGet("lookup/{code}")]
+    public async Task<IActionResult> LookupShipmentForCounter(string code, CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(code) || InputSecurityGuard.ContainsUnsafeMarkupOrScript(code))
+            return BadRequest(new { message = "Geçerli bir takip kodu veya barkod okutun." });
+
+        var cleaned = Regex.Replace(code.Trim().ToUpperInvariant(), @"\s+", "");
+        var normalized = cleaned.StartsWith("VL-", StringComparison.Ordinal)
+            ? cleaned
+            : (cleaned.StartsWith("VL", StringComparison.Ordinal) && cleaned.Length > 4
+                ? $"VL-{cleaned[2..]}"
+                : $"VL-{cleaned}");
+
+        var baseQuery = _context.Shipments
+            .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute).ThenInclude(r => r!.Vehicle)
+            .Include(s => s.Events.OrderByDescending(e => e.Timestamp))
+            .AsQueryable();
+
+        var shipment = await baseQuery.FirstOrDefaultAsync(
+            s => s.TrackingCode == cleaned || s.TrackingCode == normalized,
+            ct);
+
+        if (shipment == null && cleaned.Length >= 4)
+        {
+            var suffixMatches = await baseQuery
+                .Where(s => s.TrackingCode.EndsWith(cleaned))
+                .Take(2)
+                .ToListAsync(ct);
+
+            if (suffixMatches.Count == 1)
+                shipment = suffixMatches[0];
+        }
+
+        if (shipment == null)
+            return NotFound(new { message = $"'{cleaned}' koduna ait gönderi bulunamadı." });
+
+        var isAdmin = User.IsInRole("Admin");
+
+        return Ok(new
+        {
+            shipment.Id,
+            shipment.TrackingCode,
+            DeliveryPin = isAdmin ? shipment.DeliveryPin : null,
+            HasDeliveryPin = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----",
+            shipment.SenderName,
+            shipment.SenderPhone,
+            shipment.RecipientName,
+            shipment.RecipientPhone,
+            shipment.RecipientEmail,
+            shipment.PinEmailSentAt,
+            shipment.DistrictId,
+            District = shipment.District.Name,
+            Corridor = shipment.District.Corridor.ToString(),
+            shipment.StreetAddress,
+            shipment.ContentDescription,
+            PackageType = shipment.PackageType.ToString(),
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            shipment.IsFragile,
+            shipment.IsExpress,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrictId,
+            OriginDistrict = shipment.OriginDistrict?.Name,
+            shipment.PickupAddress,
+            shipment.IsPickedUp,
+            shipment.DeliveryAttemptCount,
+            shipment.IsAirportHandedOver,
+            shipment.Fee,
+            Status = shipment.Status.ToString(),
+            shipment.SubmissionSource,
+            shipment.RequesterIp,
+            shipment.ApprovedAt,
+            shipment.AiCustomerWarning,
+            shipment.AiOperationNote,
+            DispatchCode = shipment.DeliveryRoute?.DispatchCode,
+            VehiclePlate = shipment.DeliveryRoute?.Vehicle?.LicensePlate,
+            shipment.CreatedAt,
+            shipment.EstimatedDeliveryAt,
+            Events = shipment.Events.Take(8).Select(e => new
+            {
+                Status = e.Status.ToString(),
+                e.Description,
+                e.Timestamp
+            }).ToList()
+        });
+    }
+
+    // PATCH: api/shipments/5/branch-intake (Admin & Staff — şube bankosunda fiziksel kabul + opsiyonel tartım)
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpPatch("{id}/branch-intake")]
+    public async Task<IActionResult> ConfirmBranchIntake(int id, [FromBody] BranchIntakeRequest? request, CancellationToken ct)
+    {
+        if (request != null && InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Note))
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
+
+        var shipment = await _context.Shipments
+            .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Kargo bulunamadı." });
+
+        if (shipment.Status == ShipmentStatus.PendingApproval)
+            return BadRequest(new { message = "Bu gönderi henüz yönetici onayı bekliyor. Önce yönetici onayı tamamlanmalıdır." });
+
+        if (shipment.Status != ShipmentStatus.Received)
+            return BadRequest(new { message = "Şube fiziksel kabulü yalnızca 'Alındı / Ön Kayıt' aşamasındaki gönderilerde yapılabilir." });
+
+        var oldWeight = shipment.WeightKg;
+        var oldDesi = shipment.VolumetricWeight;
+        var oldPkg = shipment.PackageType;
+        var oldFee = shipment.Fee;
+        var specChanged = false;
+
+        if (request != null && (request.WeightKg.HasValue || request.VolumetricWeight.HasValue || !string.IsNullOrWhiteSpace(request.PackageType)))
+        {
+            var nextPkg = !string.IsNullOrWhiteSpace(request.PackageType) &&
+                          Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg) &&
+                          Enum.IsDefined(typeof(PackageType), parsedPkg)
+                ? parsedPkg
+                : shipment.PackageType;
+
+            var newWeight = Math.Round(request.WeightKg ?? shipment.WeightKg, 2);
+            var newDesi = Math.Round(request.VolumetricWeight ?? shipment.VolumetricWeight, 2);
+
+            if (!LogisticsEngine.ValidatePackageSpecs(nextPkg, newWeight, newDesi, out _, out _, out var specError))
+                return BadRequest(new { message = specError });
+
+            if (nextPkg != oldPkg || Math.Abs(newWeight - oldWeight) >= 0.01 || Math.Abs(newDesi - oldDesi) >= 0.01)
+            {
+                specChanged = true;
+                shipment.PackageType = nextPkg;
+                shipment.WeightKg = newWeight;
+                shipment.VolumetricWeight = newDesi;
+            }
+        }
+
+        var wasAlreadyReceivedPhysically = shipment.IsPickedUp;
+        shipment.IsPickedUp = true;
+
+        if (specChanged)
+        {
+            shipment.Fee = _logisticsEngine.CalculateFee(
+                shipment.District,
+                shipment.WeightKg,
+                shipment.VolumetricWeight,
+                shipment.IsFragile,
+                shipment.IsExpress,
+                shipment.IsColdChain,
+                shipment.AirCargoDestinationCode,
+                shipment.PackageType,
+                shipment.IsDoorPickup,
+                shipment.OriginDistrict);
+        }
+
+        // Fiziksel kabul anında tahmini teslimat süresini güncel zamana göre tazele
+        shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+            shipment.District,
+            shipment.IsExpress,
+            shipment.PackageType,
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrict);
+
+        var noteSuffix = string.IsNullOrWhiteSpace(request?.Note) ? "" : $" Not: {request!.Note!.Trim()}";
+        string eventDesc;
+        if (!wasAlreadyReceivedPhysically && specChanged)
+        {
+            eventDesc = $"Gönderi şube bankosunda fiziksel olarak teslim alındı ve kabul tartımı güncellendi: {oldWeight:0.##} kg / {oldDesi:0.##} desi → {shipment.WeightKg:0.##} kg / {shipment.VolumetricWeight:0.##} desi (Ücret: {oldFee:F2} ₺ → {shipment.Fee:F2} ₺). Dağıtım havuzuna dahil edildi.{noteSuffix}";
+        }
+        else if (!wasAlreadyReceivedPhysically)
+        {
+            eventDesc = $"Gönderi şube bankosunda barkod/kod ile fiziksel olarak teslim alındı ve dağıtım havuzuna dahil edildi.{noteSuffix}";
+        }
+        else if (specChanged)
+        {
+            eventDesc = $"Şube kabul tartımı güncellendi: {oldWeight:0.##} kg / {oldDesi:0.##} desi → {shipment.WeightKg:0.##} kg / {shipment.VolumetricWeight:0.##} desi (Ücret: {oldFee:F2} ₺ → {shipment.Fee:F2} ₺).{noteSuffix}";
+        }
+        else
+        {
+            eventDesc = $"Şube bankosunda paket kontrol edildi (zaten dağıtım havuzunda).{noteSuffix}";
+        }
+
+        _context.ShipmentEvents.Add(new ShipmentEvent
+        {
+            ShipmentOrderId = shipment.Id,
+            Status = shipment.Status,
+            Description = eventDesc,
+            PerformedByUserId = ParseCurrentUserId()
+        });
+
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            message = !wasAlreadyReceivedPhysically
+                ? $"{shipment.TrackingCode} şubede fiziksel olarak teslim alındı ve dağıtım havuzuna eklendi (Ücret: {shipment.Fee:F2} ₺)."
+                : $"{shipment.TrackingCode} tartım/kabul bilgileri güncellendi (Ücret: {shipment.Fee:F2} ₺).",
+            shipment.Id,
+            shipment.TrackingCode,
+            IsPickedUp = shipment.IsPickedUp,
+            PackageType = shipment.PackageType.ToString(),
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            OldFee = oldFee,
+            shipment.Fee,
+            shipment.EstimatedDeliveryAt
+        });
+    }
+
+    // PATCH: api/shipments/5/branch-deliver (Admin & Staff — 2/2 şube rafından PIN doğrulamalı elden teslim)
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpPatch("{id}/branch-deliver")]
+    public async Task<IActionResult> DeliverFromBranchCounter(int id, [FromBody] BranchDeliverRequest? request, CancellationToken ct)
+    {
+        if (request != null && InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Note))
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
+
+        var shipment = await _context.Shipments
+            .Include(s => s.District)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Kargo bulunamadı." });
+
+        var isAdmin = User.IsInRole("Admin");
+
+        // Şube bankosundan elden teslim yalnızca 2 başarısız dağıtım sonrası rafta bekleyen gönderilerde açılır
+        if (shipment.Status != ShipmentStatus.InTransit ||
+            shipment.DeliveryRouteId != null ||
+            shipment.IsAirportHandedOver ||
+            shipment.DeliveryAttemptCount < 2)
+        {
+            return BadRequest(new { message = "Şubeden elden teslim yalnızca 2 başarısız dağıtım sonrası şubede beklemeye alınan gönderilerde yapılabilir." });
+        }
+
+        var hasValidPin = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
+        var trimmedPin = request?.DeliveryPin?.Trim();
+
+        if (!isAdmin && (!hasValidPin || string.IsNullOrWhiteSpace(trimmedPin)))
+            return BadRequest(new { message = "Şubeden elden teslim için alıcının 4 haneli teslimat PIN kodunu girin." });
+
+        var usedAdminOverride = false;
+        if (!string.IsNullOrWhiteSpace(trimmedPin) && hasValidPin)
+        {
+            if (PinFailureTracker.TryGetValue(shipment.Id, out var lockState) && lockState.LockedUntilUtc > DateTime.UtcNow)
+            {
+                var remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockState.LockedUntilUtc - DateTime.UtcNow).TotalMinutes));
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Bu kargo için çok fazla hatalı PIN denemesi yapıldı. Güvenlik nedeniyle {remainingMinutes} dakika sonra tekrar deneyin."
+                });
+            }
+
+            if (trimmedPin != shipment.DeliveryPin)
+            {
+                var updated = PinFailureTracker.AddOrUpdate(
+                    shipment.Id,
+                    _ => (1, DateTime.MinValue),
+                    (_, prev) =>
+                    {
+                        var count = prev.LockedUntilUtc <= DateTime.UtcNow && prev.Failures >= MaxFailedPinAttempts
+                            ? 1
+                            : prev.Failures + 1;
+                        var lockUntil = count >= MaxFailedPinAttempts
+                            ? DateTime.UtcNow.AddMinutes(PinLockoutMinutes)
+                            : DateTime.MinValue;
+                        return (count, lockUntil);
+                    });
+
+                if (updated.Failures >= MaxFailedPinAttempts)
+                {
+                    return StatusCode(StatusCodes.Status429TooManyRequests, new
+                    {
+                        message = $"Art arda {MaxFailedPinAttempts} kez hatalı PIN girildi. Bu kargonun teslimat PIN doğrulaması {PinLockoutMinutes} dakika kilitlendi."
+                    });
+                }
+
+                return BadRequest(new { message = $"Teslimat PIN kodu hatalı. (Kalan deneme: {MaxFailedPinAttempts - updated.Failures})" });
+            }
+
+            PinFailureTracker.TryRemove(shipment.Id, out _);
+        }
+        else if (isAdmin)
+        {
+            usedAdminOverride = true;
+        }
+
+        shipment.Status = ShipmentStatus.Delivered;
+        var noteSuffix = string.IsNullOrWhiteSpace(request?.Note) ? "" : $" Not: {request!.Note!.Trim()}";
+        _context.ShipmentEvents.Add(new ShipmentEvent
+        {
+            ShipmentOrderId = shipment.Id,
+            Status = ShipmentStatus.Delivered,
+            Description = usedAdminOverride
+                ? $"Gönderi şube bankosundan alıcıya elden teslim edildi (Yönetici manuel teslim onayı).{noteSuffix}"
+                : $"Gönderi şube bankosundan 4 haneli PIN doğrulaması ile alıcıya elden teslim edildi.{noteSuffix}",
+            PerformedByUserId = ParseCurrentUserId()
+        });
+
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            message = $"{shipment.TrackingCode} şube bankosundan alıcıya teslim edildi.",
+            shipment.Id,
+            shipment.TrackingCode,
+            Status = shipment.Status.ToString()
+        });
+    }
+
     // PATCH: api/shipments/5/status
     [Authorize(Roles = "Admin,Staff,Courier")]
     [HttpPatch("{id}/status")]
@@ -2184,8 +2730,21 @@ public class ShipmentsController : ControllerBase
                 return StatusCode(StatusCodes.Status403Forbidden, new { message = "Bu gönderi size atanmış bir sefere ait değil." });
 
             if (newStatus != ShipmentStatus.Delivered && newStatus != ShipmentStatus.InTransit)
-                return BadRequest(new { message = "Dağıtıcı yalnızca 'Teslim Edildi' veya 'Şubeye İade / Aktarmada' durumuna geçebilir." });
+                return BadRequest(new { message = "Dağıtıcı yalnızca 'Teslim Edildi' veya 'Şubeye İade / Havalimanı Devri' durumuna geçebilir." });
+
+            if (newStatus == ShipmentStatus.Delivered && !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode))
+                return BadRequest(new { message = "Şehir dışı hava kargo gönderileri alıcıya değil ADB Havalimanı Kargo Terminaline devredilir. 'Havalimanına Devret' seçeneğini kullanın." });
         }
+
+        // Şube personeli (Staff) kapıda müşteri teslimatı (Delivered) yapamaz; teslimat sahada kurye PIN'i veya Admin override ile yapılır
+        if (!isAdmin && !isCourier && newStatus == ShipmentStatus.Delivered)
+        {
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "Kapıda teslimat onayı yalnızca dağıtıcı (PIN doğrulamasıyla) veya yönetici tarafından yapılabilir." });
+        }
+
+        bool isAirportHandover = request.IsAirportHandover &&
+                                 newStatus == ShipmentStatus.InTransit &&
+                                 !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
 
         if (shipment.Status == ShipmentStatus.PendingApproval && newStatus != ShipmentStatus.Cancelled)
         {
@@ -2288,11 +2847,48 @@ public class ShipmentsController : ControllerBase
         }
 
         shipment.Status = newStatus;
-        var eventDescription = string.IsNullOrWhiteSpace(request.Description)
-            ? (adminPinOverride
-                ? $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi (Yönetici manuel teslim onayı)."
-                : $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi.")
-            : request.Description;
+
+        if (isAirportHandover)
+        {
+            shipment.IsAirportHandedOver = true;
+        }
+        else if (isCourier && newStatus == ShipmentStatus.InTransit)
+        {
+            // Dağıtıcı teslim edemedi (ulaşılamadı): deneme sayacını artır; 2. başarısız denemede şubeden teslim beklemeye geçer
+            shipment.DeliveryAttemptCount += 1;
+        }
+        else if (isAdmin && newStatus == ShipmentStatus.Received)
+        {
+            // Yönetici paketi tekrar dağıtım havuzuna aldığında şube bekleme kilidini ve havalimanı devrini sıfırla
+            shipment.DeliveryAttemptCount = 0;
+            shipment.IsAirportHandedOver = false;
+        }
+
+        string eventDescription;
+        if (isAirportHandover)
+        {
+            var destCity = GetAirCargoCityLabel(shipment.AirCargoDestinationCode!);
+            eventDescription = string.IsNullOrWhiteSpace(request.Description)
+                ? $"Gönderi ADB Havalimanı Kargo Terminaline teslim edildi; İstanbul Hub aktarmalı uçuşa verildi (Varış: {destCity})."
+                : request.Description.Trim();
+        }
+        else if (isCourier && newStatus == ShipmentStatus.InTransit)
+        {
+            var baseNote = string.IsNullOrWhiteSpace(request.Description)
+                ? "Alıcıya ulaşılamadı, paket şubeye iade ediliyor."
+                : request.Description.Trim();
+            eventDescription = shipment.DeliveryAttemptCount >= 2
+                ? $"{baseNote} (2. dağıtım denemesi başarısız — paket şubeden teslim beklemeye alındı, otomatik rotaya dahil edilmez.)"
+                : $"{baseNote} ({shipment.DeliveryAttemptCount}. dağıtım denemesi — sonraki seferde tekrar denenecek.)";
+        }
+        else
+        {
+            eventDescription = string.IsNullOrWhiteSpace(request.Description)
+                ? (adminPinOverride
+                    ? $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi (Yönetici manuel teslim onayı)."
+                    : $"Gönderi durumu '{LogisticsEngine.GetStatusLabel(newStatus)}' olarak güncellendi.")
+                : request.Description.Trim();
+        }
 
         _context.ShipmentEvents.Add(new ShipmentEvent
         {
@@ -2318,7 +2914,193 @@ public class ShipmentsController : ControllerBase
             }
         }
 
-        return Ok(new { message = "Durum güncellendi.", shipment.TrackingCode, Status = shipment.Status.ToString() });
+        return Ok(new
+        {
+            message = isAirportHandover
+                ? $"{shipment.TrackingCode} ADB Havalimanı Kargo Terminaline devredildi."
+                : (isCourier && newStatus == ShipmentStatus.InTransit && shipment.DeliveryAttemptCount >= 2
+                    ? $"{shipment.TrackingCode} 2. denemede teslim edilemedi; şubeden teslim beklemeye alındı."
+                    : "Durum güncellendi."),
+            shipment.TrackingCode,
+            Status = shipment.Status.ToString(),
+            shipment.DeliveryAttemptCount,
+            shipment.IsAirportHandedOver
+        });
+    }
+
+    // GET: api/shipments/pending-pickups (Admin, Staff, Courier — kapıdan alım bekleyen gönderiler)
+    [Authorize(Roles = "Admin,Staff,Courier")]
+    [HttpGet("pending-pickups")]
+    public async Task<IActionResult> GetPendingPickups(CancellationToken ct)
+    {
+        var list = await _context.Shipments
+            .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
+            .Where(s => s.IsDoorPickup
+                        && !s.IsPickedUp
+                        && s.Status != ShipmentStatus.PendingApproval
+                        && s.Status != ShipmentStatus.Cancelled
+                        && s.Status != ShipmentStatus.Delivered)
+            .OrderByDescending(s => s.IsExpress)
+            .ThenBy(s => s.CreatedAt)
+            .Select(s => new
+            {
+                s.Id,
+                s.TrackingCode,
+                Status = s.Status.ToString(),
+                s.SenderName,
+                s.SenderPhone,
+                OriginDistrictId = s.OriginDistrictId,
+                OriginDistrict = s.OriginDistrict != null ? s.OriginDistrict.Name : "Konak",
+                OriginLatitude = s.OriginDistrict != null ? s.OriginDistrict.Latitude : 38.4192,
+                OriginLongitude = s.OriginDistrict != null ? s.OriginDistrict.Longitude : 27.1287,
+                s.PickupAddress,
+                DestinationDistrict = s.District.Name,
+                s.AirCargoDestinationCode,
+                s.ContentDescription,
+                PackageType = s.PackageType.ToString(),
+                s.WeightKg,
+                s.VolumetricWeight,
+                s.IsFragile,
+                s.IsExpress,
+                s.IsColdChain,
+                s.CreatedAt,
+                s.EstimatedDeliveryAt
+            })
+            .ToListAsync(ct);
+
+        return Ok(list);
+    }
+
+    // PATCH: api/shipments/5/confirm-pickup (Admin, Staff, Courier — adresten alım teyidi)
+    [Authorize(Roles = "Admin,Staff,Courier")]
+    [HttpPatch("{id}/confirm-pickup")]
+    public async Task<IActionResult> ConfirmDoorPickup(int id, CancellationToken ct)
+    {
+        var shipment = await _context.Shipments
+            .Include(s => s.OriginDistrict)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Kargo bulunamadı." });
+
+        if (!shipment.IsDoorPickup)
+            return BadRequest(new { message = "Bu gönderi şubeye elden teslim olarak kayıtlıdır." });
+
+        if (shipment.Status == ShipmentStatus.Cancelled || shipment.Status == ShipmentStatus.Delivered)
+            return BadRequest(new { message = "İptal edilmiş veya teslim edilmiş gönderide alım teyidi yapılamaz." });
+
+        if (shipment.Status == ShipmentStatus.PendingApproval)
+            return BadRequest(new { message = "Bu gönderi henüz yönetici onayı bekliyor; onaylandıktan sonra alım teyidi yapılabilir." });
+
+        if (shipment.IsPickedUp)
+            return Ok(new { message = $"{shipment.TrackingCode} için kapıdan alım zaten teyit edilmiş.", shipment.TrackingCode, IsPickedUp = true });
+
+        var userId = ParseCurrentUserId();
+        var originLabel = shipment.OriginDistrict?.Name ?? "Gönderici adresi";
+        shipment.IsPickedUp = true;
+
+        _context.ShipmentEvents.Add(new ShipmentEvent
+        {
+            ShipmentOrderId = shipment.Id,
+            Status = shipment.Status,
+            Description = $"Gönderi göndericinin adresinden ({originLabel}) teslim alındı ve dağıtım/aktarma havuzuna dahil edildi.",
+            PerformedByUserId = userId
+        });
+
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            message = $"{shipment.TrackingCode} kapıdan teslim alındı olarak işaretlendi.",
+            shipment.TrackingCode,
+            IsPickedUp = true
+        });
+    }
+
+    // PATCH: api/shipments/5/weigh-in (Admin & Staff — şube kabul tartımı ve otomatik ücret güncelleme)
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpPatch("{id}/weigh-in")]
+    public async Task<IActionResult> UpdateBranchWeighIn(int id, [FromBody] WeighInRequest request, CancellationToken ct)
+    {
+        if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.Note))
+            return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
+
+        var shipment = await _context.Shipments
+            .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
+            .FirstOrDefaultAsync(s => s.Id == id, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Kargo bulunamadı." });
+
+        if (shipment.Status != ShipmentStatus.Received && shipment.Status != ShipmentStatus.PendingApproval)
+            return BadRequest(new { message = "Kabul tartımı yalnızca şubedeki (Alındı / Onay Bekliyor) gönderilerde güncellenebilir." });
+
+        var nextPkg = !string.IsNullOrWhiteSpace(request.PackageType) &&
+                      Enum.TryParse<PackageType>(request.PackageType, true, out var parsedPkg) &&
+                      Enum.IsDefined(typeof(PackageType), parsedPkg)
+            ? parsedPkg
+            : shipment.PackageType;
+
+        var newWeight = Math.Round(request.WeightKg, 2);
+        var newDesi = Math.Round(request.VolumetricWeight, 2);
+
+        if (!LogisticsEngine.ValidatePackageSpecs(nextPkg, newWeight, newDesi, out _, out _, out var specError))
+            return BadRequest(new { message = specError });
+
+        var oldWeight = shipment.WeightKg;
+        var oldDesi = shipment.VolumetricWeight;
+        var oldFee = shipment.Fee;
+
+        shipment.PackageType = nextPkg;
+        shipment.WeightKg = newWeight;
+        shipment.VolumetricWeight = newDesi;
+        shipment.Fee = _logisticsEngine.CalculateFee(
+            shipment.District,
+            newWeight,
+            newDesi,
+            shipment.IsFragile,
+            shipment.IsExpress,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            nextPkg,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrict);
+        shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+            shipment.District,
+            shipment.IsExpress,
+            nextPkg,
+            newWeight,
+            newDesi,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrict);
+
+        var noteSuffix = string.IsNullOrWhiteSpace(request.Note) ? "" : $" Not: {request.Note.Trim()}";
+        _context.ShipmentEvents.Add(new ShipmentEvent
+        {
+            ShipmentOrderId = shipment.Id,
+            Status = shipment.Status,
+            Description = $"Şube kabul tartımı güncellendi: {oldWeight:0.##} kg / {oldDesi:0.##} desi → {newWeight:0.##} kg / {newDesi:0.##} desi (Ücret: {oldFee:F2} ₺ → {shipment.Fee:F2} ₺).{noteSuffix}",
+            PerformedByUserId = ParseCurrentUserId()
+        });
+
+        await _context.SaveChangesAsync(ct);
+
+        return Ok(new
+        {
+            message = $"{shipment.TrackingCode} kabul tartımı güncellendi (Yeni ücret: {shipment.Fee:F2} ₺).",
+            shipment.Id,
+            shipment.TrackingCode,
+            PackageType = shipment.PackageType.ToString(),
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            OldFee = oldFee,
+            shipment.Fee,
+            shipment.EstimatedDeliveryAt
+        });
     }
 
     // GET: api/shipments/summary
@@ -2326,20 +3108,51 @@ public class ShipmentsController : ControllerBase
     [HttpGet("summary")]
     public async Task<IActionResult> GetSummary()
     {
+        var isAdmin = User.IsInRole("Admin");
         var shipments = await _context.Shipments.ToListAsync();
         var availableVehicleCount = await _context.Vehicles.CountAsync(v => v.IsAvailable);
         var totalVehicleCount = await _context.Vehicles.CountAsync();
+
+        var pendingPickupCount = shipments.Count(s =>
+            s.IsDoorPickup && !s.IsPickedUp &&
+            s.Status != ShipmentStatus.PendingApproval &&
+            s.Status != ShipmentStatus.Cancelled &&
+            s.Status != ShipmentStatus.Delivered);
+
+        var pendingBranchDropoffCount = shipments.Count(s =>
+            !s.IsDoorPickup && !s.IsPickedUp &&
+            s.Status != ShipmentStatus.PendingApproval &&
+            s.Status != ShipmentStatus.Cancelled &&
+            s.Status != ShipmentStatus.Delivered);
+
+        var heldAtBranchCount = shipments.Count(s =>
+            s.DeliveryAttemptCount >= 2 &&
+            s.Status != ShipmentStatus.Delivered &&
+            s.Status != ShipmentStatus.Cancelled);
+
+        var readyForDispatchCount = shipments.Count(s =>
+            s.DeliveryRouteId == null &&
+            (s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit) &&
+            s.IsPickedUp &&
+            !s.IsAirportHandedOver &&
+            s.DeliveryAttemptCount < 2);
 
         return Ok(new
         {
             TotalShipments = shipments.Count,
             PendingApprovalShipments = shipments.Count(s => s.Status == ShipmentStatus.PendingApproval),
-            PendingShipments = shipments.Count(s => s.Status == ShipmentStatus.Received || s.Status == ShipmentStatus.InTransit),
+            PendingShipments = readyForDispatchCount,
+            PendingPickupShipments = pendingPickupCount,
+            PendingBranchDropoffShipments = pendingBranchDropoffCount,
+            HeldAtBranchShipments = heldAtBranchCount,
             OutForDeliveryShipments = shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery),
             DeliveredShipments = shipments.Count(s => s.Status == ShipmentStatus.Delivered),
-            TotalRevenue = shipments
-                .Where(s => s.Status != ShipmentStatus.Cancelled && s.Status != ShipmentStatus.PendingApproval)
-                .Sum(s => s.Fee),
+            // Rol izolasyonu: Toplam ciro finansal veri olduğu için yalnızca Admin rolüne döndürülür
+            TotalRevenue = isAdmin
+                ? shipments
+                    .Where(s => s.Status != ShipmentStatus.Cancelled && s.Status != ShipmentStatus.PendingApproval)
+                    .Sum(s => s.Fee)
+                : (decimal?)null,
             AvailableVehicleCount = availableVehicleCount,
             TotalVehicleCount = totalVehicleCount
         });

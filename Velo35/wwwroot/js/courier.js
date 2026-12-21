@@ -1,7 +1,8 @@
 /* ==========================================================================
    VELO35 - DAĞITICI (KURYE) PANELİ JAVASCRIPT (js/courier.js)
-   courier.html oturum, atanmış seferler, Leaflet rota haritası,
-   açık sefer üstlenme ve PIN doğrulamalı teslimat işlemlerini yönetir.
+   courier.html oturum, tüm filo araç seçimiyle dağıtıma çıkış, açık sefer
+   üstlenme, aktif sefer haritası, Sıradaki Durak kartı, kapıdan alım görevleri,
+   ADB Havalimanı devri ve PIN doğrulamalı teslimat işlemlerini yönetir.
    ========================================================================== */
 
 const API_BASE = "";
@@ -17,12 +18,33 @@ const CORRIDOR_COLORS = {
   West: "#7C3AED"
 };
 
+const FAILURE_REASONS = [
+  "Alıcı adreste yok",
+  "Telefon cevapsız",
+  "Adres eksik / hatalı",
+  "Alıcı reddetti"
+];
+
 let currentCourier = null;
 let allVisibleRoutes = [];
+let pendingPickups = [];
+let pendingOverview = null;
 let selectedRouteId = null;
+
+// Dağıtıma Çık konsolu durumları
+let selectedVehicleId = null; // null = Otomatik En Uygun Araç
+let activeCorridorFilter = "ALL"; // ALL | North | South | Central | East | West
+let selectedShipmentIds = new Set();
+let hasAutoInitializedSelection = false;
+let initialTabChosen = false;
+
 let courierMap = null;
 let courierLayerGroup = null;
 let stopMarkersById = new Map();
+
+// Brifing sesli okuma (Web Speech API - tr-TR) durumu
+let currentBriefingText = "";
+let isSpeakingBrief = false;
 
 function escapeHtml(text) {
   if (text === null || text === undefined) return "";
@@ -51,6 +73,27 @@ function formatStatus(status) {
   return map[status] || status || "—";
 }
 
+function formatStopStatus(stop) {
+  if (stop?.isAirportHandedOver) return "ADB Uçuşa Verildi";
+  if (stop?.status === "InTransit" && Number(stop.deliveryAttemptCount || 0) >= 2) {
+    return "Şubede Bekliyor (2/2)";
+  }
+  return formatStatus(stop?.status);
+}
+
+function stopBadgeClass(stop) {
+  if (stop?.status === "Delivered" || stop?.isAirportHandedOver) return "badge-success";
+  if (stop?.status === "InTransit" && Number(stop.deliveryAttemptCount || 0) >= 2) return "badge-error";
+  if (stop?.status === "InTransit") return "badge-warn";
+  if (stop?.status === "Cancelled") return "badge-error";
+  if (stop?.status === "OutForDelivery") return "badge-dark";
+  return "";
+}
+
+function isStopCompleted(stop) {
+  return stop?.status === "Delivered" || Boolean(stop?.isAirportHandedOver);
+}
+
 function formatPackageType(pkg) {
   const map = { Envelope: "Zarf", Box: "Koli", Pallet: "Palet" };
   return map[pkg] || pkg || "Koli";
@@ -59,14 +102,6 @@ function formatPackageType(pkg) {
 function formatVehicleType(type) {
   const map = { Motorcycle: "Motokurye", Van: "Panelvan", Truck: "Kamyonet", Refrigerated: "Frigorifik" };
   return map[type] || type || "—";
-}
-
-function statusBadgeClass(status) {
-  if (status === "Delivered") return "badge-success";
-  if (status === "InTransit") return "badge-warn";
-  if (status === "Cancelled") return "badge-error";
-  if (status === "OutForDelivery") return "badge-dark";
-  return "";
 }
 
 const TURKEY_TIME_ZONE = "Europe/Istanbul";
@@ -118,7 +153,7 @@ function formatDate(isoString) {
         return `${day}.${month}.${year} ${hour}:${minute}`;
       }
     } catch {
-      // Aşağıdaki UTC+3 yedeğine düş
+      // UTC+3 yedeğine düş
     }
   }
 
@@ -156,7 +191,7 @@ function showToast(message, type = "info") {
 
   setTimeout(() => {
     if (toast.isConnected) toast.remove();
-  }, 4500);
+  }, 5000);
 }
 
 async function authFetch(path, options = {}, requiresAuth = true) {
@@ -169,7 +204,7 @@ async function authFetch(path, options = {}, requiresAuth = true) {
   try {
     const response = await fetch(`${API_BASE}${path}`, { ...options, headers });
     if (response.status === 401 && requiresAuth) {
-      handleLogout(false);
+      handleLogout();
       throw new Error("Oturum süreniz doldu, lütfen tekrar giriş yapın.");
     }
 
@@ -219,16 +254,21 @@ function initTheme() {
 }
 
 /* --------------------------------------------------------------------------
-   OTURUM VE GİRİŞ
+   OTURUM VE ÇIKIŞ (Tek giriş noktası: panel.html)
    -------------------------------------------------------------------------- */
 function handleLogout() {
+  stopBriefingSpeech();
   localStorage.removeItem(TOKEN_STORAGE_KEY);
   currentCourier = null;
   allVisibleRoutes = [];
+  pendingPickups = [];
+  pendingOverview = null;
   selectedRouteId = null;
-
-  // Tek ortak giriş ekranına (panel.html) yönlendir
   window.location.replace("panel.html");
+}
+
+function initSessionControls() {
+  document.getElementById("courier-logout-btn")?.addEventListener("click", () => handleLogout());
 }
 
 async function checkSessionOnLoad() {
@@ -250,91 +290,13 @@ async function checkSessionOnLoad() {
   }
 }
 
-function initLoginForm() {
-  const form = document.getElementById("courier-login-form");
-  const emailInput = document.getElementById("courier-email");
-  const passInput = document.getElementById("courier-password");
-  const emailErr = document.getElementById("courier-email-error");
-  const passErr = document.getElementById("courier-password-error");
-  const submitBtn = document.getElementById("courier-login-submit");
-
-  const toggleBtn = document.getElementById("courier-toggle-pass");
-  const eyeOpen = document.getElementById("c-eye-open");
-  const eyeClosed = document.getElementById("c-eye-closed");
-
-  toggleBtn?.addEventListener("click", () => {
-    const hidden = passInput.type === "password";
-    passInput.type = hidden ? "text" : "password";
-    eyeOpen?.classList.toggle("hidden", hidden);
-    eyeClosed?.classList.toggle("hidden", !hidden);
-  });
-
-  document.getElementById("courier-logout-btn")?.addEventListener("click", () => handleLogout(true));
-
-  emailInput?.addEventListener("input", () => {
-    if (emailErr) emailErr.textContent = "";
-    emailInput.classList.remove("is-invalid");
-  });
-  passInput?.addEventListener("input", () => {
-    if (passErr) passErr.textContent = "";
-    passInput.classList.remove("is-invalid");
-  });
-
-  form?.addEventListener("submit", async (e) => {
-    e.preventDefault();
-    const email = emailInput.value.trim();
-    const password = passInput.value;
-    let valid = true;
-
-    if (!email) {
-      if (emailErr) emailErr.textContent = "E-posta alanı zorunludur.";
-      emailInput.classList.add("is-invalid");
-      valid = false;
-    }
-    if (!password) {
-      if (passErr) passErr.textContent = "Şifre alanı zorunludur.";
-      passInput.classList.add("is-invalid");
-      valid = false;
-    }
-    if (!valid) return;
-
-    submitBtn.disabled = true;
-    submitBtn.textContent = "Giriş yapılıyor...";
-    try {
-      const res = await authFetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, password })
-      }, false);
-
-      localStorage.setItem(TOKEN_STORAGE_KEY, res.token);
-      form.reset();
-
-      if (res.role !== "Courier") {
-        window.location.replace("panel.html");
-        return;
-      }
-
-      showToast(`Hoş geldin, ${res.fullName}. İyi sürüşler!`, "success");
-      enterCourierDashboard({ id: res.id, fullName: res.fullName, email: res.email, role: res.role });
-    } catch (err) {
-      showToast(err.message, "error");
-    } finally {
-      submitBtn.disabled = false;
-      submitBtn.textContent = "Dağıtıcı paneline gir";
-    }
-  });
-}
-
-function enterCourierDashboard(user) {
+async function enterCourierDashboard(user) {
   currentCourier = { ...user, id: Number(user.id) };
   document.getElementById("courier-display-name").textContent = currentCourier.fullName || currentCourier.email;
   document.getElementById("courier-user-bar")?.classList.remove("hidden");
-  document.getElementById("courier-login-section")?.classList.add("hidden");
   document.getElementById("courier-dashboard")?.classList.remove("hidden");
 
-  setCourierTab("active");
-  loadCourierRoutes();
+  await loadCourierData(false);
 }
 
 /* --------------------------------------------------------------------------
@@ -344,7 +306,8 @@ function setCourierTab(target) {
   const buttons = document.querySelectorAll("[data-ctab]");
   const panels = [
     document.getElementById("ctab-active"),
-    document.getElementById("ctab-open"),
+    document.getElementById("ctab-dispatch"),
+    document.getElementById("ctab-pickups"),
     document.getElementById("ctab-completed")
   ];
 
@@ -361,6 +324,8 @@ function setCourierTab(target) {
 
   if (target === "active") {
     refreshCourierMapLayout();
+  } else {
+    stopBriefingSpeech();
   }
 }
 
@@ -368,8 +333,10 @@ function initTabs() {
   document.querySelectorAll("[data-ctab]").forEach((btn) => {
     btn.addEventListener("click", () => setCourierTab(btn.getAttribute("data-ctab") || "active"));
   });
-  document.getElementById("courier-goto-open-btn")?.addEventListener("click", () => setCourierTab("open"));
-  document.getElementById("courier-refresh-btn")?.addEventListener("click", () => loadCourierRoutes(true));
+  document.getElementById("courier-goto-dispatch-btn")?.addEventListener("click", () => setCourierTab("dispatch"));
+  document.getElementById("courier-goto-pickups-btn")?.addEventListener("click", () => setCourierTab("pickups"));
+  document.getElementById("courier-back-active-btn")?.addEventListener("click", () => setCourierTab("active"));
+  document.getElementById("courier-refresh-btn")?.addEventListener("click", () => loadCourierData(true));
 }
 
 /* --------------------------------------------------------------------------
@@ -423,13 +390,142 @@ function buildGoogleMapsUrl(route) {
   return url;
 }
 
+/* --------------------------------------------------------------------------
+   SEFER BRİFİNGİ & SESLİ OKUMA (Web Speech API - tr-TR)
+   -------------------------------------------------------------------------- */
+function isSpeechSupported() {
+  return typeof window !== "undefined" &&
+    "speechSynthesis" in window &&
+    typeof window.SpeechSynthesisUtterance === "function";
+}
+
+function pickTurkishVoice() {
+  if (!isSpeechSupported()) return null;
+  const voices = window.speechSynthesis.getVoices() || [];
+  const trVoices = voices.filter((v) => String(v.lang || "").toLowerCase().startsWith("tr"));
+  if (trVoices.length === 0) return null;
+  const preferredTokens = ["emel", "google", "microsoft", "yelda"];
+  for (const token of preferredTokens) {
+    const match = trVoices.find((v) => String(v.name || "").toLowerCase().includes(token));
+    if (match) return match;
+  }
+  return trVoices[0];
+}
+
+function formatBriefingForSpeech(text) {
+  return String(text || "")
+    .replace(/\bkg\b/gi, "kilogram")
+    .replace(/\bkm\b/gi, "kilometre")
+    .replace(/\bdk\b/gi, "dakika")
+    .replace(/\bADB\b/g, "Adnan Menderes Havalimanı");
+}
+
+function updateSpeakButtonUi(speaking) {
+  const btn = document.getElementById("courier-brief-speak-btn");
+  const label = document.getElementById("courier-brief-speak-label");
+  if (!btn) return;
+  const playIcon = btn.querySelector(".speak-icon-play");
+  const stopIcon = btn.querySelector(".speak-icon-stop");
+
+  btn.classList.toggle("is-speaking", speaking);
+  btn.setAttribute("aria-pressed", speaking ? "true" : "false");
+  playIcon?.classList.toggle("hidden", speaking);
+  stopIcon?.classList.toggle("hidden", !speaking);
+  if (label) label.textContent = speaking ? "Durdur" : "Sesli Dinle";
+}
+
+function stopBriefingSpeech() {
+  if (isSpeechSupported()) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Tarayıcı iptal hatası sessizce geçilir
+    }
+  }
+  isSpeakingBrief = false;
+  updateSpeakButtonUi(false);
+}
+
+function toggleBriefingSpeech() {
+  if (!isSpeechSupported()) return;
+  if (isSpeakingBrief) {
+    stopBriefingSpeech();
+    return;
+  }
+  if (!currentBriefingText) return;
+
+  try {
+    window.speechSynthesis.cancel();
+  } catch {}
+
+  const utterance = new window.SpeechSynthesisUtterance(formatBriefingForSpeech(currentBriefingText));
+  utterance.lang = "tr-TR";
+  utterance.rate = 0.98;
+  utterance.pitch = 1.0;
+
+  const voice = pickTurkishVoice();
+  if (voice) utterance.voice = voice;
+
+  utterance.onstart = () => {
+    isSpeakingBrief = true;
+    updateSpeakButtonUi(true);
+  };
+  utterance.onend = () => {
+    isSpeakingBrief = false;
+    updateSpeakButtonUi(false);
+  };
+  utterance.onerror = () => {
+    isSpeakingBrief = false;
+    updateSpeakButtonUi(false);
+  };
+
+  isSpeakingBrief = true;
+  updateSpeakButtonUi(true);
+  window.speechSynthesis.speak(utterance);
+}
+
+function initBriefingSpeech() {
+  const btn = document.getElementById("courier-brief-speak-btn");
+  btn?.addEventListener("click", toggleBriefingSpeech);
+
+  if (isSpeechSupported()) {
+    try {
+      window.speechSynthesis.getVoices();
+      window.speechSynthesis.onvoiceschanged = () => {
+        window.speechSynthesis.getVoices();
+      };
+    } catch {}
+  }
+
+  window.addEventListener("beforeunload", stopBriefingSpeech);
+}
+
+function renderActiveBriefing(route) {
+  const card = document.getElementById("courier-brief-card");
+  const textEl = document.getElementById("courier-brief-text");
+  const speakBtn = document.getElementById("courier-brief-speak-btn");
+  if (!card || !textEl) return;
+
+  const brief = String(route?.aiDispatchBrief || "").trim();
+  if (brief !== currentBriefingText) {
+    stopBriefingSpeech();
+  }
+  currentBriefingText = brief;
+
+  if (!brief) {
+    card.classList.add("hidden");
+    return;
+  }
+
+  textEl.textContent = brief;
+  card.classList.remove("hidden");
+  speakBtn?.classList.toggle("hidden", !isSpeechSupported());
+}
+
 function renderActiveRouteMap(route) {
   const titleEl = document.getElementById("cmap-title");
   const metaEl = document.getElementById("cmap-meta");
   const gmapsLink = document.getElementById("cmap-gmaps-link");
-  const briefBox = document.getElementById("cmap-ai-brief");
-  const briefText = document.getElementById("cmap-ai-brief-text");
-  const providerBadge = document.getElementById("cmap-provider-badge");
 
   if (titleEl) titleEl.textContent = `${route.dispatchCode} · ${formatCorridor(route.corridor)} Koridoru`;
   if (metaEl) metaEl.textContent = `${route.vehiclePlate} (${route.vehicleModel}) · ${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk · ${route.totalWeightKg ?? 0} kg`;
@@ -441,16 +537,6 @@ function renderActiveRouteMap(route) {
       gmapsLink.classList.remove("hidden");
     } else {
       gmapsLink.classList.add("hidden");
-    }
-  }
-
-  if (briefBox && briefText) {
-    if (route.aiDispatchBrief) {
-      briefText.textContent = route.aiDispatchBrief;
-      if (providerBadge) providerBadge.textContent = route.optimizationProvider || "OpenRouteService";
-      briefBox.classList.remove("hidden");
-    } else {
-      briefBox.classList.add("hidden");
     }
   }
 
@@ -478,10 +564,10 @@ function renderActiveRouteMap(route) {
 
   const bounds = [KONAK_HUB_COORDS, ...path];
   (route.stops || []).forEach((stop) => {
-    const isDelivered = stop.status === "Delivered";
-    const isReturned = stop.status === "InTransit";
-    const bg = isDelivered ? "#15803D" : isReturned ? "#D97706" : color;
-    const label = isDelivered ? "✓" : isReturned ? "!" : String(stop.sequence);
+    const isDone = isStopCompleted(stop);
+    const isReturned = stop.status === "InTransit" && !stop.isAirportHandedOver;
+    const bg = isDone ? "#15803D" : isReturned ? "#D97706" : color;
+    const label = isDone ? "✓" : isReturned ? "!" : String(stop.sequence);
 
     const icon = window.L.divIcon({
       className: "",
@@ -496,7 +582,7 @@ function renderActiveRouteMap(route) {
         <strong>${stop.sequence}. Durak · ${escapeHtml(stop.trackingCode)}</strong><br>
         <span>${escapeHtml(stop.recipientName)}</span><br>
         <small>${escapeHtml(stop.district)} — ${escapeHtml(stop.streetAddress || "Adres belirtilmedi")}</small><br>
-        <small>${escapeHtml(formatPackageType(stop.packageType))} · ${stop.weightKg} kg · ${escapeHtml(formatStatus(stop.status))}</small>
+        <small>${escapeHtml(formatPackageType(stop.packageType))} · ${stop.weightKg} kg · ${escapeHtml(formatStopStatus(stop))}</small>
       </div>
     `);
     courierLayerGroup.addLayer(marker);
@@ -528,14 +614,77 @@ function getMyCompletedRoutes() {
   return allVisibleRoutes.filter((r) => r.isCompleted && Number(r.assignedCourierId) === uid);
 }
 
-async function loadCourierRoutes(notify = false) {
+function getReadyShipments() {
+  return Array.isArray(pendingOverview?.readyShipments) ? pendingOverview.readyShipments : [];
+}
+
+function getFleetVehicles() {
+  return Array.isArray(pendingOverview?.vehicles) ? pendingOverview.vehicles : [];
+}
+
+async function loadCourierData(notify = false) {
   try {
-    const routes = await authFetch("/api/routes");
+    const [routes, pickups, overview] = await Promise.all([
+      authFetch("/api/routes"),
+      authFetch("/api/shipments/pending-pickups").catch(() => []),
+      authFetch("/api/routes/pending-overview").catch(() => null)
+    ]);
     allVisibleRoutes = Array.isArray(routes) ? routes : [];
+    pendingPickups = Array.isArray(pickups) ? pickups : [];
+    pendingOverview = overview;
+
+    syncSelectionWithReadyPool();
     renderAllCourierViews();
-    if (notify) showToast("Sefer listesi güncellendi.");
+
+    // İlk açılışta: aktif sefer varsa Aktif Seferim'i, yoksa ve hazır kargo/açık sefer varsa doğrudan Dağıtıma Çık sekmesini aç
+    if (!initialTabChosen) {
+      initialTabChosen = true;
+      const myActive = getMyActiveRoutes();
+      const readyCount = getReadyShipments().length;
+      const openCount = getOpenRoutes().length;
+      if (myActive.length > 0) {
+        setCourierTab("active");
+      } else if (readyCount > 0 || openCount > 0) {
+        setCourierTab("dispatch");
+      } else if (pendingPickups.length > 0) {
+        setCourierTab("pickups");
+      } else {
+        setCourierTab("active");
+      }
+    }
+
+    if (notify) showToast("Saha verileri, şube havuzu ve filo durumu güncellendi.");
   } catch (err) {
-    showToast(err.message || "Seferler yüklenemedi.", "error");
+    showToast(err.message || "Saha verileri yüklenemedi.", "error");
+  }
+}
+
+function syncSelectionWithReadyPool() {
+  const ready = getReadyShipments();
+  const readyIdSet = new Set(ready.map((s) => s.id));
+  selectedShipmentIds = new Set([...selectedShipmentIds].filter((id) => readyIdSet.has(id)));
+
+  // Seçili araç görevdeyse otomatik moda geri çek
+  const vehicles = getFleetVehicles();
+  if (selectedVehicleId !== null) {
+    const v = vehicles.find((item) => Number(item.id) === Number(selectedVehicleId));
+    if (!v || !v.isAvailable) {
+      selectedVehicleId = null;
+    }
+  }
+
+  // İlk yüklemede en dolu koridoru otomatik seç ki kurye tek tıkla çıkabilsin
+  if (!hasAutoInitializedSelection && ready.length > 0) {
+    hasAutoInitializedSelection = true;
+    const corridors = Array.isArray(pendingOverview?.corridors) ? pendingOverview.corridors : [];
+    const topCorridor = [...corridors].sort((a, b) => Number(b.pendingCount || 0) - Number(a.pendingCount || 0))[0];
+    if (topCorridor && topCorridor.pendingCount > 0) {
+      activeCorridorFilter = topCorridor.corridor;
+      ready.filter((s) => s.corridor === topCorridor.corridor).forEach((s) => selectedShipmentIds.add(s.id));
+    } else {
+      activeCorridorFilter = "ALL";
+      ready.forEach((s) => selectedShipmentIds.add(s.id));
+    }
   }
 }
 
@@ -543,25 +692,49 @@ function renderAllCourierViews() {
   const myActive = getMyActiveRoutes();
   const openRoutes = getOpenRoutes();
   const completed = getMyCompletedRoutes();
+  const readyShipments = getReadyShipments();
+  const vehicles = getFleetVehicles();
+  const availVehicleCount = vehicles.filter((v) => v.isAvailable).length;
 
   const remainingStops = myActive.reduce(
     (sum, r) => sum + (r.stops || []).filter((s) => s.status === "OutForDelivery").length,
     0
   );
-  const deliveredStops = [...myActive, ...completed].reduce(
-    (sum, r) => sum + (r.stops || []).filter((s) => s.status === "Delivered").length,
-    0
-  );
 
-  document.getElementById("ckpi-active-routes").textContent = String(myActive.length);
-  document.getElementById("ckpi-remaining-stops").textContent = String(remainingStops);
-  document.getElementById("ckpi-delivered-stops").textContent = String(deliveredStops);
-  document.getElementById("ckpi-open-routes").textContent = String(openRoutes.length);
+  const activeKpiEl = document.getElementById("ckpi-active-routes");
+  if (activeKpiEl) {
+    activeKpiEl.textContent = myActive.length > 0 ? `${remainingStops} Durak` : "Yok";
+  }
+  const readyKpiEl = document.getElementById("ckpi-ready-shipments");
+  if (readyKpiEl) readyKpiEl.textContent = `${readyShipments.length} Kargo`;
+  const vehKpiEl = document.getElementById("ckpi-available-vehicles");
+  if (vehKpiEl) vehKpiEl.textContent = `${availVehicleCount} / ${vehicles.length}`;
+  const pickupKpiEl = document.getElementById("ckpi-pending-pickups");
+  if (pickupKpiEl) pickupKpiEl.textContent = String(pendingPickups.length);
 
-  const openBadge = document.getElementById("ctab-open-badge");
-  if (openBadge) {
-    openBadge.textContent = String(openRoutes.length);
-    openBadge.classList.toggle("hidden", openRoutes.length === 0);
+  const activeBadge = document.getElementById("ctab-active-badge");
+  if (activeBadge) {
+    activeBadge.textContent = String(remainingStops);
+    activeBadge.classList.toggle("hidden", myActive.length === 0);
+  }
+
+  const dispatchTotal = readyShipments.length + openRoutes.length;
+  const dispatchBadge = document.getElementById("ctab-dispatch-badge");
+  if (dispatchBadge) {
+    dispatchBadge.textContent = String(dispatchTotal);
+    dispatchBadge.classList.toggle("hidden", dispatchTotal === 0);
+  }
+
+  const pickupsBadge = document.getElementById("ctab-pickups-badge");
+  if (pickupsBadge) {
+    pickupsBadge.textContent = String(pendingPickups.length);
+    pickupsBadge.classList.toggle("hidden", pendingPickups.length === 0);
+  }
+
+  const completedBadge = document.getElementById("ctab-completed-badge");
+  if (completedBadge) {
+    completedBadge.textContent = String(completed.length);
+    completedBadge.classList.toggle("hidden", completed.length === 0);
   }
 
   if (myActive.length > 0 && !myActive.some((r) => r.id === selectedRouteId)) {
@@ -570,21 +743,260 @@ function renderAllCourierViews() {
     selectedRouteId = null;
   }
 
-  renderActiveWorkspace(myActive);
-  renderOpenRoutesGrid(openRoutes);
+  renderActiveWorkspace(myActive, readyShipments.length, availVehicleCount, openRoutes.length);
+  renderDispatchTab(openRoutes, myActive);
+  renderPendingPickupsGrid(pendingPickups);
   renderCompletedRoutesGrid(completed);
 }
 
-function renderActiveWorkspace(myActive) {
+/* --------------------------------------------------------------------------
+   ORTAK DURAK AKSİYON HTML & HANDLER'LARI (PIN / ADB DEVRİ / 1-TAP ULAŞILAMADI)
+   -------------------------------------------------------------------------- */
+function buildStopActionMarkup(stop) {
+  if (stop.status !== "OutForDelivery") return "";
+
+  const isAirCargo = Boolean(stop.airCargoDestinationCode);
+  if (isAirCargo) {
+    return `
+      <div class="courier-air-handover-box">
+        <div class="courier-air-handover-copy">
+          <strong>ADB Havalimanı Kargo Terminali Devri</strong>
+          <span>Şehir dışı hava kargo (${escapeHtml(stop.airCargoDestinationCode)}) — alıcı PIN'i gerekmez; paketi terminale teslim edince onayla.</span>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm air-handover-btn">Havalimanına Devret (Uçuşa Ver)</button>
+      </div>
+    `;
+  }
+
+  const nextAttemptNumber = Number(stop.deliveryAttemptCount || 0) + 1;
+  const attemptWarnText = nextAttemptNumber >= 2
+    ? "2/2 Son Deneme: İade edilirse paket şubeden teslim beklemeye alınır."
+    : "1/2 Deneme: Paket şubeye iade edilir, sonraki seferde tekrar denenir.";
+
+  return `
+    <form class="courier-pin-form" novalidate>
+      <input type="text" class="form-input mono courier-pin-input" inputmode="numeric" maxlength="4" placeholder="PIN (4 hane)" aria-label="Müşteri teslimat PIN kodu" required>
+      <button type="submit" class="btn btn-primary btn-sm deliver-btn">Teslim edildi</button>
+      <button type="button" class="btn btn-danger-ghost btn-sm toggle-fail-btn">Ulaşılamadı</button>
+    </form>
+    <div class="courier-fail-drawer hidden">
+      <div class="courier-fail-drawer-head">
+        <span>Teslim Edilememe Nedeni Seç</span>
+        <span class="mono" style="font-size:0.72rem;">${escapeHtml(attemptWarnText)}</span>
+      </div>
+      <div class="fail-reason-chips">
+        ${FAILURE_REASONS.map((reason, idx) => `
+          <button type="button" class="fail-reason-chip${idx === 0 ? " is-selected" : ""}" data-reason="${escapeHtml(reason)}">${escapeHtml(reason)}</button>
+        `).join("")}
+      </div>
+      <div class="courier-fail-note-row">
+        <input type="text" class="form-input fail-note-input" placeholder="İsteğe bağlı kısa saha notu (örn. kapı zili bozuk)" maxlength="140">
+        <button type="button" class="btn btn-danger-ghost btn-sm confirm-fail-btn">İade Olarak Kaydet</button>
+        <button type="button" class="btn btn-ghost btn-sm cancel-fail-btn">Vazgeç</button>
+      </div>
+    </div>
+  `;
+}
+
+function attachStopActionHandlers(container, route, stop) {
+  const airBtn = container.querySelector(".air-handover-btn");
+  if (airBtn) {
+    airBtn.addEventListener("click", async () => {
+      airBtn.disabled = true;
+      airBtn.textContent = "Devrediliyor...";
+      try {
+        const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            newStatus: "InTransit",
+            isAirportHandover: true,
+            description: `${route.dispatchCode} seferinde ADB Havalimanı Kargo Terminaline teslim edildi (${stop.airCargoDestinationCode} uçuşu için İstanbul Hub aktarmalı sevk).`
+          })
+        });
+        showToast(res.message || `${stop.trackingCode} ADB Havalimanına devredildi!`, "success");
+        await loadCourierData();
+      } catch (err) {
+        showToast(err.message, "error");
+        airBtn.disabled = false;
+        airBtn.textContent = "Havalimanına Devret (Uçuşa Ver)";
+      }
+    });
+    return;
+  }
+
+  const pinForm = container.querySelector(".courier-pin-form");
+  if (!pinForm) return;
+
+  const pinInput = pinForm.querySelector(".courier-pin-input");
+  const deliverBtn = pinForm.querySelector(".deliver-btn");
+  const toggleFailBtn = pinForm.querySelector(".toggle-fail-btn");
+  const failDrawer = container.querySelector(".courier-fail-drawer");
+  const confirmFailBtn = failDrawer?.querySelector(".confirm-fail-btn");
+  const cancelFailBtn = failDrawer?.querySelector(".cancel-fail-btn");
+  const failNoteInput = failDrawer?.querySelector(".fail-note-input");
+
+  let selectedReason = FAILURE_REASONS[0];
+
+  failDrawer?.querySelectorAll(".fail-reason-chip").forEach((chip) => {
+    chip.addEventListener("click", () => {
+      selectedReason = chip.getAttribute("data-reason") || FAILURE_REASONS[0];
+      failDrawer.querySelectorAll(".fail-reason-chip").forEach((c) => c.classList.toggle("is-selected", c === chip));
+    });
+  });
+
+  toggleFailBtn?.addEventListener("click", () => {
+    failDrawer?.classList.toggle("hidden");
+  });
+
+  cancelFailBtn?.addEventListener("click", () => {
+    failDrawer?.classList.add("hidden");
+  });
+
+  pinForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const pin = (pinInput?.value || "").trim();
+    if (!/^\d{4}$/.test(pin)) {
+      showToast("Müşteriden alınan 4 haneli teslimat PIN kodunu girin.", "error");
+      pinInput?.focus();
+      return;
+    }
+
+    deliverBtn.disabled = true;
+    deliverBtn.textContent = "Doğrulanıyor...";
+    try {
+      const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          newStatus: "Delivered",
+          description: `${route.dispatchCode} seferinde ${stop.sequence}. durakta PIN doğrulamasıyla teslim edildi.`,
+          deliveryPin: pin
+        })
+      });
+      showToast(res.message || `${stop.trackingCode} teslim edildi!`, "success");
+      await loadCourierData();
+    } catch (err) {
+      showToast(err.message, "error");
+      deliverBtn.disabled = false;
+      deliverBtn.textContent = "Teslim edildi";
+      pinInput?.select();
+    }
+  });
+
+  confirmFailBtn?.addEventListener("click", async () => {
+    const extraNote = failNoteInput?.value?.trim() || "";
+    const description = extraNote
+      ? `${route.dispatchCode} seferinde teslim edilemedi (${selectedReason}): ${extraNote}`
+      : `${route.dispatchCode} seferinde teslim edilemedi: ${selectedReason}.`;
+
+    confirmFailBtn.disabled = true;
+    confirmFailBtn.textContent = "Kaydediliyor...";
+    try {
+      const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          newStatus: "InTransit",
+          isAirportHandover: false,
+          description
+        })
+      });
+      showToast(res.message || `${stop.trackingCode} iade olarak kaydedildi.`, "success");
+      await loadCourierData();
+    } catch (err) {
+      showToast(err.message, "error");
+      confirmFailBtn.disabled = false;
+      confirmFailBtn.textContent = "İade Olarak Kaydet";
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   SEKME 1: AKTİF SEFER & SIRADAKİ DURAK SPOTLIGHT
+   -------------------------------------------------------------------------- */
+function renderNextStopSpotlight(route) {
+  const card = document.getElementById("courier-next-stop-card");
+  if (!card) return;
+
+  const stops = route?.stops || [];
+  const nextStop = stops.find((s) => s.status === "OutForDelivery");
+  if (!nextStop) {
+    card.classList.add("hidden");
+    card.innerHTML = "";
+    return;
+  }
+
+  const color = getCorridorColor(route.corridor);
+  const navUrl = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(`${nextStop.latitude},${nextStop.longitude}`)}`;
+  const flags = [];
+  if (nextStop.isExpress) flags.push("Ekspres");
+  if (nextStop.isFragile) flags.push("Kırılacak");
+  if (nextStop.isColdChain) flags.push("Soğuk Zincir");
+  if (nextStop.airCargoDestinationCode) flags.push(`Hava Kargo ADB→${nextStop.airCargoDestinationCode}`);
+  if (nextStop.isDoorPickup) flags.push(`Alım: ${nextStop.originDistrict || "İzmir"}`);
+
+  card.innerHTML = `
+    <div class="next-stop-head">
+      <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+        <span class="courier-stop-num" style="background:${color}; width:26px; height:26px; font-size:0.82rem;">${nextStop.sequence}</span>
+        <div>
+          <span class="section-eyebrow" style="margin-bottom:2px;">Sıradaki Durak · ${escapeHtml(route.dispatchCode)}</span>
+          <h3 style="font-size:1.08rem; margin:0;">
+            ${escapeHtml(nextStop.recipientName)}
+            <span class="mono" style="font-size:0.82rem; color:var(--text-muted); font-weight:500; margin-left:6px;">${escapeHtml(nextStop.trackingCode)}</span>
+          </h3>
+        </div>
+      </div>
+      <div class="courier-stop-nav-row" style="margin-top:0;">
+        <a href="${navUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-primary btn-sm">Navigasyonu Başlat</a>
+        ${nextStop.recipientPhone ? `<a href="tel:${escapeHtml(nextStop.recipientPhone)}" class="btn btn-secondary btn-sm">Alıcıyı Ara (${escapeHtml(nextStop.recipientPhone)})</a>` : ""}
+      </div>
+    </div>
+
+    <div class="next-stop-body">
+      <p style="font-size:0.92rem; margin:0; color:var(--text-main);">
+        <strong>${escapeHtml(nextStop.district)}</strong> — ${escapeHtml(nextStop.streetAddress || "Adres belirtilmedi")}
+      </p>
+      <div class="courier-stop-meta mono" style="margin-top:4px;">
+        <span>${escapeHtml(formatPackageType(nextStop.packageType))} · ${nextStop.weightKg} kg${nextStop.volumetricWeight ? ` · ${nextStop.volumetricWeight} desi` : ""}</span>
+        ${nextStop.contentDescription ? `<span>· ${escapeHtml(nextStop.contentDescription)}</span>` : ""}
+        ${nextStop.legDistanceKm != null ? `<span>· +${Number(nextStop.legDistanceKm).toFixed(1)} km (~${nextStop.legDurationMinutes ?? 0} dk)</span>` : ""}
+      </div>
+      ${flags.length ? `<div style="display:flex; flex-wrap:wrap; gap:5px; margin-top:8px;">${flags.map((f) => `<span class="badge">${escapeHtml(f)}</span>`).join("")}</div>` : ""}
+      ${nextStop.aiOperationNote ? `<div class="courier-stop-note" style="margin-top:8px;">${escapeHtml(nextStop.aiOperationNote)}</div>` : ""}
+    </div>
+
+    ${buildStopActionMarkup(nextStop)}
+  `;
+
+  attachStopActionHandlers(card, route, nextStop);
+  card.classList.remove("hidden");
+}
+
+function renderActiveWorkspace(myActive, readyCount = 0, availVehicleCount = 0, openRouteCount = 0) {
   const heroBar = document.getElementById("courier-hero-bar");
   const switcher = document.getElementById("courier-route-switcher");
+  const nextStopCard = document.getElementById("courier-next-stop-card");
   const emptyBox = document.getElementById("courier-empty-active");
+  const emptySummary = document.getElementById("courier-empty-summary");
   const workspace = document.getElementById("courier-workspace");
 
   if (myActive.length === 0) {
+    stopBriefingSpeech();
+    currentBriefingText = "";
+    document.getElementById("courier-brief-card")?.classList.add("hidden");
     heroBar?.classList.add("hidden");
     switcher?.classList.add("hidden");
+    nextStopCard?.classList.add("hidden");
     workspace?.classList.add("hidden");
+    if (emptySummary) {
+      if (readyCount > 0 || openRouteCount > 0) {
+        emptySummary.textContent = `Şu an Konak Merkez Şube'de dağıtıma hazır ${readyCount} kargo${openRouteCount > 0 ? ` ve ${openRouteCount} hazır açık sefer` : ""} bekliyor (${availVehicleCount} müsait filo aracı kullanıma açık). 'Araç Seç & Dağıtıma Çık' ile hemen sefere başlayabilirsin.`;
+      } else {
+        emptySummary.textContent = "Şu an şube havuzunda dağıtım bekleyen kargo bulunmuyor. Yeni kargolar şubede kabul edildiğinde veya kapıdan alındığında Dağıtıma Çık sekmesinden sefere başlayabilirsin.";
+      }
+    }
     emptyBox?.classList.remove("hidden");
     return;
   }
@@ -593,7 +1005,6 @@ function renderActiveWorkspace(myActive) {
   heroBar?.classList.remove("hidden");
   workspace?.classList.remove("hidden");
 
-  // Birden fazla aktif sefer varsa seçici hapları göster
   if (switcher) {
     if (myActive.length > 1) {
       switcher.classList.remove("hidden");
@@ -604,6 +1015,7 @@ function renderActiveWorkspace(myActive) {
         btn.className = `filter-pill${r.id === selectedRouteId ? " is-active" : ""}`;
         btn.textContent = `${r.dispatchCode} · ${formatCorridor(r.corridor)} (${r.deliveredCount ?? 0}/${r.shipmentCount ?? 0})`;
         btn.addEventListener("click", () => {
+          stopBriefingSpeech();
           selectedRouteId = r.id;
           renderActiveWorkspace(myActive);
         });
@@ -617,16 +1029,18 @@ function renderActiveWorkspace(myActive) {
   const route = myActive.find((r) => r.id === selectedRouteId) || myActive[0];
   const stops = route.stops || [];
   const handledCount = stops.filter((s) => s.status !== "OutForDelivery").length;
-  const deliveredCount = stops.filter((s) => s.status === "Delivered").length;
+  const completedCount = stops.filter(isStopCompleted).length;
   const pct = stops.length > 0 ? Math.round((handledCount / stops.length) * 100) : 0;
 
   document.getElementById("ch-dispatch-code").textContent = route.dispatchCode;
   document.getElementById("ch-corridor-badge").textContent = `${formatCorridor(route.corridor)} Koridoru`;
   document.getElementById("ch-vehicle-badge").textContent = `${route.vehiclePlate} · ${route.vehicleModel}`;
   document.getElementById("ch-meta-text").textContent = `${formatVehicleType(route.vehicleType)} · ${route.totalDistanceKm} km · ~${route.estimatedDurationMinutes} dk · ${route.totalWeightKg ?? 0} kg yük`;
-  document.getElementById("ch-progress-label").textContent = `${deliveredCount} / ${stops.length} Teslim (%${pct})`;
+  document.getElementById("ch-progress-label").textContent = `${completedCount} / ${stops.length} Tamam (%${pct})`;
   document.getElementById("ch-progress-fill").style.width = `${pct}%`;
 
+  renderActiveBriefing(route);
+  renderNextStopSpotlight(route);
   renderStopsList(route);
   setTimeout(() => {
     renderActiveRouteMap(route);
@@ -645,52 +1059,54 @@ function renderStopsList(route) {
   const stops = route.stops || [];
   const color = getCorridorColor(route.corridor);
   const remaining = stops.filter((s) => s.status === "OutForDelivery").length;
-  const delivered = stops.filter((s) => s.status === "Delivered").length;
+  const completed = stops.filter(isStopCompleted).length;
 
   if (titleEl) titleEl.textContent = `${route.dispatchCode} · ${stops.length} Durak`;
-  if (progressEl) progressEl.textContent = `${delivered} / ${stops.length} Teslim`;
+  if (progressEl) progressEl.textContent = `${completed} / ${stops.length} Tamam`;
 
   if (completeBanner && completeBtn) {
     completeBanner.classList.toggle("hidden", stops.length === 0 || remaining > 0);
     completeBtn.disabled = false;
-    completeBtn.textContent = "Seferi Tamamla";
+    completeBtn.textContent = "Seferi Tamamla & Aracı Teslim Et";
     completeBtn.onclick = async () => {
       completeBtn.disabled = true;
       completeBtn.textContent = "Tamamlanıyor...";
       try {
         const res = await authFetch(`/api/routes/${route.id}/complete`, { method: "PATCH" });
-        showToast(res.message || "Sefer tamamlandı!", "success");
-        await loadCourierRoutes();
+        showToast(res.message || "Sefer tamamlandı, araç filoya döndü!", "success");
+        hasAutoInitializedSelection = false;
+        await loadCourierData();
       } catch (err) {
         showToast(err.message, "error");
         completeBtn.disabled = false;
-        completeBtn.textContent = "Seferi Tamamla";
+        completeBtn.textContent = "Seferi Tamamla & Aracı Teslim Et";
       }
     };
   }
 
   listEl.innerHTML = "";
   stops.forEach((stop) => {
-    const isOut = stop.status === "OutForDelivery";
-    const isDelivered = stop.status === "Delivered";
-    const isReturned = stop.status === "InTransit";
+    const isDone = isStopCompleted(stop);
+    const isReturned = stop.status === "InTransit" && !stop.isAirportHandedOver;
     const flags = [];
     if (stop.isExpress) flags.push("Ekspres");
     if (stop.isFragile) flags.push("Kırılacak");
     if (stop.isColdChain) flags.push("Soğuk Zincir");
     if (stop.airCargoDestinationCode) flags.push(`Hava Kargo (${stop.airCargoDestinationCode})`);
+    if (stop.isDoorPickup) flags.push(`Alım: ${stop.originDistrict || "İzmir"}`);
+    if (Number(stop.deliveryAttemptCount || 0) === 1 && !isDone) flags.push("1/2 Deneme");
 
     const navUrl = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(`${stop.latitude},${stop.longitude}`)}`;
 
     const li = document.createElement("li");
-    li.className = `courier-stop-item${isDelivered ? " is-delivered" : ""}`;
+    li.className = `courier-stop-item${isDone ? " is-delivered" : ""}`;
     li.innerHTML = `
       <div class="courier-stop-top">
         <div style="display:flex; align-items:center; gap:8px;">
-          <span class="courier-stop-num" style="background:${isDelivered ? "#15803D" : isReturned ? "#D97706" : color};">${isDelivered ? "✓" : stop.sequence}</span>
+          <span class="courier-stop-num" style="background:${isDone ? "#15803D" : isReturned ? "#D97706" : color};">${isDone ? "✓" : stop.sequence}</span>
           <strong class="mono" style="font-size:0.86rem;">${escapeHtml(stop.trackingCode)}</strong>
         </div>
-        <span class="badge ${statusBadgeClass(stop.status)}">${escapeHtml(formatStatus(stop.status))}</span>
+        <span class="badge ${stopBadgeClass(stop)}">${escapeHtml(formatStopStatus(stop))}</span>
       </div>
 
       <div style="font-weight:600; font-size:0.9rem; margin-top:4px;">
@@ -717,13 +1133,7 @@ function renderStopsList(route) {
         ${stop.recipientPhone ? `<a href="tel:${escapeHtml(stop.recipientPhone)}" class="btn btn-secondary btn-sm">Alıcıyı ara</a>` : ""}
       </div>
 
-      ${isOut ? `
-        <form class="courier-pin-form" novalidate>
-          <input type="text" class="form-input mono courier-pin-input" inputmode="numeric" maxlength="4" placeholder="PIN (4 hane)" aria-label="Müşteri teslimat PIN kodu" required>
-          <button type="submit" class="btn btn-primary btn-sm deliver-btn">Teslim edildi</button>
-          <button type="button" class="btn btn-danger-ghost btn-sm failed-btn">Ulaşılamadı</button>
-        </form>
-      ` : ""}
+      ${buildStopActionMarkup(stop)}
     `;
 
     li.querySelector(".focus-stop-btn")?.addEventListener("click", () => {
@@ -735,80 +1145,49 @@ function renderStopsList(route) {
       }
     });
 
-    const pinForm = li.querySelector(".courier-pin-form");
-    if (pinForm) {
-      const pinInput = pinForm.querySelector(".courier-pin-input");
-      const deliverBtn = pinForm.querySelector(".deliver-btn");
-      const failedBtn = pinForm.querySelector(".failed-btn");
-
-      pinForm.addEventListener("submit", async (e) => {
-        e.preventDefault();
-        const pin = (pinInput?.value || "").trim();
-        if (!/^\d{4}$/.test(pin)) {
-          showToast("Müşteriden alınan 4 haneli teslimat PIN kodunu girin.", "error");
-          pinInput?.focus();
-          return;
-        }
-
-        deliverBtn.disabled = true;
-        deliverBtn.textContent = "Doğrulanıyor...";
-        try {
-          const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              newStatus: "Delivered",
-              description: `${route.dispatchCode} seferinde ${stop.sequence}. durakta PIN doğrulamasıyla teslim edildi.`,
-              deliveryPin: pin
-            })
-          });
-          showToast(res.message || `${stop.trackingCode} teslim edildi!`, "success");
-          await loadCourierRoutes();
-        } catch (err) {
-          showToast(err.message, "error");
-          deliverBtn.disabled = false;
-          deliverBtn.textContent = "Teslim edildi";
-          pinInput?.select();
-        }
-      });
-
-      failedBtn?.addEventListener("click", async () => {
-        const note = window.prompt(`${stop.trackingCode} neden teslim edilemedi? (İsteğe bağlı not)`, "Alıcıya adreste ulaşılamadı, paket şubeye iade ediliyor.");
-        if (note === null) return;
-
-        failedBtn.disabled = true;
-        failedBtn.textContent = "Kaydediliyor...";
-        try {
-          const res = await authFetch(`/api/shipments/${stop.shipmentId}/status`, {
-            method: "PATCH",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({
-              newStatus: "InTransit",
-              description: note.trim() || `${route.dispatchCode} seferinde alıcıya ulaşılamadı, şubeye iade ediliyor.`
-            })
-          });
-          showToast(res.message || `${stop.trackingCode} şubeye iade olarak işaretlendi.`, "success");
-          await loadCourierRoutes();
-        } catch (err) {
-          showToast(err.message, "error");
-          failedBtn.disabled = false;
-          failedBtn.textContent = "Ulaşılamadı";
-        }
-      });
-    }
-
+    attachStopActionHandlers(li, route, stop);
     listEl.appendChild(li);
   });
 }
 
-function renderOpenRoutesGrid(openRoutes) {
-  const grid = document.getElementById("courier-open-grid");
-  if (!grid) return;
+/* --------------------------------------------------------------------------
+   SEKME 2: DAĞITIMA ÇIK (AÇIK SEFERLER + TÜM FİLO ARAÇLARI & ŞUBE HAVUZU)
+   -------------------------------------------------------------------------- */
+function renderDispatchTab(openRoutes, myActive) {
+  const lockBanner = document.getElementById("courier-active-lock-banner");
+  const lockText = document.getElementById("courier-lock-text");
+  const hasActiveRoute = Array.isArray(myActive) && myActive.length > 0;
 
-  if (openRoutes.length === 0) {
-    grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--text-muted); text-align:center; padding:32px;">Şu an atama bekleyen açık sefer bulunmuyor.</div>`;
+  if (lockBanner && lockText) {
+    if (hasActiveRoute) {
+      const activeSummary = myActive.map((r) => `${r.dispatchCode} (${r.vehiclePlate})`).join(", ");
+      lockText.innerHTML = `<strong>Aktif Sefer Kilidi:</strong> Şu an üzerinde <span class="mono">${escapeHtml(activeSummary)}</span> seferi aktif. Yeni bir araçla ikinci kez çıkış yapmadan önce mevcut seferini tamamlamalısın.`;
+      lockBanner.classList.remove("hidden");
+    } else {
+      lockBanner.classList.add("hidden");
+    }
+  }
+
+  renderOpenRoutesSection(openRoutes, hasActiveRoute);
+  renderVehicleSelector(hasActiveRoute);
+  renderCorridorAndParcelSelector(hasActiveRoute);
+  updateCourierDispatchSummary(hasActiveRoute);
+}
+
+function renderOpenRoutesSection(openRoutes, hasActiveRoute) {
+  const section = document.getElementById("courier-open-section");
+  const countBadge = document.getElementById("courier-open-count-badge");
+  const grid = document.getElementById("courier-open-grid");
+  if (!section || !grid) return;
+
+  if (!Array.isArray(openRoutes) || openRoutes.length === 0) {
+    section.classList.add("hidden");
+    grid.innerHTML = "";
     return;
   }
+
+  section.classList.remove("hidden");
+  if (countBadge) countBadge.textContent = `${openRoutes.length} açık sefer`;
 
   grid.innerHTML = "";
   openRoutes.forEach((route) => {
@@ -842,24 +1221,400 @@ function renderOpenRoutesGrid(openRoutes) {
         ${(route.stops || []).length > 5 ? `<li style="color:var(--text-muted); font-size:0.8rem;">+${route.stops.length - 5} durak daha</li>` : ""}
       </ul>
       <div class="route-card-actions">
-        <button type="button" class="btn btn-primary btn-sm claim-route-btn" style="width:100%;">Seferi Üstlen ve Başla</button>
+        <button type="button" class="btn ${hasActiveRoute ? "btn-secondary" : "btn-primary"} btn-sm claim-route-btn" style="width:100%;" ${hasActiveRoute ? "disabled" : ""}>
+          ${hasActiveRoute ? "Önce aktif seferini tamamla" : "Seferi Üstlen ve Başla"}
+        </button>
       </div>
     `;
 
     const claimBtn = card.querySelector(".claim-route-btn");
-    claimBtn?.addEventListener("click", async () => {
-      claimBtn.disabled = true;
-      claimBtn.textContent = "Üstleniliyor...";
+    if (claimBtn && !hasActiveRoute) {
+      claimBtn.addEventListener("click", async () => {
+        claimBtn.disabled = true;
+        claimBtn.textContent = "Üstleniliyor...";
+        try {
+          const res = await authFetch(`/api/routes/${route.id}/claim`, { method: "POST" });
+          showToast(res.message || `${route.dispatchCode} seferini üstlendiniz.`, "success");
+          selectedRouteId = route.id;
+          await loadCourierData();
+          setCourierTab("active");
+        } catch (err) {
+          showToast(err.message, "error");
+          claimBtn.disabled = false;
+          claimBtn.textContent = "Seferi Üstlen ve Başla";
+        }
+      });
+    }
+
+    grid.appendChild(card);
+  });
+}
+
+function renderVehicleSelector(hasActiveRoute) {
+  const grid = document.getElementById("courier-vehicle-grid");
+  const summaryBadge = document.getElementById("cl-ready-summary-badge");
+  if (!grid) return;
+
+  const vehicles = getFleetVehicles();
+  const ready = getReadyShipments();
+  const availCount = vehicles.filter((v) => v.isAvailable).length;
+
+  if (summaryBadge) {
+    summaryBadge.textContent = `${ready.length} hazır kargo (${pendingOverview?.totalPendingWeightKg ?? 0} kg) · ${availCount}/${vehicles.length} müsait araç`;
+  }
+
+  grid.innerHTML = "";
+
+  // 1) Otomatik en uygun araç kartı
+  const autoBtn = document.createElement("button");
+  autoBtn.type = "button";
+  autoBtn.className = `courier-vehicle-chip${selectedVehicleId === null ? " is-selected" : ""}`;
+  autoBtn.disabled = hasActiveRoute || availCount === 0;
+  autoBtn.innerHTML = `
+    <div class="cv-chip-top">
+      <strong>Otomatik En Uygun Araç</strong>
+      <span class="badge badge-success mono">Önerilen</span>
+    </div>
+    <div class="cv-chip-sub mono">Yük ağırlığı, mesafe ve soğuk zincire göre seçilir</div>
+  `;
+  autoBtn.addEventListener("click", () => {
+    selectedVehicleId = null;
+    renderVehicleSelector(hasActiveRoute);
+    updateCourierDispatchSummary(hasActiveRoute);
+  });
+  grid.appendChild(autoBtn);
+
+  // 2) Tüm filo araçları (Motokurye, Panelvan, Kamyonet, Frigorifik)
+  vehicles.forEach((v) => {
+    const isSelected = Number(selectedVehicleId) === Number(v.id);
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `courier-vehicle-chip${isSelected ? " is-selected" : ""}${!v.isAvailable ? " is-busy" : ""}`;
+    btn.disabled = hasActiveRoute || !v.isAvailable;
+
+    btn.innerHTML = `
+      <div class="cv-chip-top">
+        <strong class="mono">${escapeHtml(v.licensePlate)}</strong>
+        <span class="badge ${v.isAvailable ? "badge-info" : "badge-warn"} mono">${v.isAvailable ? `${v.capacityKg} kg` : "Görevde"}</span>
+      </div>
+      <div class="cv-chip-model">${escapeHtml(v.makeModel)}</div>
+      <div class="cv-chip-sub mono">
+        ${escapeHtml(v.typeLabel || formatVehicleType(v.type))}${v.hasColdChain ? " · Soğuk Zincir" : ""}
+      </div>
+    `;
+    btn.addEventListener("click", () => {
+      selectedVehicleId = Number(v.id);
+      renderVehicleSelector(hasActiveRoute);
+      updateCourierDispatchSummary(hasActiveRoute);
+    });
+    grid.appendChild(btn);
+  });
+}
+
+function renderCorridorAndParcelSelector(hasActiveRoute) {
+  const corridorGrid = document.getElementById("courier-corridors-grid");
+  const listEl = document.getElementById("courier-ready-list");
+  const listTitle = document.getElementById("cl-list-title");
+  if (!corridorGrid || !listEl) return;
+
+  const ready = getReadyShipments();
+  const corridors = Array.isArray(pendingOverview?.corridors) ? pendingOverview.corridors : [];
+
+  corridorGrid.innerHTML = "";
+
+  // Tümü kartı
+  const allChip = document.createElement("button");
+  allChip.type = "button";
+  allChip.className = `corridor-dispatch-chip${activeCorridorFilter === "ALL" ? " is-selected" : ""}`;
+  allChip.disabled = ready.length === 0;
+  allChip.innerHTML = `
+    <div class="corridor-chip-top">
+      <span class="corridor-chip-name"><strong>Tüm Şube Havuzu</strong></span>
+      <span class="badge mono">${ready.length} kargo</span>
+    </div>
+    <div class="corridor-chip-meta mono">${pendingOverview?.totalPendingWeightKg ?? 0} kg · Karma yükleme</div>
+  `;
+  allChip.addEventListener("click", () => {
+    activeCorridorFilter = "ALL";
+    selectedShipmentIds = new Set(ready.map((s) => s.id));
+    renderCorridorAndParcelSelector(hasActiveRoute);
+    updateCourierDispatchSummary(hasActiveRoute);
+  });
+  corridorGrid.appendChild(allChip);
+
+  corridors.forEach((c) => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `corridor-dispatch-chip${activeCorridorFilter === c.corridor ? " is-selected" : ""}`;
+    chip.disabled = c.pendingCount === 0;
+
+    const tags = [];
+    if (c.expressCount > 0) tags.push(`${c.expressCount} Ekspres`);
+    if (c.coldChainCount > 0) tags.push(`${c.coldChainCount} Soğuk`);
+    if (c.airCargoCount > 0) tags.push(`${c.airCargoCount} ADB Hava`);
+
+    chip.innerHTML = `
+      <div class="corridor-chip-top">
+        <span class="corridor-chip-name">
+          <span class="corridor-dot" style="background:${getCorridorColor(c.corridor)};"></span>
+          <span>${escapeHtml(c.label)}</span>
+        </span>
+        <span class="badge mono">${c.pendingCount} kargo</span>
+      </div>
+      <div class="corridor-chip-meta mono">${c.totalWeightKg} kg · ${c.districts.length > 0 ? escapeHtml(c.districts.slice(0, 2).join(", ")) : "Hazır yok"}</div>
+      ${tags.length ? `<div class="corridor-chip-tags">${tags.map((t) => `<span class="badge">${escapeHtml(t)}</span>`).join("")}</div>` : ""}
+    `;
+    chip.addEventListener("click", () => {
+      activeCorridorFilter = c.corridor;
+      // Koridora tıklanınca o koridordaki tüm hazır kargoları otomatik işaretle
+      selectedShipmentIds = new Set(ready.filter((s) => s.corridor === c.corridor).map((s) => s.id));
+      renderCorridorAndParcelSelector(hasActiveRoute);
+      updateCourierDispatchSummary(hasActiveRoute);
+    });
+    corridorGrid.appendChild(chip);
+  });
+
+  const visibleShipments = activeCorridorFilter === "ALL"
+    ? ready
+    : ready.filter((s) => s.corridor === activeCorridorFilter);
+
+  if (listTitle) {
+    listTitle.textContent = activeCorridorFilter === "ALL"
+      ? `Tüm Dağıtıma Hazır Kargolar (${visibleShipments.length})`
+      : `${formatCorridor(activeCorridorFilter)} Koridoru Hazır Kargoları (${visibleShipments.length})`;
+  }
+
+  if (visibleShipments.length === 0) {
+    listEl.innerHTML = `<div style="padding:26px 16px; text-align:center; color:var(--text-muted); font-size:0.88rem;">Şu an bu görünümde şube kabulü tamamlanmış hazır kargo bulunmuyor.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = "";
+  visibleShipments.forEach((s) => {
+    const checked = selectedShipmentIds.has(s.id);
+    const row = document.createElement("label");
+    row.className = `courier-ready-row${checked ? " is-checked" : ""}`;
+
+    const flags = [];
+    if (s.isExpress) flags.push(`<span class="badge badge-warn">Ekspres</span>`);
+    if (s.isColdChain) flags.push(`<span class="badge badge-info">Soğuk Zincir</span>`);
+    if (s.isFragile) flags.push(`<span class="badge">Kırılacak</span>`);
+    if (s.airCargoDestinationCode) flags.push(`<span class="badge badge-dark">ADB→${escapeHtml(s.airCargoDestinationCode)}</span>`);
+    if (Number(s.deliveryAttemptCount || 0) === 1) flags.push(`<span class="badge badge-warn">2. Deneme</span>`);
+
+    row.innerHTML = `
+      <input type="checkbox" class="cr-checkbox" ${checked ? "checked" : ""} ${hasActiveRoute ? "disabled" : ""}>
+      <div class="cr-main">
+        <div class="cr-top">
+          <strong class="mono">${escapeHtml(s.trackingCode)}</strong>
+          <span class="badge" style="display:inline-flex; align-items:center; gap:5px;">
+            <span class="corridor-dot" style="background:${getCorridorColor(s.corridor)};"></span>
+            ${escapeHtml(s.district)}
+          </span>
+          <span class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(formatPackageType(s.packageType))} · ${s.weightKg} kg · ${s.volumetricWeight} desi</span>
+          ${flags.join("")}
+        </div>
+        <div class="cr-sub">
+          <strong>${escapeHtml(s.recipientName)}</strong> — ${escapeHtml(s.streetAddress || "Adres belirtilmedi")}
+          ${s.contentDescription ? `<span style="color:var(--text-muted);"> · (${escapeHtml(s.contentDescription)})</span>` : ""}
+        </div>
+      </div>
+    `;
+
+    const cb = row.querySelector(".cr-checkbox");
+    cb?.addEventListener("change", () => {
+      if (cb.checked) selectedShipmentIds.add(s.id);
+      else selectedShipmentIds.delete(s.id);
+      row.classList.toggle("is-checked", cb.checked);
+      updateCourierDispatchSummary(hasActiveRoute);
+    });
+
+    listEl.appendChild(row);
+  });
+}
+
+function updateCourierDispatchSummary(hasActiveRoute = getMyActiveRoutes().length > 0) {
+  const selEl = document.getElementById("cl-selected-summary");
+  const vehEl = document.getElementById("cl-vehicle-summary");
+  const startBtn = document.getElementById("courier-start-dispatch-btn");
+
+  const ready = getReadyShipments();
+  const chosenShipments = ready.filter((s) => selectedShipmentIds.has(s.id));
+  const totalKg = Math.round(chosenShipments.reduce((sum, s) => sum + Number(s.weightKg || 0), 0) * 10) / 10;
+
+  const vehicles = getFleetVehicles();
+  const availCount = vehicles.filter((v) => v.isAvailable).length;
+  const chosenVehicle = selectedVehicleId !== null
+    ? vehicles.find((v) => Number(v.id) === Number(selectedVehicleId)) || null
+    : null;
+
+  const overCapacity = Boolean(chosenVehicle && totalKg > Number(chosenVehicle.capacityKg));
+
+  if (selEl) {
+    selEl.textContent = `${chosenShipments.length} kargo seçildi · ${totalKg} kg toplam yük`;
+  }
+
+  if (vehEl) {
+    if (chosenVehicle) {
+      vehEl.textContent = overCapacity
+        ? `Kapasite Aşımı: ${chosenVehicle.licensePlate} (${chosenVehicle.capacityKg} kg maks.) — Daha büyük araç seçin`
+        : `Seçili Araç: ${chosenVehicle.licensePlate} — ${chosenVehicle.makeModel} (${chosenVehicle.capacityKg} kg kapasite)`;
+      vehEl.style.color = overCapacity ? "var(--error-text)" : "";
+    } else {
+      vehEl.textContent = "Araç: Otomatik En Uygun Filo Aracı";
+      vehEl.style.color = "";
+    }
+  }
+
+  if (startBtn) {
+    startBtn.disabled = hasActiveRoute || chosenShipments.length === 0 || availCount === 0 || overCapacity;
+    if (hasActiveRoute) {
+      startBtn.textContent = "Önce Aktif Seferini Tamamla";
+    } else if (availCount === 0) {
+      startBtn.textContent = "Müsait Filo Aracı Yok";
+    } else if (overCapacity) {
+      startBtn.textContent = "Araç Kapasitesi Aşıldı";
+    } else {
+      startBtn.textContent = chosenShipments.length > 0
+        ? `Aracı Al ve Dağıtıma Çık (${chosenShipments.length} Kargo)`
+        : "Aracı Al ve Dağıtıma Çık";
+    }
+  }
+}
+
+function initDispatchLauncherControls() {
+  const selectAllBtn = document.getElementById("cl-select-all-btn");
+  const clearBtn = document.getElementById("cl-clear-selection-btn");
+  const startBtn = document.getElementById("courier-start-dispatch-btn");
+
+  selectAllBtn?.addEventListener("click", () => {
+    const ready = getReadyShipments();
+    const visible = activeCorridorFilter === "ALL"
+      ? ready
+      : ready.filter((s) => s.corridor === activeCorridorFilter);
+    visible.forEach((s) => selectedShipmentIds.add(s.id));
+    renderCorridorAndParcelSelector(getMyActiveRoutes().length > 0);
+    updateCourierDispatchSummary();
+  });
+
+  clearBtn?.addEventListener("click", () => {
+    selectedShipmentIds.clear();
+    renderCorridorAndParcelSelector(getMyActiveRoutes().length > 0);
+    updateCourierDispatchSummary();
+  });
+
+  startBtn?.addEventListener("click", async () => {
+    const ready = getReadyShipments();
+    const chosenShipments = ready.filter((s) => selectedShipmentIds.has(s.id));
+    if (chosenShipments.length === 0) {
+      showToast("Dağıtıma çıkmak için en az bir hazır kargo seçin.", "error");
+      return;
+    }
+
+    const distinctCorridors = [...new Set(chosenShipments.map((s) => s.corridor))];
+    const corridorParam = distinctCorridors.length === 1 ? distinctCorridors[0] : null;
+
+    startBtn.disabled = true;
+    startBtn.textContent = "Rota optimize ediliyor & PIN gönderiliyor...";
+    try {
+      const route = await authFetch("/api/routes", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          corridor: corridorParam,
+          vehicleId: selectedVehicleId,
+          shipmentIds: chosenShipments.map((s) => s.id),
+          includeAiBrief: true
+        })
+      });
+
+      showToast(route.message || `${route.dispatchCode} seferi başlatıldı! İyi yolculuklar.`, "success");
+      selectedRouteId = route.id;
+      selectedShipmentIds.clear();
+      await loadCourierData(false);
+      setCourierTab("active");
+    } catch (err) {
+      showToast(err.message || "Sefer başlatılamadı.", "error");
+      updateCourierDispatchSummary();
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
+   SEKME 3: KAPIDAN ALIM GÖREVLERİ
+   -------------------------------------------------------------------------- */
+function renderPendingPickupsGrid(pickups) {
+  const grid = document.getElementById("courier-pickups-grid");
+  const summaryBadge = document.getElementById("pickups-summary-badge");
+  if (summaryBadge) summaryBadge.textContent = `${pickups.length} görev`;
+  if (!grid) return;
+
+  if (pickups.length === 0) {
+    grid.innerHTML = `<div class="card" style="grid-column:1 / -1; color:var(--text-muted); text-align:center; padding:34px;">Şu an kapıdan alım bekleyen gönderi bulunmuyor.</div>`;
+    return;
+  }
+
+  grid.innerHTML = "";
+  pickups.forEach((item) => {
+    const flags = [];
+    if (item.isExpress) flags.push("Ekspres");
+    if (item.isFragile) flags.push("Kırılacak");
+    if (item.isColdChain) flags.push("Soğuk Zincir");
+    if (item.airCargoDestinationCode) flags.push(`Hava Kargo → ${item.airCargoDestinationCode}`);
+
+    const destQuery = item.pickupAddress
+      ? `${item.pickupAddress}, ${item.originDistrict || "Konak"}, İzmir`
+      : `${item.originLatitude},${item.originLongitude}`;
+    const mapsUrl = `https://www.google.com/maps/dir/?api=1&travelmode=driving&destination=${encodeURIComponent(destQuery)}`;
+
+    const card = document.createElement("article");
+    card.className = "route-card pickup-card";
+    card.innerHTML = `
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px;">
+        <div>
+          <h3 class="mono" style="font-size:1rem;">${escapeHtml(item.trackingCode)}</h3>
+          <p style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;">Kayıt: ${escapeHtml(formatDate(item.createdAt))}</p>
+        </div>
+        <span class="badge badge-warn">Alım Bekliyor</span>
+      </div>
+
+      <div>
+        <div style="font-weight:700; font-size:0.94rem;">${escapeHtml(item.senderName)}</div>
+        <div style="font-size:0.86rem; color:var(--text-body); margin-top:4px;">
+          <strong>${escapeHtml(item.originDistrict || "Konak")}</strong> — ${escapeHtml(item.pickupAddress || "Gönderici ile telefonla adres teyidi yapın")}
+        </div>
+      </div>
+
+      <div class="courier-stop-meta mono">
+        <span>${escapeHtml(formatPackageType(item.packageType))} · ${item.weightKg} kg · ${item.volumetricWeight} desi</span>
+        <span>· ${escapeHtml(item.contentDescription || "Paket")}</span>
+        <span>· Varış: ${escapeHtml(item.airCargoDestinationCode ? `ADB → ${item.airCargoDestinationCode}` : item.destinationDistrict)}</span>
+      </div>
+
+      ${flags.length ? `<div style="display:flex; flex-wrap:wrap; gap:5px;">${flags.map((f) => `<span class="badge">${escapeHtml(f)}</span>`).join("")}</div>` : ""}
+
+      <div class="courier-stop-nav-row" style="margin-top:2px;">
+        <a href="${mapsUrl}" target="_blank" rel="noopener noreferrer" class="btn btn-secondary btn-sm">Alım Adresine Git</a>
+        ${item.senderPhone ? `<a href="tel:${escapeHtml(item.senderPhone)}" class="btn btn-secondary btn-sm">Göndericiyi Ara (${escapeHtml(item.senderPhone)})</a>` : ""}
+      </div>
+
+      <div class="route-card-actions">
+        <button type="button" class="btn btn-primary btn-sm confirm-pickup-btn" style="width:100%;">Kapıdan Teslim Alındı</button>
+      </div>
+    `;
+
+    const confirmBtn = card.querySelector(".confirm-pickup-btn");
+    confirmBtn?.addEventListener("click", async () => {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = "Onaylanıyor...";
       try {
-        const res = await authFetch(`/api/routes/${route.id}/claim`, { method: "POST" });
-        showToast(res.message || `${route.dispatchCode} seferini üstlendiniz.`, "success");
-        selectedRouteId = route.id;
-        await loadCourierRoutes();
-        setCourierTab("active");
+        const res = await authFetch(`/api/shipments/${item.id}/confirm-pickup`, { method: "PATCH" });
+        showToast(res.message || `${item.trackingCode} kapıdan teslim alındı ve dağıtım havuzuna eklendi!`, "success");
+        await loadCourierData();
       } catch (err) {
         showToast(err.message, "error");
-        claimBtn.disabled = false;
-        claimBtn.textContent = "Seferi Üstlen ve Başla";
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = "Kapıdan Teslim Alındı";
       }
     });
 
@@ -867,6 +1622,9 @@ function renderOpenRoutesGrid(openRoutes) {
   });
 }
 
+/* --------------------------------------------------------------------------
+   SEKME 4: TAMAMLANAN SEFERLERİM
+   -------------------------------------------------------------------------- */
 function renderCompletedRoutesGrid(completed) {
   const grid = document.getElementById("courier-completed-grid");
   if (!grid) return;
@@ -887,8 +1645,8 @@ function renderCompletedRoutesGrid(completed) {
       </div>
       <div style="display:flex; flex-wrap:wrap; gap:8px; font-size:0.84rem;">
         <span class="badge">${escapeHtml(formatCorridor(route.corridor))} Koridoru</span>
-        <span class="badge mono">${escapeHtml(route.vehiclePlate)}</span>
-        <span class="badge mono">${route.deliveredCount ?? 0}/${route.shipmentCount ?? 0} Teslim</span>
+        <span class="badge mono">${escapeHtml(route.vehiclePlate)} (${escapeHtml(route.vehicleModel || "")})</span>
+        <span class="badge mono">${route.deliveredCount ?? 0}/${route.shipmentCount ?? 0} Tamam</span>
         <span class="badge mono">${route.totalDistanceKm} km</span>
       </div>
     </article>
@@ -897,7 +1655,9 @@ function renderCompletedRoutesGrid(completed) {
 
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
-  initLoginForm();
+  initSessionControls();
   initTabs();
+  initBriefingSpeech();
+  initDispatchLauncherControls();
   checkSessionOnLoad();
 });

@@ -10,7 +10,7 @@ namespace Velo35.Controllers;
 
 [ApiController]
 [Route("api/[controller]")]
-[Authorize(Roles = "Admin,Staff")]
+[Authorize(Roles = "Admin,Staff,Courier")]
 public class VehiclesController : ControllerBase
 {
     private readonly VeloDbContext _context;

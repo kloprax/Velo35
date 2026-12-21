@@ -21,6 +21,9 @@ public class AiShipmentAnalysisResult
     public bool? IsExpress { get; set; }
     public bool? IsColdChain { get; set; }
     public string? AirCargoDestinationCode { get; set; } // e.g., IST, ESB, AYT
+    public bool? IsDoorPickup { get; set; }              // true when sender wants courier pickup from their address/district
+    public string? OriginDistrictName { get; set; }      // İzmir origin district name when IsDoorPickup is true
+    public string? PickupAddress { get; set; }           // Optional sender street address for courier pickup
     public string? AiCustomerWarning { get; set; }       // Insurance / packaging warning
     public string? AiOperationNote { get; set; }         // Courier / missing-info note
     public string? TranscribedSummary { get; set; }      // Short Turkish summary extracted from image/audio input
@@ -35,7 +38,27 @@ public class AiShipmentAnalysisResult
 public record UpdateStatusRequest(
     string NewStatus,     // PendingApproval, Received, InTransit, OutForDelivery, Delivered, Cancelled
     string? Description,
-    string? DeliveryPin   // Optional verification code checked when marking Delivered
+    string? DeliveryPin,  // Optional verification code checked when marking Delivered
+    bool IsAirportHandover = false // True when courier hands air-cargo parcel over at ADB Airport Cargo Terminal
+);
+
+public record WeighInRequest(
+    double WeightKg,
+    double VolumetricWeight,
+    string? PackageType = null,
+    string? Note = null
+);
+
+public record BranchIntakeRequest(
+    double? WeightKg = null,
+    double? VolumetricWeight = null,
+    string? PackageType = null,
+    string? Note = null
+);
+
+public record BranchDeliverRequest(
+    string? DeliveryPin = null,
+    string? Note = null
 );
 
 public record PriceQuoteRequest(
@@ -49,7 +72,9 @@ public record PriceQuoteRequest(
     double? HeightCm = null,
     bool IsFragile = false,
     bool IsExpress = false,
-    bool IsColdChain = false
+    bool IsColdChain = false,
+    bool IsDoorPickup = false,
+    int? OriginDistrictId = null
 );
 
 public record ManualShipmentRequest(
@@ -70,7 +95,10 @@ public record ManualShipmentRequest(
     string? CustomerNote = null,
     string? Website = null,       // Anti-spam honeypot field (must stay empty)
     long? FillDurationMs = null,  // Anti-spam minimum fill duration check (client elapsed ms)
-    string? RecipientEmail = null
+    string? RecipientEmail = null,
+    bool IsDoorPickup = false,
+    int? OriginDistrictId = null,
+    string? PickupAddress = null
 );
 
 public record UpdateShipmentRequest(
@@ -91,7 +119,10 @@ public record UpdateShipmentRequest(
     string? AiOperationNote = null,
     string? AiCustomerWarning = null,
     string? ApprovalNote = null,
-    string? RecipientEmail = null
+    string? RecipientEmail = null,
+    bool? IsDoorPickup = null,
+    int? OriginDistrictId = null,
+    string? PickupAddress = null
 );
 
 public record RejectShipmentRequest(string? Reason = null);

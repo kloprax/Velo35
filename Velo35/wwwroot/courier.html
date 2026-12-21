@@ -3,16 +3,16 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>Velo35 Dağıtıcı — Saha Teslimat Paneli</title>
-  <meta name="description" content="Velo35 dağıtıcı (kurye) saha teslimat paneli: atanmış seferler, optimize rota haritası, PIN doğrulamalı teslimat ve açık sefer üstlenme.">
+  <title>Velo35 Dağıtıcı — Saha Teslimat &amp; Sefer Paneli</title>
+  <meta name="description" content="Velo35 dağıtıcı saha operasyon paneli: filo araç seçimiyle dağıtıma çıkış, aktif sefer haritası, kapıdan alım görevleri, ADB hava kargo devri ve PIN doğrulamalı teslimat.">
 
-  <!-- Google Fonts: Inter ve DM Mono (index.html ve panel.html ile ortak) -->
+  <!-- Google Fonts: Inter ve DM Mono -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261221b">
+  <link rel="stylesheet" href="css/style.css?v=20261221s">
 
   <!-- Leaflet Harita Kütüphanesi -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -40,7 +40,7 @@
         <button type="button" class="icon-btn" id="theme-toggle" aria-label="Temayı değiştir" title="Aydınlık / Karanlık Mod">
           <svg id="theme-icon-sun" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <circle cx="12" cy="12" r="4"></circle>
-            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"></path>
+            <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l1.41 1.41"></path>
           </svg>
           <svg id="theme-icon-moon" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
             <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
@@ -49,7 +49,7 @@
 
         <div class="panel-user-bar hidden" id="courier-user-bar">
           <span class="panel-user-name" id="courier-display-name" style="font-size:0.88rem; font-weight:600;">—</span>
-          <span class="badge badge-info mono">Dağıtıcı</span>
+          <span class="badge badge-info mono">Dağıtıcı · Tüm Filo Yetkili</span>
           <button type="button" class="btn btn-secondary btn-sm" id="courier-logout-btn">Çıkış yap</button>
         </div>
       </nav>
@@ -59,105 +59,51 @@
   <main class="panel-main">
     <div class="container">
 
-      <!-- 1. GİRİŞ KARTI (Tek giriş noktası panel.html olduğundan varsayılan gizli) -->
-      <section class="login-wrap hidden" id="courier-login-section" aria-label="Dağıtıcı Girişi">
-        <article class="login-card">
-          <span class="section-eyebrow" style="margin-bottom:12px;">Saha Teslimat Erişimi</span>
-          <h1 style="font-size:1.55rem; letter-spacing:-0.02em; margin-bottom:6px;">Velo35 Dağıtıcı Girişi</h1>
-          <p style="font-size:0.9rem; color:var(--text-body); margin-bottom:24px;">
-            Sana atanan seferleri, optimize rota haritanı ve teslimat duraklarını görmek için dağıtıcı hesabınla oturum aç.
-          </p>
-
-          <form id="courier-login-form" novalidate>
-            <div class="form-group">
-              <label for="courier-email" class="form-label">E-posta</label>
-              <input
-                type="email"
-                id="courier-email"
-                class="form-input"
-                placeholder="dagitici@velo35.com"
-                autocomplete="username"
-                required
-              >
-              <span class="field-error" id="courier-email-error"></span>
-            </div>
-
-            <div class="form-group">
-              <label for="courier-password" class="form-label">Şifre</label>
-              <div class="password-wrap">
-                <input
-                  type="password"
-                  id="courier-password"
-                  class="form-input"
-                  placeholder="••••••••"
-                  autocomplete="current-password"
-                  required
-                >
-                <button type="button" class="password-toggle" id="courier-toggle-pass" aria-label="Şifreyi göster veya gizle">
-                  <svg id="c-eye-open" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
-                    <circle cx="12" cy="12" r="3"></circle>
-                  </svg>
-                  <svg id="c-eye-closed" class="hidden" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                    <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"></path>
-                    <line x1="1" y1="1" x2="23" y2="23"></line>
-                  </svg>
-                </button>
-              </div>
-              <span class="field-error" id="courier-password-error"></span>
-            </div>
-
-            <button type="submit" class="btn btn-primary" id="courier-login-submit" style="width:100%; margin-top:6px;">
-              Dağıtıcı paneline gir
-            </button>
-          </form>
-
-          <p style="font-size:0.8rem; color:var(--text-muted); margin-top:16px; text-align:center;">
-            Yönetici veya personel misin? <a href="panel.html" style="text-decoration:underline; font-weight:600;">Operasyon Paneli</a>'ni kullan.
-          </p>
-        </article>
-      </section>
-
-      <!-- 2. DAĞITICI DASHBOARD -->
+      <!-- DAĞITICI DASHBOARD (Giriş tek merkez panel.html üzerinden yapılır) -->
       <section class="hidden" id="courier-dashboard" aria-label="Dağıtıcı Çalışma Alanı">
 
-        <!-- 2.1 KPI ÖZET KARTLARI (Yalnızca saha operasyon metrikleri) -->
-        <div class="courier-kpi-grid" aria-label="Saha Özeti">
+        <!-- 1. KPI ÖZET KARTLARI -->
+        <div class="courier-kpi-grid" aria-label="Saha Operasyon Özeti">
           <article class="kpi-card">
-            <p class="kpi-label">Aktif Seferim</p>
-            <p class="kpi-value" id="ckpi-active-routes">0</p>
+            <p class="kpi-label">Aktif Sefer / Kalan Durak</p>
+            <p class="kpi-value" id="ckpi-active-routes">Yok</p>
           </article>
           <article class="kpi-card">
-            <p class="kpi-label">Kalan Durak</p>
-            <p class="kpi-value" id="ckpi-remaining-stops">0</p>
+            <p class="kpi-label">Şubede Dağıtım Bekleyen</p>
+            <p class="kpi-value" id="ckpi-ready-shipments">0</p>
           </article>
           <article class="kpi-card">
-            <p class="kpi-label">Teslim Edilen</p>
-            <p class="kpi-value" id="ckpi-delivered-stops">0</p>
+            <p class="kpi-label">Müsait Filo Aracı</p>
+            <p class="kpi-value" id="ckpi-available-vehicles">0 / 0</p>
           </article>
           <article class="kpi-card">
-            <p class="kpi-label">Açık Sefer</p>
-            <p class="kpi-value" id="ckpi-open-routes">0</p>
+            <p class="kpi-label">Kapıdan Alım Görevi</p>
+            <p class="kpi-value" id="ckpi-pending-pickups">0</p>
           </article>
         </div>
 
-        <!-- 2.2 SEKMELER -->
+        <!-- 2. SEKMELER -->
         <div class="panel-tabs" role="tablist" aria-label="Dağıtıcı Sekmeleri">
           <button type="button" class="tab-btn is-active" role="tab" aria-selected="true" data-ctab="active">
-            Aktif Seferim
+            Aktif Seferim <span class="tab-count-badge hidden" id="ctab-active-badge">0</span>
           </button>
-          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-ctab="open">
-            Açık Seferler <span class="tab-count-badge hidden" id="ctab-open-badge">0</span>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-ctab="dispatch">
+            Dağıtıma Çık <span class="tab-count-badge hidden" id="ctab-dispatch-badge">0</span>
+          </button>
+          <button type="button" class="tab-btn" role="tab" aria-selected="false" data-ctab="pickups">
+            Kapıdan Alım <span class="tab-count-badge hidden" id="ctab-pickups-badge">0</span>
           </button>
           <button type="button" class="tab-btn" role="tab" aria-selected="false" data-ctab="completed">
-            Tamamlananlar
+            Tamamlananlar <span class="tab-count-badge hidden" id="ctab-completed-badge">0</span>
           </button>
           <button type="button" class="btn btn-secondary btn-sm" id="courier-refresh-btn" style="margin-left:auto;">
             Yenile
           </button>
         </div>
 
-        <!-- SEKME 1: AKTİF SEFERİM (Harita + Durak Listesi + PIN ile Teslim) -->
+        <!-- ================================================================
+             SEKME 1: AKTİF SEFERİM (Sıradaki Durak + Harita + PIN / ADB Devir)
+             ================================================================ -->
         <div class="tab-panel" id="ctab-active" role="tabpanel">
           <!-- Aktif sefer ilerleme bandı -->
           <div class="card courier-hero-bar hidden" id="courier-hero-bar">
@@ -172,7 +118,7 @@
 
             <div class="courier-progress-wrap">
               <div class="courier-progress-head">
-                <span style="font-weight:600;">Teslimat İlerlemesi</span>
+                <span style="font-weight:600;">Sefer İlerlemesi</span>
                 <span class="mono" id="ch-progress-label">0 / 0</span>
               </div>
               <div class="courier-progress-track">
@@ -184,14 +130,47 @@
           <!-- Birden fazla aktif sefer varsa hızlı seçici -->
           <div class="filter-pills hidden" id="courier-route-switcher" style="margin-bottom:16px;" aria-label="Aktif Sefer Seçimi"></div>
 
-          <!-- Boş durum -->
-          <div class="card hidden" id="courier-empty-active" style="text-align:center; padding:42px 24px;">
-            <span class="section-eyebrow" style="margin-bottom:10px;">Aktif Görev Yok</span>
-            <h2 style="font-size:1.2rem; margin-bottom:8px;">Şu an sana atanmış aktif bir sefer bulunmuyor.</h2>
-            <p style="font-size:0.9rem; color:var(--text-body); max-width:460px; margin:0 auto 18px;">
-              Yönetici sana yeni bir sabah dağıtımı atadığında burada görünür. Dilersen atama bekleyen açık seferlerden birini hemen üstlenebilirsin.
+          <!-- Sefer & Yükleme Brifingi (Üstte, okunaklı, sesli okuma destekli) -->
+          <section class="card courier-brief-card hidden" id="courier-brief-card" aria-label="Sefer ve Yükleme Brifingi">
+            <div class="courier-brief-head">
+              <div class="courier-brief-title-wrap">
+                <span class="courier-brief-dot" aria-hidden="true"></span>
+                <span class="courier-brief-label">Sefer &amp; Yükleme Brifingi</span>
+              </div>
+              <button type="button" class="btn btn-secondary btn-sm courier-speak-btn hidden" id="courier-brief-speak-btn" aria-pressed="false">
+                <svg class="speak-icon-play" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+                  <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+                  <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+                </svg>
+                <svg class="speak-icon-stop hidden" width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <rect x="6" y="6" width="12" height="12" rx="2"></rect>
+                </svg>
+                <span id="courier-brief-speak-label">Sesli Dinle</span>
+              </button>
+            </div>
+            <p class="courier-brief-text" id="courier-brief-text"></p>
+          </section>
+
+          <!-- Sıradaki Durak Spotlight Kartı -->
+          <div class="card courier-next-stop-card hidden" id="courier-next-stop-card" aria-label="Sıradaki Durak"></div>
+
+          <!-- Aktif sefer yokken net başlangıç rehberi -->
+          <div class="card hidden" id="courier-empty-active" style="padding:36px 24px; text-align:center;">
+            <span class="section-eyebrow" style="margin-bottom:10px;">Saha Operasyon Başlangıcı</span>
+            <h2 style="font-size:1.22rem; margin-bottom:8px;">Şu an üzerinde aktif bir sefer bulunmuyor</h2>
+            <p id="courier-empty-summary" style="font-size:0.92rem; color:var(--text-body); max-width:540px; margin:0 auto 20px;">
+              Konak Merkez Şube'de kabul edilmiş kargoları filodan istediğin aracı seçerek doğrudan dağıtıma çıkarabilir veya personel tarafından hazırlanan açık seferleri üstlenebilirsin.
             </p>
-            <button type="button" class="btn btn-primary" id="courier-goto-open-btn">Açık seferlere bak</button>
+            <div class="courier-step-pills" aria-hidden="true">
+              <span class="badge mono">1 · Filodan Aracını Seç</span>
+              <span class="badge mono">2 · Koridor / Kargoları Yükle</span>
+              <span class="badge mono">3 · Harita &amp; PIN ile Teslim Et</span>
+            </div>
+            <div style="display:flex; flex-wrap:wrap; justify-content:center; gap:10px; margin-top:18px;">
+              <button type="button" class="btn btn-primary" id="courier-goto-dispatch-btn">Araç Seç &amp; Dağıtıma Çık</button>
+              <button type="button" class="btn btn-secondary" id="courier-goto-pickups-btn">Kapıdan Alım Görevleri</button>
+            </div>
           </div>
 
           <!-- Harita + Durak Manifestosu -->
@@ -211,14 +190,6 @@
               </div>
 
               <div class="route-map-canvas" id="courier-map" aria-label="Dağıtıcı Rota Haritası"></div>
-
-              <div class="route-ai-brief hidden" id="cmap-ai-brief">
-                <div class="route-ai-brief-head">
-                  <span class="mono">Velo AI Yükleme &amp; Sefer Brifingi</span>
-                  <span class="badge mono" id="cmap-provider-badge">OpenRouteService</span>
-                </div>
-                <p id="cmap-ai-brief-text"></p>
-              </div>
             </div>
 
             <aside class="card courier-manifest-card" aria-label="Teslimat Durak Sırası">
@@ -233,23 +204,113 @@
               <ol class="courier-stops-list" id="courier-stops-list"></ol>
 
               <div class="courier-complete-banner hidden" id="courier-complete-banner">
-                <p><strong>Tüm duraklar tamamlandı!</strong> Seferi kapatıp aracı filoya geri teslim edebilirsin.</p>
+                <p><strong>Tüm duraklar işlendi!</strong> Seferi kapatıp aracı filoya geri teslim edebilirsin.</p>
                 <button type="button" class="btn btn-primary btn-sm" id="courier-complete-route-btn">
-                  Seferi Tamamla
+                  Seferi Tamamla &amp; Aracı Teslim Et
                 </button>
               </div>
             </aside>
           </div>
         </div>
 
-        <!-- SEKME 2: AÇIK SEFERLER (Atanmamış aktif seferleri üstlenme) -->
-        <div class="tab-panel hidden" id="ctab-open" role="tabpanel">
-          <div class="courier-section-grid" id="courier-open-grid">
-            <p style="color:var(--text-muted); font-size:0.9rem;">Açık seferler yükleniyor...</p>
+        <!-- ================================================================
+             SEKME 2: DAĞITIMA ÇIK (Açık Seferler + Tüm Filo Araçları & Hazır Kargolar)
+             ================================================================ -->
+        <div class="tab-panel hidden" id="ctab-dispatch" role="tabpanel">
+          <!-- Aktif sefer kilidi uyarısı -->
+          <div class="courier-lock-banner hidden" id="courier-active-lock-banner" role="status">
+            <div id="courier-lock-text"></div>
+            <button type="button" class="btn btn-primary btn-sm" id="courier-back-active-btn">Aktif Seferime Dön</button>
+          </div>
+
+          <!-- A) Personel / Admin tarafından oluşturulmuş, henüz kurye atanmamış açık seferler -->
+          <section class="hidden" id="courier-open-section" style="margin-bottom:22px;">
+            <div class="panel-toolbar" style="margin-bottom:10px;">
+              <div>
+                <h2 style="font-size:1.06rem; margin-bottom:2px;">Hazır Açık Seferler (Hemen Üstlen)</h2>
+                <p style="font-size:0.82rem; color:var(--text-muted); margin:0;">Şube personeli veya yönetici tarafından aracı ve rotası hazırlanmış, dağıtıcı bekleyen seferler.</p>
+              </div>
+              <span class="badge badge-warn mono" id="courier-open-count-badge">0 açık sefer</span>
+            </div>
+            <div class="courier-section-grid" id="courier-open-grid"></div>
+          </section>
+
+          <!-- B) Şubedeki Kabul Edilmiş Kargoları Araç Seçerek Dağıtıma Çıkarma Konsolu -->
+          <section class="card courier-launcher-card" id="courier-launcher-card">
+            <div class="route-planner-head">
+              <div>
+                <span class="section-eyebrow" style="margin-bottom:6px;">Konak Merkez Şube Havuzu · Tüm Filo Yetkisi Açık</span>
+                <h2 style="font-size:1.16rem; margin-bottom:4px;">Araç Seç &amp; Yeni Dağıtım Seferi Başlat</h2>
+                <p style="font-size:0.86rem; color:var(--text-body); margin:0;">
+                  Şubede kabul edilmiş (<span class="mono">Alındı</span>) gönderileri görmek için koridor seç, filodaki müsait araçlardan istediğini al ve tek tıkla dağıtıma çık. Rota sırası otomatik optimize edilir ve alıcılara teslimat PIN kodu gönderilir.
+                </p>
+              </div>
+              <span class="badge mono" id="cl-ready-summary-badge">Yükleniyor...</span>
+            </div>
+
+            <!-- ADIM 1: Filo Aracı Seçimi -->
+            <div class="cl-step-block">
+              <div class="cl-step-head">
+                <span class="cl-step-title">1. Filo Aracını Seç</span>
+                <span class="mono" style="font-size:0.75rem; color:var(--text-muted);">Motokurye, Panelvan, Kamyonet ve Frigorifik tüm müsait araçları kullanabilirsin</span>
+              </div>
+              <div class="courier-vehicle-grid" id="courier-vehicle-grid" role="radiogroup" aria-label="Filo Aracı Seçimi"></div>
+            </div>
+
+            <!-- ADIM 2: Koridor & Kargo Seçimi -->
+            <div class="cl-step-block">
+              <div class="cl-step-head">
+                <span class="cl-step-title">2. Koridor ve Yüklenecek Kargoları Seç</span>
+                <div class="toolbar-group">
+                  <button type="button" class="btn btn-ghost btn-sm" id="cl-select-all-btn">Görünenlerin Tümünü Seç</button>
+                  <button type="button" class="btn btn-ghost btn-sm" id="cl-clear-selection-btn">Temizle</button>
+                </div>
+              </div>
+
+              <div class="pending-corridors-grid" id="courier-corridors-grid" aria-label="Koridor Seçimi" style="margin-bottom:14px;"></div>
+
+              <div class="cl-ready-header">
+                <strong id="cl-list-title" style="font-size:0.88rem;">Dağıtıma Hazır Kargolar</strong>
+              </div>
+              <div class="courier-ready-list" id="courier-ready-list"></div>
+            </div>
+
+            <!-- ADIM 3: Yük Özeti & Sefer Başlatma Barı -->
+            <div class="courier-dispatch-bar" id="courier-dispatch-bar">
+              <div class="courier-dispatch-summary">
+                <strong id="cl-selected-summary">0 kargo seçildi · 0 kg</strong>
+                <span class="mono" id="cl-vehicle-summary">Araç: Otomatik En Uygun Araç</span>
+              </div>
+              <button type="button" class="btn btn-primary" id="courier-start-dispatch-btn">
+                Aracı Al ve Dağıtıma Çık
+              </button>
+            </div>
+          </section>
+        </div>
+
+        <!-- ================================================================
+             SEKME 3: KAPIDAN ALIM GÖREVLERİ
+             ================================================================ -->
+        <div class="tab-panel hidden" id="ctab-pickups" role="tabpanel">
+          <div class="card" style="margin-bottom:16px; padding:16px 20px;">
+            <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:10px;">
+              <div>
+                <h2 style="font-size:1.05rem; margin-bottom:3px;">Kapıdan Alım Bekleyen Gönderiler</h2>
+                <p style="font-size:0.84rem; color:var(--text-muted); margin:0;">
+                  Göndericinin adresinden teslim aldığın paketleri onayla; onaylanan paketler anında <strong>Dağıtıma Çık</strong> havuzuna düşer.
+                </p>
+              </div>
+              <span class="badge mono" id="pickups-summary-badge">0 görev</span>
+            </div>
+          </div>
+          <div class="courier-section-grid" id="courier-pickups-grid">
+            <p style="color:var(--text-muted); font-size:0.9rem;">Alım görevleri yükleniyor...</p>
           </div>
         </div>
 
-        <!-- SEKME 3: TAMAMLANAN SEFERLERİM -->
+        <!-- ================================================================
+             SEKME 4: TAMAMLANAN SEFERLERİM
+             ================================================================ -->
         <div class="tab-panel hidden" id="ctab-completed" role="tabpanel">
           <div class="courier-section-grid" id="courier-completed-grid">
             <p style="color:var(--text-muted); font-size:0.9rem;">Tamamlanan seferler yükleniyor...</p>
@@ -263,6 +324,6 @@
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
-  <script src="js/courier.js?v=20261221b" defer></script>
+  <script src="js/courier.js?v=20261221s" defer></script>
 </body>
 </html>

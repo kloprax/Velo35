@@ -190,6 +190,12 @@ public class VeloDbContext : DbContext
             entity.Property(s => s.IsExpress).HasColumnName("EkspresMi");
             entity.Property(s => s.IsColdChain).HasColumnName("SogukZincirMi");
             entity.Property(s => s.AirCargoDestinationCode).HasColumnName("HavaKargoVarisKodu");
+            entity.Property(s => s.IsDoorPickup).HasColumnName("AdrestenAlimMi").HasDefaultValue(false);
+            entity.Property(s => s.OriginDistrictId).HasColumnName("CikisIlceId");
+            entity.Property(s => s.PickupAddress).HasColumnName("AlimAdresi");
+            entity.Property(s => s.IsPickedUp).HasColumnName("KapidanAlindiMi").HasDefaultValue(true);
+            entity.Property(s => s.DeliveryAttemptCount).HasColumnName("DagitimDenemeSayisi").HasDefaultValue(0);
+            entity.Property(s => s.IsAirportHandedOver).HasColumnName("HavalimaniDevredildiMi").HasDefaultValue(false);
             entity.Property(s => s.Fee).HasColumnName("Ucret");
             entity.Property(s => s.Status).HasColumnName("Durum");
             entity.Property(s => s.CreatedAt).HasColumnName("OlusturmaTarihi");
@@ -218,6 +224,12 @@ public class VeloDbContext : DbContext
                 .WithMany()
                 .HasForeignKey(s => s.DistrictId)
                 .HasConstraintName("FK_Kargolar_Ilceler_IlceId");
+
+            entity.HasOne(s => s.OriginDistrict)
+                .WithMany()
+                .HasForeignKey(s => s.OriginDistrictId)
+                .OnDelete(DeleteBehavior.NoAction)
+                .HasConstraintName("FK_Kargolar_Ilceler_CikisIlceId");
 
             entity.HasOne(s => s.DeliveryRoute)
                 .WithMany(r => r.Shipments)

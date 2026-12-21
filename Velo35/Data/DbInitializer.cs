@@ -107,7 +107,13 @@ public static class DbInitializer
                 ["ApprovedAt"] = "TEXT NULL",
                 ["ApprovedByUserId"] = "INTEGER NULL",
                 ["AliciEposta"] = "TEXT NULL",
-                ["PinEmailSentAt"] = "TEXT NULL"
+                ["PinEmailSentAt"] = "TEXT NULL",
+                ["AdrestenAlimMi"] = "INTEGER NOT NULL DEFAULT 0",
+                ["CikisIlceId"] = "INTEGER NULL",
+                ["AlimAdresi"] = "TEXT NULL",
+                ["KapidanAlindiMi"] = "INTEGER NOT NULL DEFAULT 1",
+                ["DagitimDenemeSayisi"] = "INTEGER NOT NULL DEFAULT 0",
+                ["HavalimaniDevredildiMi"] = "INTEGER NOT NULL DEFAULT 0"
             });
 
             EnsureColumns(connection, "IletisimTalepleri", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

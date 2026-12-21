@@ -8,6 +8,17 @@ namespace Velo35.Services;
 public class GeminiService
 {
     private const string DefaultModel = "gemini-3.5-flash-lite";
+    private const int PrimaryModelMaxAttempts = 3;
+    // Güvenlik kuralı: 3.5-flash-lite altı zayıf modellere ASLA inilmez; 3 denemede yanıt alınamazsa yalnızca üst seviye ajanlara yükselir
+    private static readonly string[] EscalationModels =
+    [
+        "gemini-4-helium",
+        "gemini-4-hydrogen",
+        "gemini-3.8-flash",
+        "gemini-3.5-flash"
+    ];
+    private static readonly TimeSpan PrimaryAttemptTimeout = TimeSpan.FromSeconds(12);
+    private static readonly TimeSpan EscalationAttemptTimeout = TimeSpan.FromSeconds(22);
 
     private readonly HttpClient _httpClient;
     private readonly IConfiguration _config;
@@ -463,19 +474,66 @@ public class GeminiService
         if (string.IsNullOrWhiteSpace(apiKey))
             throw new InvalidOperationException("Gemini API anahtarı yapılandırma dosyasında tanımlı değil.");
 
-        var model = string.IsNullOrWhiteSpace(_config["Gemini:Model"])
+        var primaryModel = string.IsNullOrWhiteSpace(_config["Gemini:Model"])
             ? DefaultModel
             : _config["Gemini:Model"]!.Trim();
 
-        var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
-        using var content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
-        using var response = await _httpClient.PostAsync(url, content, ct);
-        var responseString = await response.Content.ReadAsStringAsync(ct);
+        // 1) Ana modelde 3 deneme, ardından yanıt alınamazsa üst seviye ajanlara (Helium -> Hydrogen -> 3.8/3.5 Flash) yükselme planı
+        var attemptPlan = new List<(string Model, TimeSpan Timeout, int DelayBeforeMs)>();
+        for (int a = 0; a < PrimaryModelMaxAttempts; a++)
+        {
+            attemptPlan.Add((primaryModel, PrimaryAttemptTimeout, a == 0 ? 0 : (a * 450)));
+        }
 
-        if (!response.IsSuccessStatusCode)
-            throw new Exception($"Gemini API hatası ({(int)response.StatusCode} {response.StatusCode}): {responseString}");
+        foreach (var upperModel in EscalationModels)
+        {
+            if (!string.Equals(upperModel, primaryModel, StringComparison.OrdinalIgnoreCase))
+                attemptPlan.Add((upperModel, EscalationAttemptTimeout, 250));
+        }
 
-        return ExtractResponseText(responseString);
+        var serializedPayload = JsonSerializer.Serialize(payload);
+        Exception? lastException = null;
+
+        for (int i = 0; i < attemptPlan.Count; i++)
+        {
+            var (model, timeout, delayBeforeMs) = attemptPlan[i];
+            var hasNext = i < attemptPlan.Count - 1;
+
+            if (delayBeforeMs > 0)
+                await Task.Delay(delayBeforeMs, ct);
+
+            var url = $"https://generativelanguage.googleapis.com/v1beta/models/{Uri.EscapeDataString(model)}:generateContent?key={Uri.EscapeDataString(apiKey)}";
+
+            using var attemptCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+            attemptCts.CancelAfter(timeout);
+
+            try
+            {
+                using var content = new StringContent(serializedPayload, Encoding.UTF8, "application/json");
+                using var response = await _httpClient.PostAsync(url, content, attemptCts.Token);
+                var responseString = await response.Content.ReadAsStringAsync(attemptCts.Token);
+
+                if (response.IsSuccessStatusCode)
+                    return ExtractResponseText(responseString);
+
+                var statusCode = (int)response.StatusCode;
+                lastException = new Exception($"Gemini API hatası ({model} — {statusCode} {response.StatusCode}): {responseString}");
+
+                var isTransientOrUnavailable = statusCode is 404 or 408 or 429 or 500 or 502 or 503 or 504;
+                if (!hasNext || !isTransientOrUnavailable)
+                    throw lastException;
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested && hasNext)
+            {
+                lastException = new TimeoutException($"Gemini modeli ({model}) yanıt süresi doldu; sonraki denemeye/üst ajana geçiliyor.");
+            }
+            catch (HttpRequestException ex) when (hasNext)
+            {
+                lastException = ex;
+            }
+        }
+
+        throw lastException ?? new Exception("Gemini analiz servisine ulaşılamadı.");
     }
 
     private static string ExtractResponseText(string responseString)
@@ -595,6 +653,9 @@ public class GeminiService
         3. Görsel varsa üzerindeki tüm yazıları (gönderici, alıcı, telefon, açık adres, ilçe, fatura/sipariş bilgisi, kırılacak veya soğuk zincir ibareleri) dikkatlice oku. Fotoğraftaki nesneyi veya paketi değerlendirip içeriği, paket tipini, ağırlığı ve desiyi gerçekçi belirle.
         4. Ses kaydı varsa Türkçe konuşmayı dikkatlice dinleyip tüm gönderi ayrıntılarını çıkar. Çelişki varsa yazılı metni önceliklendir.
         5. Gönderi İzmir dışı bir şehre (İstanbul, Ankara, Antalya, yurtdışı vb.) uçakla/hava kargo ile gidecekse `districtName` değerini "ADB Havalimanı Kargo Terminali" yap ve `airCargoDestinationCode` alanına 3 harfli IATA kodunu yaz (IST, ESB, AYT vb.). Şehir içi ise ve geçerli bir İzmir ilçesi (veya Bostanlı, Alsancak, Göztepe, Hatay, Şirinyer, Özkanlar gibi kesin bilinen bir semt) belirtilmişse ilgili İzmir ilçesini yaz; belirtilmediyse `districtName` "" olsun. Şehir içi ise `airCargoDestinationCode` null olsun.
+        5B. TESLİM ALMA ŞEKLİ (`isDoorPickup`, `originDistrictName`, `pickupAddress`):
+            - Kullanıcı açıkça evinden/ofisinden/belirli bir İzmir ilçesinden paketin alınmasını istiyorsa (ör. "Bornova'dan Karşıyaka'ya", "evimden alın", "ofisten kurye gelsin", "Çiğli AOSB'deki tesisimizden") `isDoorPickup: true`, `originDistrictName` alanına ilgili İzmir çıkış ilçesini, varsa alım adresini `pickupAddress` alanına yaz.
+            - Kullanıcı "şubeye elden bırakacağım / şubeye getireceğim" diyorsa, çıkış adresi/ilçesi belirtmediyse VEYA `requiresBranchApproval: true` (6136/2521 ruhsatlı silah) ise `isDoorPickup: false`, `originDistrictName: null`, `pickupAddress: null` döndür.
         6. `packageType` sadece "Envelope" (zarf — maks. 2 kg / 2 desi), "Box" (koli — maks. 100 kg / 300 desi) veya "Pallet" (palet — maks. 3500 kg / 5000 desi) olabilir. Kullanıcı açıkça "2 ton zarf" gibi fiziksel olarak imkânsız bir paket tipi + ağırlık kombinasyonu yazdıysa kullanıcının yazdığı tipi/ağırlığı koru (backend reddedip uyaracaktır) ve `assistantReply` içinde kibarca Koli/Palet seçmesini öner.
         7. `weightKg` veya `volumetricWeight` (desi) belirtilmediyse içeriğe/görsele göre gerçekçi tahmin yap (ör: evrak zarfı 0.2 kg / 0.5 desi, laptop 3 kg / 4 desi). Her iki sayı da 0'dan büyük olsun.
         8. `aiCustomerWarning` (YALNIZCA MÜŞTERİYE GÖSTERİLİR — kargo ekibinin işini ASLA müşteriye yükleme!):
@@ -627,6 +688,9 @@ public class GeminiService
           "isExpress": false,
           "isColdChain": false,
           "airCargoDestinationCode": "string veya null",
+          "isDoorPickup": false,
+          "originDistrictName": "string veya null",
+          "pickupAddress": "string veya null",
           "aiCustomerWarning": "string veya null",
           "aiOperationNote": "string veya null",
           "transcribedSummary": "string veya null",
@@ -676,6 +740,9 @@ public class GeminiService
           "isExpress": false,
           "isColdChain": false,
           "airCargoDestinationCode": "string veya null",
+          "isDoorPickup": false,
+          "originDistrictName": "string veya null",
+          "pickupAddress": "string veya null",
           "aiCustomerWarning": "string veya null",
           "aiOperationNote": "string veya null",
           "transcribedSummary": "string veya null",

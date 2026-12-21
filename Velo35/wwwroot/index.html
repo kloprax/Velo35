@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261221b">
+    <link rel="stylesheet" href="css/style.css?v=20261221s">
 </head>
 <body>
 
@@ -100,33 +100,51 @@
                     <div class="hero-slides" aria-hidden="true">
                         <figure class="hero-slide is-active" data-slide="0">
                             <div class="hero-bg-wrap">
+                                <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-ai-voice.jpg?v=20261221e" alt="Telefonla Velo AI'a gönderi bilgilerini sesli dikte eden kullanıcı">
+                                <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-ai-voice-blur.jpg?v=20261221e" alt="">
+                            </div>
+                        </figure>
+                        <figure class="hero-slide" data-slide="1">
+                            <div class="hero-bg-wrap">
+                                <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-ai-photo.jpg?v=20261221e" alt="El yazısı gönderi notunun fotoğrafını çekip Velo AI'a aktaran kullanıcı">
+                                <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-ai-photo-blur.jpg?v=20261221e" alt="">
+                            </div>
+                        </figure>
+                        <figure class="hero-slide" data-slide="2">
+                            <div class="hero-bg-wrap">
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-1-bg.jpg?v=20261210e" alt="">
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-1-bg-blur.jpg?v=20261210h" alt="">
                             </div>
                             <img class="hero-layer hero-layer-fg" src="img/hero-1-fg.png?v=20261211c" alt="Velo35 hava kargo uçağı kalkış anında">
                         </figure>
-                        <figure class="hero-slide" data-slide="1">
-                            <div class="hero-bg-wrap">
-                                <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-2-bg.jpg?v=20261210e" alt="">
-                                <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-2-bg-blur.jpg?v=20261210e" alt="">
-                            </div>
-                            <img class="hero-layer hero-layer-fg" src="img/hero-2-fg.png?v=20261210e" alt="İzmir şehir içi ekspres teslimat yapan Velo35 motokurye">
-                        </figure>
-                        <figure class="hero-slide" data-slide="2">
+                        <figure class="hero-slide" data-slide="3">
                             <div class="hero-bg-wrap">
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-sharp" src="img/hero-3-bg.jpg?v=20261210l" alt="İzmir Konak Saat Kulesi önünden geçen Velo35 dağıtım panelvanı">
                                 <img class="hero-layer hero-layer-bg hero-layer-bg-blur" src="img/hero-3-bg-blur.jpg?v=20261210l" alt="">
                             </div>
                         </figure>
+
+                        <!-- Slayt 1 (Velo AI sesli gönderi) senkron konuşma balonu -->
+                        <div class="hero-voice-bubble is-active" id="hero-voice-bubble">
+                            <div class="hero-voice-meta">
+                                <span class="hero-voice-dot"></span>
+                                <span class="hero-voice-waves">
+                                    <i></i><i></i><i></i><i></i>
+                                </span>
+                                <span class="hero-voice-label">Velo AI · Dinliyor</span>
+                            </div>
+                            <p class="hero-voice-text">“Ben Selin Kaya, 0532… Bornova’daki Deniz Arslan’a 3&nbsp;kg kırılacak kutu…”</p>
+                        </div>
                     </div>
 
                     <!-- Giriş metni -->
                     <div class="hero-content">
                         <!-- Görsele göre değişen başlıklar -->
                         <div class="hero-titles" aria-live="polite">
-                            <h1 class="hero-title-item is-active" data-title="0">İzmir'den tüm Türkiye'ye hava kargo hızı.</h1>
-                            <p class="hero-title-item" data-title="1">Şehir içinde aynı gün, kapıdan kapıya.</p>
-                            <p class="hero-title-item" data-title="2">İzmir'in 30 ilçesine güvenli teslimat.</p>
+                            <h1 class="hero-title-item is-active" data-title="0">Gönderini sesle anlat, Velo&nbsp;AI kaydını açsın.</h1>
+                            <p class="hero-title-item" data-title="1">Fotoğrafını çek, Velo&nbsp;AI etikete dönüştürsün.</p>
+                            <p class="hero-title-item" data-title="2">İzmir'den tüm Türkiye'ye hava kargo hızı.</p>
+                            <p class="hero-title-item" data-title="3">30 ilçenin tamamına planlı, güvenli teslimat.</p>
                         </div>
 
                         <!-- Kargo takip formu -->
@@ -149,6 +167,7 @@
                             <button type="button" class="hero-dot is-active" data-dot="0" aria-label="Slayt 1"></button>
                             <button type="button" class="hero-dot" data-dot="1" aria-label="Slayt 2"></button>
                             <button type="button" class="hero-dot" data-dot="2" aria-label="Slayt 3"></button>
+                            <button type="button" class="hero-dot" data-dot="3" aria-label="Slayt 4"></button>
                         </div>
                     </div>
                 </div>
@@ -357,8 +376,11 @@
                                             <div class="ai-missing-chips" id="ai-missing-chips"></div>
                                             <div class="ai-missing-detected hidden" id="ai-missing-detected"></div>
                                             <div class="ai-fallback-row hidden" id="ai-fallback-manual-row">
-                                                <span class="ai-fallback-hint">Gönderi oluşturmakta sorun mu yaşıyorsun?</span>
-                                                <button type="button" class="btn btn-secondary btn-sm" id="ai-switch-manual-btn">Manuel formu dene →</button>
+                                                <span class="ai-fallback-hint" id="ai-fallback-hint">Gönderi oluşturmakta sorun mu yaşıyorsun?</span>
+                                                <div class="ai-fallback-actions">
+                                                    <button type="button" class="btn btn-ghost btn-sm hidden" id="ai-retry-btn">Tekrar dene</button>
+                                                    <button type="button" class="btn btn-secondary btn-sm" id="ai-switch-manual-btn">Manuel formu dene →</button>
+                                                </div>
                                             </div>
                                         </div>
                                     </div>
@@ -374,6 +396,25 @@
                                     <button type="submit" class="btn btn-primary" id="ai-submit-btn">
                                         Gönderi oluştur
                                     </button>
+                                </div>
+
+                                <!-- Uzun süren AI analizlerinde (6 sn sonrası) açılan canlı yoğunluk & sayaç barı -->
+                                <div class="ai-wait-shell" id="ai-wait-bar" role="status" aria-live="polite" aria-hidden="true">
+                                    <div class="ai-wait-inner">
+                                        <div class="ai-wait-bar">
+                                            <div class="ai-wait-left">
+                                                <span class="ai-wait-dot" aria-hidden="true"></span>
+                                                <span class="ai-wait-text" id="ai-wait-text">Velo AI şu an biraz yoğun, müsait olmasını bekliyoruz...</span>
+                                            </div>
+                                            <div class="ai-wait-right">
+                                                <button type="button" class="link-inline-btn ai-wait-manual-link hidden" id="ai-wait-manual-btn">Manuel forma aktar</button>
+                                                <span class="ai-wait-timer mono" id="ai-wait-timer">00:06</span>
+                                            </div>
+                                            <div class="ai-wait-progress" aria-hidden="true">
+                                                <div class="ai-wait-progress-fill" id="ai-wait-progress-fill"></div>
+                                            </div>
+                                        </div>
+                                    </div>
                                 </div>
                             </form>
 
@@ -399,6 +440,15 @@
                                     <p class="manual-panel-sub">Talebiniz operasyon ekibimizin kısa adres teyidi ardından dağıtım planına alınır.</p>
                                 </div>
                                 <button type="button" class="btn btn-ghost btn-sm" id="back-to-ai-btn">← Velo AI'a dön</button>
+                            </div>
+
+                            <!-- Velo AI'dan aktarılan orijinal not referansı (sıfır veri kaybı) -->
+                            <div class="man-ai-draft-box hidden" id="man-ai-draft-box">
+                                <div class="man-ai-draft-head">
+                                    <span class="mono">Velo AI'dan Aktarılan Notun (Tespit edilen alanlar dolduruldu)</span>
+                                    <button type="button" class="ai-missing-close" id="man-ai-draft-close" aria-label="Not önizlemesini kapat">×</button>
+                                </div>
+                                <p class="man-ai-draft-text" id="man-ai-draft-text"></p>
                             </div>
 
                             <form id="manual-shipment-form" novalidate>
@@ -438,6 +488,41 @@
                                     <label for="man-recipient-email" class="form-label">Alıcı E-postası <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(Teslimat PIN kodu yalnızca bu adrese gönderilir)</span></label>
                                     <input type="email" id="man-recipient-email" class="form-input mono" placeholder="Örn: ahmet.yilmaz@gmail.com" autocomplete="off" required>
                                     <span class="field-error" id="err-man-recipientEmail"></span>
+                                </div>
+
+                                <div class="form-group">
+                                    <span class="form-label">Teslim Alma Şekli</span>
+                                    <div class="segmented-switch is-sliding" id="man-pickup-switch" data-active-index="0" role="group" aria-label="Teslim Alma Şekli">
+                                        <span class="segmented-thumb" aria-hidden="true"></span>
+                                        <button type="button" class="segmented-btn is-active" id="man-pickup-door" data-man-pickup="door">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                                                <circle cx="12" cy="10" r="3"></circle>
+                                            </svg>
+                                            <span>Adresten Alım</span>
+                                        </button>
+                                        <button type="button" class="segmented-btn" id="man-pickup-branch" data-man-pickup="branch">
+                                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                                                <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                                            </svg>
+                                            <span>Şubeye Elden</span>
+                                        </button>
+                                    </div>
+                                </div>
+
+                                <div class="manual-pickup-panel" id="man-pickup-panel">
+                                    <div class="form-grid-2">
+                                        <div class="form-group">
+                                            <label for="man-origin-district" class="form-label">Alım İlçesi (İzmir)</label>
+                                            <select id="man-origin-district" class="form-select"></select>
+                                        </div>
+                                        <div class="form-group">
+                                            <label for="man-pickup-address" class="form-label">Açık Alım Adresi</label>
+                                            <input type="text" id="man-pickup-address" class="form-input" placeholder="Örn: Kazımdirik Mah. 372 Sk. No: 14">
+                                            <span class="field-error" id="err-man-pickupAddress"></span>
+                                        </div>
+                                    </div>
                                 </div>
 
                                 <div class="form-grid-2">
@@ -588,13 +673,12 @@
                         </div>
 
                         <div class="label-codes">
-                            <div>
+                            <div class="label-codes-copy">
                                 <p class="label-key">Takip Kodu</p>
                                 <p class="label-tracking" id="lbl-tracking">VL-00000</p>
+                                <p class="label-code-hint mono">Şube kabulünde QR veya barkodu okutun</p>
                             </div>
-                            <div class="label-pin-box" title="Güvenlik gereği 4 haneli teslimat PIN kodu etikette basılmaz; kargonuz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilir.">
-                                PIN: <span id="lbl-pin">DAĞITIMDA</span>
-                            </div>
+                            <div class="label-qr-box" id="lbl-qr" aria-label="Takip kodu karekodu"></div>
                         </div>
 
                         <!-- Velo AI analiz durumu göstergesi -->
@@ -608,8 +692,8 @@
                             ÖN KAYIT ALINDI · OPERASYON TEYİDİNDEN SONRA AKTİF OLUR
                         </div>
 
-                        <!-- Barkod -->
-                        <div class="label-barcode" aria-hidden="true"></div>
+                        <!-- Gerçek taranabilir Code 128 barkod -->
+                        <div class="label-barcode" id="lbl-barcode" aria-label="Takip kodu barkodu"></div>
 
                         <div class="label-row">
                             <div class="label-field-slot" data-label-field="senderName">
@@ -694,37 +778,68 @@
                     <div class="card quote-form-card">
                         <form id="quote-form" novalidate>
                             <div class="form-group">
+                                <span class="form-label">Teslim Alma Şekli</span>
+                                <div class="segmented-switch is-sliding" id="quote-pickup-switch" data-active-index="0" role="group" aria-label="Teslim Alma Şekli">
+                                    <span class="segmented-thumb" aria-hidden="true"></span>
+                                    <button type="button" class="segmented-btn is-active" id="quote-pickup-door" data-pickup-mode="door">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"></path>
+                                            <circle cx="12" cy="10" r="3"></circle>
+                                        </svg>
+                                        <span>Adresten Alım</span>
+                                    </button>
+                                    <button type="button" class="segmented-btn" id="quote-pickup-branch" data-pickup-mode="branch">
+                                        <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                            <path d="M3 9l9-7 9 7v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path>
+                                            <polyline points="9 22 9 12 15 12 15 22"></polyline>
+                                        </svg>
+                                        <span>Şubeye Elden</span>
+                                    </button>
+                                </div>
+                            </div>
+
+                            <div class="form-group">
                                 <span class="form-label">Teslimat Türü</span>
-                                <div class="segmented-switch" role="group" aria-label="Teslimat Türü">
+                                <div class="segmented-switch is-sliding" id="quote-mode-switch" data-active-index="0" role="group" aria-label="Teslimat Türü">
+                                    <span class="segmented-thumb" aria-hidden="true"></span>
                                     <button type="button" class="segmented-btn is-active" id="quote-mode-izmir" data-quote-mode="izmir">İzmir İçi (30 İlçe)</button>
                                     <button type="button" class="segmented-btn" id="quote-mode-air" data-quote-mode="air">Şehir Dışı (Hava Kargo)</button>
                                 </div>
                             </div>
 
-                            <div class="form-group" id="quote-district-wrap">
-                                <label for="quote-district" class="form-label">Varış İlçesi (İzmir)</label>
-                                <select id="quote-district" class="form-select">
-                                    <option value="3">Karşıyaka (Kuzey)</option>
-                                </select>
-                            </div>
+                            <div class="quote-route-fields" id="quote-route-fields">
+                                <div class="form-group" id="quote-origin-wrap">
+                                    <label for="quote-origin-district" class="form-label">Çıkış İlçesi (Alım)</label>
+                                    <select id="quote-origin-district" class="form-select">
+                                        <option value="8">Bornova (Doğu)</option>
+                                    </select>
+                                </div>
 
-                            <div class="form-group hidden" id="quote-air-wrap">
-                                <label for="quote-air-code" class="form-label">Varış Şehri</label>
-                                <select id="quote-air-code" class="form-select">
-                                    <option value="IST">İstanbul</option>
-                                    <option value="ESB">Ankara</option>
-                                    <option value="AYT">Antalya</option>
-                                    <option value="COV">Adana / Mersin</option>
-                                    <option value="TZX">Trabzon</option>
-                                    <option value="GZT">Gaziantep</option>
-                                    <option value="DIY">Diyarbakır</option>
-                                    <option value="ASR">Kayseri</option>
-                                    <option value="SZF">Samsun</option>
-                                    <option value="BJV">Muğla / Bodrum</option>
-                                    <option value="DLM">Muğla / Dalaman</option>
-                                    <option value="VAN">Van</option>
-                                    <option value="ERZ">Erzurum</option>
-                                </select>
+                                <div class="form-group" id="quote-district-wrap">
+                                    <label for="quote-district" class="form-label">Varış İlçesi (İzmir)</label>
+                                    <select id="quote-district" class="form-select">
+                                        <option value="3">Karşıyaka (Kuzey)</option>
+                                    </select>
+                                </div>
+
+                                <div class="form-group hidden" id="quote-air-wrap">
+                                    <label for="quote-air-code" class="form-label">Varış Şehri</label>
+                                    <select id="quote-air-code" class="form-select">
+                                        <option value="IST">İstanbul</option>
+                                        <option value="ESB">Ankara</option>
+                                        <option value="AYT">Antalya</option>
+                                        <option value="COV">Adana / Mersin</option>
+                                        <option value="TZX">Trabzon</option>
+                                        <option value="GZT">Gaziantep</option>
+                                        <option value="DIY">Diyarbakır</option>
+                                        <option value="ASR">Kayseri</option>
+                                        <option value="SZF">Samsun</option>
+                                        <option value="BJV">Muğla / Bodrum</option>
+                                        <option value="DLM">Muğla / Dalaman</option>
+                                        <option value="VAN">Van</option>
+                                        <option value="ERZ">Erzurum</option>
+                                    </select>
+                                </div>
                             </div>
 
                             <div class="form-group">
@@ -777,15 +892,15 @@
                                 <div class="option-chips-row">
                                     <label class="option-chip-check">
                                         <input type="checkbox" id="quote-fragile">
-                                        <span>Kırılacak <small class="mono">+45 ₺</small></span>
+                                        <span>Kırılacak <small class="mono">Özel koruma</small></span>
                                     </label>
                                     <label class="option-chip-check">
                                         <input type="checkbox" id="quote-express">
-                                        <span>Ekspres <small class="mono">×1.4</small></span>
+                                        <span>Ekspres <small class="mono">Anlık çıkış</small></span>
                                     </label>
                                     <label class="option-chip-check">
                                         <input type="checkbox" id="quote-cold">
-                                        <span>Soğuk Zincir <small class="mono">+120 ₺</small></span>
+                                        <span>Soğuk Zincir <small class="mono">Frigorifik</small></span>
                                     </label>
                                 </div>
                             </div>
@@ -810,8 +925,8 @@
                                 <strong class="mono" id="quote-distance">— km</strong>
                             </div>
                             <div class="quote-stat">
-                                <span class="quote-stat-label">Tahmini Süre</span>
-                                <strong class="mono" id="quote-eta">— saat</strong>
+                                <span class="quote-stat-label">Tahmini Teslim</span>
+                                <strong class="mono" id="quote-eta">—</strong>
                             </div>
                             <div class="quote-stat">
                                 <span class="quote-stat-label">Önerilen Araç</span>
@@ -824,7 +939,7 @@
                         </ul>
 
                         <p class="quote-disclaimer" id="quote-disclaimer">
-                            Ücretlendirme ağırlık ve desi değerlerinden yüksek olanı üzerinden hesaplanır. Kesin ücret, kabul tartımı sonrası teyit edilir.
+                            Tüm tutarlara %20 KDV dahildir. 25 km üzeri ilçelerde motokurye yerine otomatik Panelvan yönlendirilir; kesin ücret kabul tartımı sonrası teyit edilir.
                         </p>
 
                         <div class="quote-cta-row">
@@ -903,7 +1018,7 @@
                         <div class="feature-card-content">
                             <span class="feature-num">02</span>
                             <h3 class="feature-title">Aktarmada Beklemeyen İzmir Hızı</h3>
-                            <p class="feature-desc">İzmir içi paketlerini aktarma depolarında günlerce bekletmeden 30 ilçenin tamamına aynı gün ulaştırıyoruz; şehir dışına ise doğrudan hava kargo hızıyla çıkıyoruz.</p>
+                            <p class="feature-desc">İzmir içi 11:30 öncesi standart kayıtları 12:00 çıkışıyla aynı gün, ekspres gönderileri ise Pazar dahil anlık ulaştırıyoruz; şehir dışına İstanbul aktarmalı 12:00 uçağıyla çıkıyoruz.</p>
                         </div>
                     </article>
 
@@ -945,8 +1060,8 @@
                             </div>
                             <div class="contact-info-row">
                                 <p class="contact-info-label">Çalışma Saatleri</p>
-                                <p class="contact-info-val">Pazartesi – Cumartesi: 08:00 – 20:00</p>
-                                <p style="font-size:0.84rem; color:var(--text-muted); margin-top:2px;">Acil hava kargo kabulü: 7/24</p>
+                                <p class="contact-info-val">Kargo Kabul: Her gün 08:30 – 20:00</p>
+                                <p style="font-size:0.84rem; color:var(--text-muted); margin-top:2px;">Standart dağıtım Pzt–Cmt (12:00 çıkışı) · Pazar yalnızca Ekspres · Havalimanı aracı 11:00</p>
                             </div>
                         </address>
                     </div>
@@ -1128,7 +1243,9 @@
     <!-- Bildirimler -->
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
-    <!-- Sayfa JavaScript dosyası -->
-    <script src="js/app.js?v=20261221b" defer></script>
+    <!-- Gerçek QR (ECC-H) & Code 128 barkod üreteci + Sayfa JS -->
+    <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
+    <script src="js/barcode.js?v=20261221q" defer></script>
+    <script src="js/app.js?v=20261221q" defer></script>
 </body>
 </html>

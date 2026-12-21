@@ -23,6 +23,15 @@ public class ShipmentOrder
     public bool IsColdChain { get; set; }
     public string? AirCargoDestinationCode { get; set; }
 
+    // Teslim alma şekli: false = Şubeye Elden Teslim (Konak), true = Adresten Alım
+    public bool IsDoorPickup { get; set; }
+    public int? OriginDistrictId { get; set; }
+    public District? OriginDistrict { get; set; }
+    public string? PickupAddress { get; set; }
+    public bool IsPickedUp { get; set; } = true;
+    public int DeliveryAttemptCount { get; set; }
+    public bool IsAirportHandedOver { get; set; }
+
     public decimal Fee { get; set; }
     public ShipmentStatus Status { get; set; } = ShipmentStatus.Received;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

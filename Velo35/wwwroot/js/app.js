@@ -259,10 +259,10 @@ async function apiFetch(path, options = {}) {
   }
 }
 
-// Velo AI istekleri için otomatik yeniden deneme (ilk deneme + en fazla 2 tekrar = 3 deneme)
-const AI_MAX_RETRIES = 2;
-const AI_ATTEMPT_TIMEOUT_MS = 28000;
-const AI_RETRY_DELAYS_MS = [900, 1500];
+// Velo AI istekleri için zaman aşımı ve yedek ağ tekrarı (sunucu tarafında 3 deneme + Helium/Hydrogen üst ajan geçişi yapılır)
+const AI_MAX_RETRIES = 1;
+const AI_ATTEMPT_TIMEOUT_MS = 75000;
+const AI_RETRY_DELAYS_MS = [900];
 
 function waitMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -411,6 +411,7 @@ function initHeroSlider() {
   const slides = document.querySelectorAll(".hero-slide");
   const titles = document.querySelectorAll(".hero-title-item");
   const dots = document.querySelectorAll(".hero-dot");
+  const voiceBubble = document.getElementById("hero-voice-bubble");
   if (slides.length === 0) return;
 
   // Geçiş sırasında kare düşüşü yaşanmaması için tüm slayt görsellerini önceden decode et
@@ -419,6 +420,17 @@ function initHeroSlider() {
       img.decode().catch(() => {});
     }
   });
+
+  function syncVoiceBubble(index) {
+    if (!voiceBubble) return;
+    if (index === 0) {
+      voiceBubble.classList.remove("is-active");
+      void voiceBubble.offsetWidth;
+      voiceBubble.classList.add("is-active");
+    } else {
+      voiceBubble.classList.remove("is-active");
+    }
+  }
 
   let activeIndex = 0;
   let timerId = null;
@@ -457,6 +469,7 @@ function initHeroSlider() {
     nextSlide.classList.add("is-active");
     titles[nextIndex]?.classList.add("is-active");
     dots[nextIndex]?.classList.add("is-active");
+    syncVoiceBubble(nextIndex);
 
     activeIndex = nextIndex;
   }
@@ -478,6 +491,7 @@ function initHeroSlider() {
   slides[0].classList.remove("is-active");
   void slides[0].offsetWidth;
   slides[0].classList.add("is-active");
+  syncVoiceBubble(0);
 
   startAutoPlay();
 }
@@ -549,7 +563,12 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
     const pendingBadgeEl = document.getElementById("tr-pending-badge");
     const pendingTextEl = document.getElementById("tr-pending-text");
     const isPendingApproval = shipment.status === "PendingApproval";
-    pendingNotice?.classList.toggle("hidden", !isPendingApproval);
+    const isAwaitingBranchDropoff = !isPendingApproval && shipment.status === "Received" && shipment.isDoorPickup === false && shipment.isPickedUp === false;
+    const isBranchHold = Number(shipment.deliveryAttemptCount || 0) >= 2 && shipment.status === "InTransit" && !shipment.isAirportHandedOver;
+    const isAdbHanded = Boolean(shipment.isAirportHandedOver);
+
+    const showNotice = isPendingApproval || isAwaitingBranchDropoff || isBranchHold || isAdbHanded;
+    pendingNotice?.classList.toggle("hidden", !showNotice);
     if (isPendingApproval) {
       const isBranchCheck = shipment.submissionSource === "AiBranchApproval";
       if (pendingBadgeEl) {
@@ -560,6 +579,15 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
           ? "Ön kayıt takip kodunuz oluşturulmuştur. Bu gönderi yalnızca gerekli ruhsat/kimlik belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilebilir. Teslimat PIN kodunuz şubeye teslim ve onay tamamlandıktan sonra oluşturulup tarafınıza verilecektir."
           : "Ön gönderi talebiniz alındı. Operasyon ekibimiz adres ve paket bilgilerini teyit ettikten sonra gönderiniz merkez şube kabulüne ve dağıtım sırasına alınacaktır.";
       }
+    } else if (isAwaitingBranchDropoff) {
+      if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeye Teslim Bekleniyor";
+      if (pendingTextEl) pendingTextEl.textContent = "Ön kaydınız hazır. Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde tartım onayı yapılıp dağıtım havuzuna alınacaktır.";
+    } else if (isBranchHold) {
+      if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeden Teslim Bekliyor (2/2)";
+      if (pendingTextEl) pendingTextEl.textContent = "İki dağıtım denemesinde teslimat gerçekleştirilemedi. Gönderinizi e-postanıza iletilen 4 haneli teslimat PIN koduyla Konak Merkez Şubesinden elden teslim alabilirsiniz.";
+    } else if (isAdbHanded) {
+      if (pendingBadgeEl) pendingBadgeEl.textContent = "ADB Havalimanı Aktarmada";
+      if (pendingTextEl) pendingTextEl.textContent = "Gönderiniz ADB Havalimanı Kargo Terminaline devredildi; İstanbul Hub aktarmalı hava kargo uçuşuna teslim edildi.";
     }
 
     const rejectedNotice = document.getElementById("tr-rejected-notice");
@@ -859,6 +887,14 @@ function initAiShipment() {
   });
 
   const fallbackManualRow = document.getElementById("ai-fallback-manual-row");
+  const fallbackHintEl = document.getElementById("ai-fallback-hint");
+  const aiRetryBtn = document.getElementById("ai-retry-btn");
+  const aiSwitchManualBtnRef = document.getElementById("ai-switch-manual-btn");
+  const waitBarEl = document.getElementById("ai-wait-bar");
+  const waitTextEl = document.getElementById("ai-wait-text");
+  const waitTimerEl = document.getElementById("ai-wait-timer");
+  const waitProgressFill = document.getElementById("ai-wait-progress-fill");
+  const waitManualBtn = document.getElementById("ai-wait-manual-btn");
 
   function hideMissingCard(restoreLabel = false) {
     composerBox?.classList.remove("is-needs-info");
@@ -876,7 +912,10 @@ function initAiShipment() {
       desc = isError
         ? "Girdiğin metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya aşağıdaki manuel gönderi formuyla devam edebilirsin."
         : "",
-      showManualFallback = isError
+      showManualFallback = isError,
+      fallbackHint = "Gönderi oluşturmakta sorun mu yaşıyorsun?",
+      manualBtnText = "Manuel formu dene →",
+      showRetry = false
     } = options;
     clearLabelMissingState(false);
     missingCard.classList.toggle("is-error", isError);
@@ -886,6 +925,9 @@ function initAiShipment() {
       missingDesc.textContent = desc;
       missingDesc.classList.toggle("hidden", !desc);
     }
+    if (fallbackHintEl) fallbackHintEl.textContent = fallbackHint;
+    if (aiSwitchManualBtnRef) aiSwitchManualBtnRef.textContent = manualBtnText;
+    aiRetryBtn?.classList.toggle("hidden", !showRetry);
     missingChips.innerHTML = "";
     missingChips.classList.add("hidden");
     missingDetected?.classList.add("hidden");
@@ -901,6 +943,9 @@ function initAiShipment() {
     if (!missingCard || !missingChips) return;
 
     missingCard.classList.remove("is-error");
+    if (fallbackHintEl) fallbackHintEl.textContent = "Gönderi oluşturmakta sorun mu yaşıyorsun?";
+    if (aiSwitchManualBtnRef) aiSwitchManualBtnRef.textContent = "Manuel formu dene →";
+    aiRetryBtn?.classList.add("hidden");
     fallbackManualRow?.classList.toggle("hidden", !showManualFallback);
     if (missingEyebrow) missingEyebrow.textContent = "Velo AI Asistan";
     if (missingTitle) {
@@ -1252,6 +1297,83 @@ function initAiShipment() {
     }
   });
 
+  // Gecikmeli yoğunluk barı & canlı sayaç (yalnızca 6 saniyeyi aşınca açılır)
+  const AI_WAIT_BAR_DELAY_SEC = 6;
+  let aiWaitInterval = null;
+  let activeAiAbortController = null;
+  let switchedToManualDuringWait = false;
+
+  function formatWaitElapsed(sec) {
+    const mins = String(Math.floor(sec / 60)).padStart(2, "0");
+    const secs = String(sec % 60).padStart(2, "0");
+    return `${mins}:${secs}`;
+  }
+
+  function startAiWaitTimer() {
+    stopAiWaitTimer();
+    const startedAt = Date.now();
+    const maxSec = Math.round(AI_ATTEMPT_TIMEOUT_MS / 1000);
+
+    aiWaitInterval = setInterval(() => {
+      const elapsedSec = Math.floor((Date.now() - startedAt) / 1000);
+      if (elapsedSec < AI_WAIT_BAR_DELAY_SEC) return;
+
+      if (waitBarEl && !waitBarEl.classList.contains("is-open")) {
+        waitBarEl.classList.add("is-open");
+        waitBarEl.setAttribute("aria-hidden", "false");
+      }
+
+      if (waitTimerEl) {
+        waitTimerEl.textContent = formatWaitElapsed(Math.min(elapsedSec, maxSec));
+      }
+
+      if (waitProgressFill) {
+        const pct = Math.min(100, Math.round((elapsedSec / maxSec) * 100));
+        waitProgressFill.style.width = `${pct}%`;
+      }
+
+      if (waitTextEl) {
+        if (elapsedSec >= 45) {
+          waitTextEl.textContent = "Yanıt hâlâ bekleniyor — dilersen beklemeden manuel forma geçebilirsin.";
+        } else if (elapsedSec >= 22) {
+          waitTextEl.textContent = "Velo AI yüksek yoğunlukta, üst analiz hattına aktarılıyor...";
+        } else {
+          waitTextEl.textContent = "Velo AI şu an biraz yoğun, müsait olmasını bekliyoruz...";
+        }
+      }
+
+      waitManualBtn?.classList.toggle("hidden", elapsedSec < 25);
+    }, 250);
+  }
+
+  function stopAiWaitTimer() {
+    if (aiWaitInterval) {
+      clearInterval(aiWaitInterval);
+      aiWaitInterval = null;
+    }
+    if (waitBarEl) {
+      waitBarEl.classList.remove("is-open");
+      waitBarEl.setAttribute("aria-hidden", "true");
+    }
+    if (waitProgressFill) waitProgressFill.style.width = "0%";
+    waitManualBtn?.classList.add("hidden");
+  }
+
+  waitManualBtn?.addEventListener("click", () => {
+    switchedToManualDuringWait = true;
+    activeAiAbortController?.abort();
+    stopAiWaitTimer();
+    if (typeof transferAiPromptToManualFn === "function") {
+      transferAiPromptToManualFn(textarea.value);
+    } else if (typeof switchComposerModeFn === "function") {
+      switchComposerModeFn("manual");
+    }
+  });
+
+  aiRetryBtn?.addEventListener("click", () => {
+    form.requestSubmit ? form.requestSubmit() : submitBtn?.click();
+  });
+
   // Gönderi oluşturma isteği -> POST /api/shipments/ai (multipart/form-data)
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
@@ -1308,21 +1430,22 @@ function initAiShipment() {
     );
     scrollToShippingLabel();
 
+    switchedToManualDuringWait = false;
+    activeAiAbortController = typeof AbortController !== "undefined" ? new AbortController() : null;
+    const hardTimeoutId = activeAiAbortController
+      ? setTimeout(() => activeAiAbortController?.abort(), AI_ATTEMPT_TIMEOUT_MS)
+      : null;
+
+    startAiWaitTimer();
+
     try {
-      const result = await runWithAiRetry(
-        () => apiFetch("/api/shipments/ai", {
-          method: "POST",
-          body: buildFormData(),
-          timeoutMs: AI_ATTEMPT_TIMEOUT_MS
-        }),
-        (retryNumber, maxRetries) => {
-          const retryMessage = retryNumber < maxRetries
-            ? `Yanıt alınamadı, tekrar deneniyor (${retryNumber}/${maxRetries})...`
-            : `Yanıt alınamadı, son deneme (${retryNumber}/${maxRetries})...`;
-          submitBtn.textContent = retryMessage;
-          setLabelAnalyzingState(true, retryMessage);
-        }
-      );
+      // Sunucu tarafında 3 deneme (gemini-3.5-flash-lite) + Helium/Hydrogen üst ajan geçişi tek istekte yürütülür
+      const result = await apiFetch("/api/shipments/ai", {
+        method: "POST",
+        body: buildFormData(),
+        signal: activeAiAbortController?.signal,
+        timeoutMs: activeAiAbortController ? 0 : AI_ATTEMPT_TIMEOUT_MS
+      });
 
       // Sağdaki beyaz termal etiketi dinamik doldur
       hasCompletedLabel = true;
@@ -1361,6 +1484,10 @@ function initAiShipment() {
         showToast(`Gönderi oluşturuldu! Takip kodun: ${result.trackingCode}`, "success");
       }
     } catch (err) {
+      if (switchedToManualDuringWait) {
+        return;
+      }
+
       if (err?.status === 422 && err?.payload?.code === "SECURITY_VIOLATION") {
         showInlineNotice(
           err.message || "Girdiğiniz bilgilerde HTML etiketi veya zararlı kod parçacığı (XSS/script) tespit edildiği için güvenlik politikamız gereği işlem engellendi.",
@@ -1383,10 +1510,31 @@ function initAiShipment() {
         );
       } else if (err?.status === 422 && err?.payload?.code === "MISSING_REQUIRED_FIELDS") {
         showMissingCard(err.payload, true, true);
+      } else if (err?.isTimeout || err?.status === 502 || err?.status === 503 || err?.status === 504 || err?.status === 408) {
+        showInlineNotice(
+          "Velo AI şu an müsait değil.",
+          true,
+          {
+            eyebrow: "Velo AI · Yoğunluk Bildirimi",
+            desc: "İstersen biraz sonra tekrar deneyebilir ya da yazdığın bilgileri kaybetmeden manuel forma aktarabilirsin.",
+            showManualFallback: true,
+            fallbackHint: "Bilgilerin kaybolmaz — tek tıkla manuel forma aktarılır.",
+            manualBtnText: "Bilgileri manuel forma aktar →",
+            showRetry: true
+          }
+        );
       } else {
-        showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true);
+        showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true, {
+          showManualFallback: true,
+          fallbackHint: "Dilersen yazdığın bilgileri kaybetmeden manuel forma aktarabilirsin.",
+          manualBtnText: "Bilgileri manuel forma aktar →",
+          showRetry: true
+        });
       }
     } finally {
+      if (hardTimeoutId) clearTimeout(hardTimeoutId);
+      activeAiAbortController = null;
+      stopAiWaitTimer();
       setLabelAnalyzingState(false);
       submitBtn.disabled = false;
       submitBtn.textContent = "Gönderi oluştur";
@@ -1591,11 +1739,21 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 function updateShippingLabel(data) {
   const isBranchApproval = Boolean(data.requiresBranchApproval) || data.submissionSource === "AiBranchApproval";
   const isPendingApproval = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval);
-  document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
-  // Güvenlik: 4 haneli teslimat PIN kodu hiçbir zaman termal etikette gösterilmez; kargo dağıtıma çıktığında yalnızca alıcının e-postasına iletilir
-  document.getElementById("lbl-pin").textContent = isBranchApproval
-    ? "ŞUBE SONRASI"
-    : (isPendingApproval ? "ONAY SONRASI" : "DAĞITIMDA");
+  const trackingCode = data.trackingCode || "—";
+  document.getElementById("lbl-tracking").textContent = trackingCode;
+  if (window.VeloBarcode) {
+    const codeForMedia = trackingCode !== "—" ? trackingCode : "VL-00000";
+    window.VeloBarcode.renderCode128Into(
+      document.getElementById("lbl-barcode"),
+      codeForMedia,
+      { height: 64, quietZone: 12 }
+    );
+    window.VeloBarcode.renderQrInto(
+      document.getElementById("lbl-qr"),
+      codeForMedia,
+      { ecc: "Q", quietZone: 2 }
+    );
+  }
   document.getElementById("lbl-sender").textContent = data.senderName || "—";
   document.getElementById("lbl-sender-phone").textContent = data.senderPhone || "—";
   document.getElementById("lbl-receiver").textContent = data.recipientName || "—";
@@ -1614,10 +1772,19 @@ function updateShippingLabel(data) {
   const pendingBanner = document.getElementById("lbl-pending-banner");
   if (pendingBanner) {
     const isPending = isPendingApproval || isBranchApproval;
-    pendingBanner.textContent = isBranchApproval
-      ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE SONRASI ALICI MAİLİNE GİDER"
-      : "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU ALICI MAİLİNE GÖNDERİLİR";
-    pendingBanner.classList.toggle("hidden", !isPending);
+    const isOnlineBranchDropoff = !isPending && !data.isDoorPickup && data.trackingCode && data.trackingCode !== "VL-00000";
+    if (isBranchApproval) {
+      pendingBanner.textContent = "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE SONRASI ALICI MAİLİNE GİDER";
+      pendingBanner.classList.remove("hidden");
+    } else if (isPendingApproval) {
+      pendingBanner.textContent = "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU ALICI MAİLİNE GÖNDERİLİR";
+      pendingBanner.classList.remove("hidden");
+    } else if (isOnlineBranchDropoff) {
+      pendingBanner.textContent = "ÖN KAYIT HAZIR · PAKETİ BU BARKODLA KONAK ŞUBESİNE TESLİM EDİN";
+      pendingBanner.classList.remove("hidden");
+    } else {
+      pendingBanner.classList.add("hidden");
+    }
   }
 
   // Müşteri uyarısı (operasyonel taşıma rozetleri yalnızca personel/admin panelinde gösterilir)
@@ -1675,14 +1842,353 @@ function populateDistrictSelect(selectEl, districts, preferredId = 3) {
 // Mod geçişleri ve fiyat teklifi -> gönderi formu aktarımı için ortak referanslar
 let switchComposerModeFn = null;
 let prefillManualFromQuoteFn = null;
+let transferAiPromptToManualFn = null;
 let triggerQuickQuoteFn = null;
 
 /* --------------------------------------------------------------------------
    6B. HIZLI FİYAT TEKLİFİ HESAPLAYICI (POST /api/shipments/quote)
    -------------------------------------------------------------------------- */
 // LogisticsEngine ile birebir aynı formülü tarayıcıda anlık hesaplar (sıfır gecikme, rate-limit riski yok)
+const PRICING_CONFIG = {
+  baseDieselBenchmark: 60,
+  lockedDieselPrice: 80, // Kapalı beta sabit motorin referansı (₺/L)
+  motorcycleMaxDistanceKm: 25,
+  fragileFee: 55,
+  coldChainFee: 180,
+  expressMultiplier: 0.30,
+  vehicles: {
+    Motorcycle: { label: "Motokurye", baseFee: 95, distanceRatePerKm: 4.0, corridorOver25RatePerKm: 4.0, pickupBaseFee: 40, pickupRatePerKm: 2.0 },
+    Van: { label: "Panelvan", baseFee: 135, distanceRatePerKm: 5.5, corridorOver25RatePerKm: 2.5, pickupBaseFee: 65, pickupRatePerKm: 3.0 },
+    Refrigerated: { label: "Frigorifik", baseFee: 190, distanceRatePerKm: 7.5, corridorOver25RatePerKm: 3.5, pickupBaseFee: 85, pickupRatePerKm: 3.5 },
+    Truck: { label: "Kamyonet", baseFee: 320, distanceRatePerKm: 11.0, corridorOver25RatePerKm: 6.0, pickupBaseFee: 120, pickupRatePerKm: 5.0 }
+  },
+  envelopeStandard: { baseFee: 85, distanceRatePerKm: 1.1, pickupBaseFee: 30, pickupRatePerKm: 1.2 }
+};
+
+function estimateRoadDistanceKmClient(origin, destination) {
+  if (!origin || !destination) return Number(destination?.distanceFromKonakKm) || 0;
+  if (origin.id === destination.id) return 4.5;
+
+  const lat1 = Number(origin.latitude);
+  const lon1 = Number(origin.longitude);
+  const lat2 = Number(destination.latitude);
+  const lon2 = Number(destination.longitude);
+  if (![lat1, lon1, lat2, lon2].every(Number.isFinite)) {
+    return Number(destination.distanceFromKonakKm) || 0;
+  }
+
+  const R = 6371.0;
+  const dLat = ((lat2 - lat1) * Math.PI) / 180;
+  const dLon = ((lon2 - lon1) * Math.PI) / 180;
+  const rLat1 = (lat1 * Math.PI) / 180;
+  const rLat2 = (lat2 * Math.PI) / 180;
+  const a = Math.sin(dLat / 2) ** 2 + Math.cos(rLat1) * Math.cos(rLat2) * Math.sin(dLon / 2) ** 2;
+  const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  const roadKm = Math.round((R * c * 1.28 + Number.EPSILON) * 10) / 10;
+  return Math.max(3.0, roadKm);
+}
+
 function roundCurrency2(value) {
-  return Math.round((Number(value) || 0) * 100) / 100;
+  const num = Number(value) || 0;
+  return Math.round((num + Number.EPSILON) * 100) / 100;
+}
+
+function getFuelSurchargeRateClient(dieselPrice = PRICING_CONFIG.lockedDieselPrice) {
+  if (dieselPrice <= PRICING_CONFIG.baseDieselBenchmark) return 0;
+  const raw = ((dieselPrice - PRICING_CONFIG.baseDieselBenchmark) / PRICING_CONFIG.baseDieselBenchmark) * 0.24;
+  return Math.round((raw + Number.EPSILON) * 10000) / 10000;
+}
+
+function calculateTieredVolumeFeeClient(billableWeight) {
+  if (billableWeight <= 0) return 0;
+  let remaining = billableWeight;
+  let total = 0;
+
+  const t1 = Math.min(remaining, 5);
+  total += t1 * 16;
+  remaining -= t1;
+
+  if (remaining > 0) {
+    const t2 = Math.min(remaining, 15);
+    total += t2 * 13;
+    remaining -= t2;
+  }
+  if (remaining > 0) {
+    const t3 = Math.min(remaining, 80);
+    total += t3 * 10;
+    remaining -= t3;
+  }
+  if (remaining > 0) {
+    const t4 = Math.min(remaining, 400);
+    total += t4 * 5.5;
+    remaining -= t4;
+  }
+  if (remaining > 0) {
+    total += remaining * 2.5;
+  }
+
+  return roundCurrency2(total);
+}
+
+function getAirCargoZoneTariffClient(code) {
+  const normalized = String(code || "").trim().toUpperCase();
+  if (normalized === "IST" || normalized === "BJV" || normalized === "DLM") {
+    return { zoneLabel: "Bölge 1", baseFee: 320, rateUpTo50: 18, rateAbove50: 12 };
+  }
+  if (normalized === "ESB" || normalized === "AYT" || normalized === "ASR" || normalized === "COV") {
+    return { zoneLabel: "Bölge 2", baseFee: 390, rateUpTo50: 22, rateAbove50: 15 };
+  }
+  return { zoneLabel: "Bölge 3", baseFee: 460, rateUpTo50: 26, rateAbove50: 18 };
+}
+
+function recommendVehicleTypeClient({ weightKg, volumetricWeight, packageType, isColdChain, distanceKm }) {
+  if (isColdChain) return "Refrigerated";
+  if (packageType === "Pallet" || weightKg > 1200 || volumetricWeight > 1200) return "Truck";
+  if (distanceKm <= PRICING_CONFIG.motorcycleMaxDistanceKm && weightKg <= 25 && volumetricWeight <= 20) {
+    return "Motorcycle";
+  }
+  return "Van";
+}
+
+// Gerçekçi operasyon takvimi (TR UTC+3 — LogisticsEngine.CalculateDeliveryEstimate ile birebir aynı)
+const TR_OFFSET_MS = 3 * 60 * 60 * 1000;
+const TR_SHORT_DAYS = ["Paz", "Pzt", "Sal", "Çar", "Per", "Cum", "Cmt"];
+
+function createTrWallDate(year, month, day, hour = 0, minute = 0) {
+  return new Date(Date.UTC(year, month, day, hour, minute, 0, 0));
+}
+
+function addTrDays(trDate, days) {
+  return new Date(Date.UTC(trDate.getUTCFullYear(), trDate.getUTCMonth(), trDate.getUTCDate() + days, 0, 0, 0, 0));
+}
+
+function advanceTrBusinessDays(trDate, businessDays) {
+  let current = createTrWallDate(trDate.getUTCFullYear(), trDate.getUTCMonth(), trDate.getUTCDate());
+  let added = 0;
+  while (added < businessDays) {
+    current = addTrDays(current, 1);
+    if (current.getUTCDay() !== 0) added += 1;
+  }
+  return current;
+}
+
+function roundUpTrTo5Minutes(trDate) {
+  let ms = Date.UTC(
+    trDate.getUTCFullYear(),
+    trDate.getUTCMonth(),
+    trDate.getUTCDate(),
+    trDate.getUTCHours(),
+    trDate.getUTCMinutes(),
+    0,
+    0
+  );
+  if (trDate.getUTCSeconds() > 0 || trDate.getUTCMilliseconds() > 0) {
+    ms += 60000;
+  }
+  const d = new Date(ms);
+  const rem = d.getUTCMinutes() % 5;
+  return rem === 0 ? d : new Date(ms + (5 - rem) * 60000);
+}
+
+function formatTrClock(trDate) {
+  return `${String(trDate.getUTCHours()).padStart(2, "0")}:${String(trDate.getUTCMinutes()).padStart(2, "0")}`;
+}
+
+function formatTrDayTag(targetTrDate, todayTrDate) {
+  const t0 = Date.UTC(todayTrDate.getUTCFullYear(), todayTrDate.getUTCMonth(), todayTrDate.getUTCDate());
+  const t1 = Date.UTC(targetTrDate.getUTCFullYear(), targetTrDate.getUTCMonth(), targetTrDate.getUTCDate());
+  const diff = Math.round((t1 - t0) / 86400000);
+  if (diff <= 0) return "Bugün";
+  if (diff === 1) return "Yarın";
+  return TR_SHORT_DAYS[targetTrDate.getUTCDay()];
+}
+
+function formatShortDurationTr(totalMinutes) {
+  const rounded = Math.max(15, Math.ceil(totalMinutes / 5) * 5);
+  const hours = Math.floor(rounded / 60);
+  const mins = rounded % 60;
+  if (hours === 0) return `~${mins} dk`;
+  if (mins === 0) return `~${hours} saat`;
+  return `~${hours} sa ${String(mins).padStart(2, "0")} dk`;
+}
+
+function calculateDeliveryEstimateClient({
+  distanceKm,
+  isExpress,
+  vehicleType,
+  airCargoDestinationCode,
+  isDoorPickup = false,
+  originDistrict = null,
+  destinationDistrict = null,
+  nowUtcMs = Date.now()
+}) {
+  const nowTr = new Date(nowUtcMs + TR_OFFSET_MS);
+  const todayTr = createTrWallDate(nowTr.getUTCFullYear(), nowTr.getUTCMonth(), nowTr.getUTCDate());
+  const nowMinOfDay = nowTr.getUTCHours() * 60 + nowTr.getUTCMinutes() + (nowTr.getUTCSeconds() / 60);
+
+  const hasDoorPickup = Boolean(isDoorPickup && originDistrict);
+  const originKm = hasDoorPickup ? Math.max(0, Number(originDistrict.distanceFromKonakKm) || 0) : 0;
+
+  // 1. Hava Kargo: 11:00 şube aracı -> 12:00 ADB uçağı -> istisnasız İstanbul aktarması
+  if (airCargoDestinationCode) {
+    const code = String(airCargoDestinationCode).trim().toUpperCase();
+    const airCutoffMin = !hasDoorPickup
+      ? 10 * 60 + 30
+      : (originKm <= PRICING_CONFIG.motorcycleMaxDistanceKm ? 9 * 60 + 30 : 8 * 60 + 30);
+    const flightDate = isExpress
+      ? (nowMinOfDay < airCutoffMin ? todayTr : addTrDays(todayTr, 1))
+      : advanceTrBusinessDays(todayTr, 1);
+
+    const flightDayTag = formatTrDayTag(flightDate, todayTr);
+    const pickupSuffix = hasDoorPickup ? ` · ${originDistrict.name} alımlı` : "";
+    let etaTr;
+    let dispatchNote;
+
+    if (code === "IST") {
+      etaTr = createTrWallDate(
+        flightDate.getUTCFullYear(),
+        flightDate.getUTCMonth(),
+        flightDate.getUTCDate(),
+        isExpress ? 18 : 19,
+        isExpress ? 30 : 0
+      );
+      dispatchNote = `${flightDayTag} 11:00 şube aracı · 12:00 uçağı${pickupSuffix}`;
+    } else {
+      const zone = getAirCargoZoneTariffClient(code);
+      const isFarEastZone = zone.zoneLabel === "Bölge 3";
+      const deliveryDate = isExpress
+        ? addTrDays(flightDate, 1)
+        : advanceTrBusinessDays(flightDate, 1);
+
+      const h = isFarEastZone ? (isExpress ? 14 : 15) : (isExpress ? 10 : 11);
+      const m = isFarEastZone ? 0 : 30;
+      etaTr = createTrWallDate(deliveryDate.getUTCFullYear(), deliveryDate.getUTCMonth(), deliveryDate.getUTCDate(), h, m);
+      dispatchNote = `${flightDayTag} 12:00 uçağı · İstanbul aktarmalı${pickupSuffix}`;
+    }
+
+    const etaUtcMs = etaTr.getTime() - TR_OFFSET_MS;
+    const hoursAir = Math.max(1.0, Math.round(((etaUtcMs - nowUtcMs) / 3600000) * 10) / 10);
+    return {
+      estimatedDeliveryAt: new Date(etaUtcMs).toISOString(),
+      estimatedDurationHours: hoursAir,
+      estimatedDurationLabel: `${formatTrDayTag(etaTr, todayTr)} ${formatTrClock(etaTr)}`,
+      dispatchNote
+    };
+  }
+
+  const isDirectExpress = hasDoorPickup && isExpress;
+  const km = isDirectExpress && destinationDistrict
+    ? estimateRoadDistanceKmClient(originDistrict, destinationDistrict)
+    : Math.max(0, Number(distanceKm) || 0);
+
+  // 2. İzmir İçi Ekspres: Pazar dahil 7 gün, 08:30–20:00 kabul penceresi
+  if (isExpress) {
+    let transitMinutes;
+    if (isDirectExpress) {
+      let pickupApproachMin;
+      if (vehicleType === "Motorcycle") pickupApproachMin = 25 + (originKm / 35) * 60;
+      else if (vehicleType === "Truck") pickupApproachMin = 45 + (originKm / 45) * 60;
+      else pickupApproachMin = 30 + (originKm / 55) * 60;
+
+      let directDeliverMin;
+      if (vehicleType === "Motorcycle") directDeliverMin = 15 + (km / 32) * 60;
+      else if (vehicleType === "Truck") directDeliverMin = 45 + (km / 45) * 60;
+      else directDeliverMin = 20 + (km / 55) * 60;
+
+      transitMinutes = pickupApproachMin + directDeliverMin;
+    } else {
+      if (vehicleType === "Motorcycle") transitMinutes = 45 + (km / 32) * 60;
+      else if (vehicleType === "Truck") transitMinutes = 90 + (km / 45) * 60;
+      else transitMinutes = 60 + (km / 55) * 60;
+    }
+
+    let departTr;
+    let immediateDispatch = false;
+
+    if (nowMinOfDay < 8 * 60 + 30) {
+      departTr = createTrWallDate(todayTr.getUTCFullYear(), todayTr.getUTCMonth(), todayTr.getUTCDate(), 8, 30);
+    } else if (nowMinOfDay >= 20 * 60) {
+      const nextDay = addTrDays(todayTr, 1);
+      departTr = createTrWallDate(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate(), 8, 30);
+    } else {
+      const candidate = roundUpTrTo5Minutes(new Date(nowTr.getTime() + transitMinutes * 60000));
+      const candidateMin = candidate.getUTCHours() * 60 + candidate.getUTCMinutes();
+      const sameDay = candidate.getUTCDate() === todayTr.getUTCDate() &&
+        candidate.getUTCMonth() === todayTr.getUTCMonth() &&
+        candidate.getUTCFullYear() === todayTr.getUTCFullYear();
+      if (!sameDay || candidateMin > 21 * 60 + 30) {
+        const nextDay = addTrDays(todayTr, 1);
+        departTr = createTrWallDate(nextDay.getUTCFullYear(), nextDay.getUTCMonth(), nextDay.getUTCDate(), 8, 30);
+      } else {
+        departTr = nowTr;
+        immediateDispatch = true;
+      }
+    }
+
+    const etaTr = roundUpTrTo5Minutes(new Date(departTr.getTime() + transitMinutes * 60000));
+    const etaUtcMs = etaTr.getTime() - TR_OFFSET_MS;
+    const hoursExp = Math.max(0.5, Math.round(((etaUtcMs - nowUtcMs) / 3600000) * 10) / 10);
+    const originLabel = hasDoorPickup ? `${originDistrict.name} alımlı · ` : "";
+
+    if (immediateDispatch) {
+      const clock = formatTrClock(etaTr);
+      return {
+        estimatedDeliveryAt: new Date(etaUtcMs).toISOString(),
+        estimatedDurationHours: hoursExp,
+        estimatedDurationLabel: formatShortDurationTr(Math.ceil(transitMinutes)),
+        dispatchNote: nowTr.getUTCDay() === 0
+          ? `Pazar anlık ekspres · ${originLabel}tahmini ${clock}`
+          : `Anlık ekspres · ${originLabel}tahmini ${clock}`
+      };
+    }
+
+    const dayTag = formatTrDayTag(etaTr, todayTr);
+    return {
+      estimatedDeliveryAt: new Date(etaUtcMs).toISOString(),
+      estimatedDurationHours: hoursExp,
+      estimatedDurationLabel: `${dayTag} ${formatTrClock(etaTr)}`,
+      dispatchNote: `${dayTag} 08:30 ilk ekspres · ${originLabel}çıkış`.replace(/·\s*$/, "").trim()
+    };
+  }
+
+  // 3. İzmir İçi Standart: Pzt–Cmt 12:00 dağıtım çıkışı (şube 11:30, adresten alım yakın 10:30 / uzak 09:30)
+  const stdCutoffMin = !hasDoorPickup
+    ? 11 * 60 + 30
+    : (originKm <= PRICING_CONFIG.motorcycleMaxDistanceKm ? 10 * 60 + 30 : 9 * 60 + 30);
+
+  let dispatchDate;
+  if (nowTr.getUTCDay() === 0) {
+    dispatchDate = addTrDays(todayTr, 1);
+  } else if (nowMinOfDay < stdCutoffMin) {
+    dispatchDate = todayTr;
+  } else {
+    dispatchDate = advanceTrBusinessDays(todayTr, 1);
+  }
+
+  let waveTransitMinutes;
+  if (vehicleType === "Motorcycle") waveTransitMinutes = 60 + (km / 30) * 60;
+  else if (vehicleType === "Refrigerated") waveTransitMinutes = 65 + (km / 52) * 60;
+  else if (vehicleType === "Truck") waveTransitMinutes = 105 + (km / 42) * 60;
+  else waveTransitMinutes = 75 + (km / 52) * 60;
+
+  const waveDepartTr = createTrWallDate(dispatchDate.getUTCFullYear(), dispatchDate.getUTCMonth(), dispatchDate.getUTCDate(), 12, 0);
+  let waveEtaTr = roundUpTrTo5Minutes(new Date(waveDepartTr.getTime() + waveTransitMinutes * 60000));
+  if (waveEtaTr.getUTCHours() * 60 + waveEtaTr.getUTCMinutes() > 20 * 60) {
+    waveEtaTr = createTrWallDate(dispatchDate.getUTCFullYear(), dispatchDate.getUTCMonth(), dispatchDate.getUTCDate(), 19, 30);
+  }
+
+  const etaUtcMs = waveEtaTr.getTime() - TR_OFFSET_MS;
+  const hoursStd = Math.max(1.0, Math.round(((etaUtcMs - nowUtcMs) / 3600000) * 10) / 10);
+  const waveDayTag = formatTrDayTag(waveEtaTr, todayTr);
+
+  return {
+    estimatedDeliveryAt: new Date(etaUtcMs).toISOString(),
+    estimatedDurationHours: hoursStd,
+    estimatedDurationLabel: `${waveDayTag} ${formatTrClock(waveEtaTr)}`,
+    dispatchNote: hasDoorPickup
+      ? `${waveDayTag} 12:00 çıkışı · ${originDistrict.name} alımlı`
+      : `${waveDayTag} 12:00 dağıtım çıkışı`
+  };
 }
 
 const PACKAGE_LIMITS = {
@@ -1769,15 +2275,26 @@ function calculateLocalQuote({
   heightCm = null,
   isFragile = false,
   isExpress = false,
-  isColdChain = false
+  isColdChain = false,
+  isDoorPickup = false,
+  originDistrictId = null
 }) {
   const isAir = Boolean(airCargoDestinationCode);
   const targetId = isAir ? 19 : (Number(districtId) || 3);
   const district = allDistricts.find((d) => d.id === targetId) || (
     isAir
-      ? { id: 19, name: "Adnan Menderes Havalimanı Kargo", corridor: "South", distanceFromKonakKm: 18.2 }
-      : { id: 3, name: "Karşıyaka", corridor: "North", distanceFromKonakKm: 11.4 }
+      ? { id: 19, name: "Adnan Menderes Havalimanı Kargo", corridor: "South", distanceFromKonakKm: 18.2, latitude: 38.2924, longitude: 27.1570 }
+      : { id: 3, name: "Karşıyaka", corridor: "North", distanceFromKonakKm: 11.2, latitude: 38.4561, longitude: 27.1119 }
   );
+
+  let originDistrict = null;
+  if (isDoorPickup) {
+    const safeOriginId = (Number(originDistrictId) && Number(originDistrictId) !== 19) ? Number(originDistrictId) : 8;
+    originDistrict = allDistricts.find((d) => d.id === safeOriginId && d.id !== 19) ||
+      allDistricts.find((d) => d.id === 1) ||
+      { id: 8, name: "Bornova", corridor: "East", distanceFromKonakKm: 10.8, latitude: 38.4697, longitude: 27.2138 };
+  }
+  const hasDoorPickup = Boolean(isDoorPickup && originDistrict);
 
   const limits = getPackageLimits(packageType);
 
@@ -1805,40 +2322,106 @@ function calculateLocalQuote({
     return { error: specCheck.summary };
   }
 
-  const distanceKm = Number(district.distanceFromKonakKm) || 0;
-  const baseFee = 85;
-  const billableWeight = roundCurrency2(Math.max(safeWeight, safeVolumetric));
-  const distanceFee = roundCurrency2(distanceKm * 3.5);
-  const volumeFee = roundCurrency2(billableWeight * 18);
-  const fragileFee = isFragile ? 45 : 0;
-  const subtotalBeforeExpress = baseFee + distanceFee + volumeFee + fragileFee;
-  const expressExtraFee = isExpress ? roundCurrency2(subtotalBeforeExpress * 0.4) : 0;
-  const coldChainFee = isColdChain ? 120 : 0;
-  const airCargoFee = isAir ? 250 : 0;
-  const totalFee = roundCurrency2(subtotalBeforeExpress + expressExtraFee + coldChainFee + airCargoFee);
+  const isDirectPointToPointExpress = hasDoorPickup && isExpress && !isAir;
+  const effectiveDistanceKm = isDirectPointToPointExpress
+    ? estimateRoadDistanceKmClient(originDistrict, district)
+    : (Number(district.distanceFromKonakKm) || 0);
+  const maxOperationalLegKm = hasDoorPickup
+    ? Math.max(Number(originDistrict.distanceFromKonakKm) || 0, effectiveDistanceKm)
+    : effectiveDistanceKm;
 
-  let recommendedVehicleLabel;
-  if (isAir) {
-    recommendedVehicleLabel = isColdChain ? "Hava Kargo + Frigorifik" : "Hava Kargo + Kurye";
-  } else if (isColdChain) {
-    recommendedVehicleLabel = "Frigorifik";
-  } else if (packageType === "Pallet" || safeWeight > 1200 || safeVolumetric > 1200) {
-    recommendedVehicleLabel = "Kamyonet";
-  } else if (safeWeight <= 25 && safeVolumetric <= 20) {
-    recommendedVehicleLabel = "Motokurye";
+  const vehicleType = recommendVehicleTypeClient({
+    weightKg: safeWeight,
+    volumetricWeight: safeVolumetric,
+    packageType,
+    isColdChain,
+    distanceKm: maxOperationalLegKm
+  });
+  const vehicleTariff = PRICING_CONFIG.vehicles[vehicleType] || PRICING_CONFIG.vehicles.Van;
+  const isStandardEnvelope = packageType === "Envelope" && !isExpress && !isColdChain;
+  const billableWeight = roundCurrency2(Math.max(safeWeight, safeVolumetric));
+
+  let baseFee;
+  let distanceRatePerKm;
+  let distanceFee;
+  let isTieredDistance = false;
+
+  if (isStandardEnvelope) {
+    baseFee = PRICING_CONFIG.envelopeStandard.baseFee;
+    distanceRatePerKm = PRICING_CONFIG.envelopeStandard.distanceRatePerKm;
+    distanceFee = roundCurrency2(effectiveDistanceKm * distanceRatePerKm);
   } else {
-    recommendedVehicleLabel = "Panelvan";
+    baseFee = vehicleTariff.baseFee;
+    distanceRatePerKm = vehicleTariff.distanceRatePerKm;
+    if (!isExpress && effectiveDistanceKm > PRICING_CONFIG.motorcycleMaxDistanceKm && vehicleTariff.corridorOver25RatePerKm < vehicleTariff.distanceRatePerKm) {
+      isTieredDistance = true;
+      const first25 = PRICING_CONFIG.motorcycleMaxDistanceKm * vehicleTariff.distanceRatePerKm;
+      const extraKm = (effectiveDistanceKm - PRICING_CONFIG.motorcycleMaxDistanceKm) * vehicleTariff.corridorOver25RatePerKm;
+      distanceFee = roundCurrency2(first25 + extraKm);
+    } else {
+      distanceFee = roundCurrency2(effectiveDistanceKm * distanceRatePerKm);
+    }
   }
 
-  const baseHours = isExpress ? 2.0 : 5.0;
-  const totalHours = Math.round((baseHours + distanceKm / 30.0) * 10) / 10;
+  let pickupFee = 0;
+  if (hasDoorPickup) {
+    if (isStandardEnvelope) {
+      pickupFee = roundCurrency2(
+        PRICING_CONFIG.envelopeStandard.pickupBaseFee +
+        ((Number(originDistrict.distanceFromKonakKm) || 0) * PRICING_CONFIG.envelopeStandard.pickupRatePerKm)
+      );
+    } else {
+      pickupFee = isDirectPointToPointExpress
+        ? vehicleTariff.pickupBaseFee
+        : roundCurrency2(vehicleTariff.pickupBaseFee + ((Number(originDistrict.distanceFromKonakKm) || 0) * vehicleTariff.pickupRatePerKm));
+    }
+  }
+
+  const volumeFee = calculateTieredVolumeFeeClient(billableWeight);
+  const fragileFee = isFragile ? PRICING_CONFIG.fragileFee : 0;
+  const coldChainFee = isColdChain ? PRICING_CONFIG.coldChainFee : 0;
+
+  let airCargoZoneLabel = null;
+  let airCargoFee = 0;
+  if (isAir) {
+    const zone = getAirCargoZoneTariffClient(airCargoDestinationCode);
+    airCargoZoneLabel = zone.zoneLabel;
+    const first50 = Math.min(billableWeight, 50);
+    const above50 = Math.max(0, billableWeight - 50);
+    airCargoFee = roundCurrency2(zone.baseFee + (first50 * zone.rateUpTo50) + (above50 * zone.rateAbove50));
+  }
+
+  const subtotalBeforeExpress = baseFee + distanceFee + pickupFee + volumeFee + fragileFee + coldChainFee + airCargoFee;
+  const expressExtraFee = isExpress ? roundCurrency2(subtotalBeforeExpress * PRICING_CONFIG.expressMultiplier) : 0;
+  const subtotalBeforeFuel = subtotalBeforeExpress + expressExtraFee;
+  const fuelSurchargeRate = getFuelSurchargeRateClient(PRICING_CONFIG.lockedDieselPrice);
+  const fuelSurchargeFee = roundCurrency2(subtotalBeforeFuel * fuelSurchargeRate);
+  const totalFee = roundCurrency2(subtotalBeforeFuel + fuelSurchargeFee);
+
+  const recommendedVehicleLabel = isAir
+    ? `Hava Kargo + ${vehicleTariff.label}`
+    : vehicleTariff.label;
+
+  const deliveryEstimate = calculateDeliveryEstimateClient({
+    distanceKm: effectiveDistanceKm,
+    isExpress,
+    vehicleType,
+    airCargoDestinationCode: isAir ? airCargoDestinationCode : null,
+    isDoorPickup: hasDoorPickup,
+    originDistrict,
+    destinationDistrict: district
+  });
 
   return {
     districtId: district.id,
     district: district.name,
     corridor: district.corridor,
     corridorLabel: formatCorridor(district.corridor),
-    distanceFromKonakKm: distanceKm,
+    distanceFromKonakKm: Number(district.distanceFromKonakKm) || 0,
+    effectiveDistanceKm,
+    isDoorPickup: hasDoorPickup,
+    originDistrictId: hasDoorPickup ? originDistrict.id : null,
+    originDistrict: hasDoorPickup ? originDistrict.name : null,
     airCargoDestinationCode: isAir ? airCargoDestinationCode : null,
     isAirCargo: isAir,
     packageType,
@@ -1848,27 +2431,49 @@ function calculateLocalQuote({
     isFragile,
     isExpress,
     isColdChain,
+    recommendedVehicleType: vehicleType,
     recommendedVehicleLabel,
-    estimatedDurationHours: totalHours,
-    estimatedDurationLabel: isAir
-      ? (isExpress ? "Aynı gün uçuş" : "Ertesi iş günü")
-      : `~${totalHours.toFixed(1)} saat`,
+    estimatedDeliveryAt: deliveryEstimate.estimatedDeliveryAt,
+    estimatedDurationHours: deliveryEstimate.estimatedDurationHours,
+    estimatedDurationLabel: deliveryEstimate.estimatedDurationLabel,
+    dispatchNote: deliveryEstimate.dispatchNote,
     totalFee,
     breakdown: {
+      vehicleType,
+      vehicleLabel: vehicleTariff.label,
+      isEnvelopeTariff: isStandardEnvelope,
+      isTieredDistance,
       baseFee,
+      effectiveDistanceKm,
+      distanceRatePerKm,
       distanceFee,
+      isDoorPickup: hasDoorPickup,
+      originDistrictName: hasDoorPickup ? originDistrict.name : null,
+      pickupFee,
       volumeFee,
       billableWeight,
       fragileFee,
-      expressExtraFee,
       coldChainFee,
+      airCargoZoneLabel,
       airCargoFee,
+      expressExtraFee,
+      dieselReferencePrice: PRICING_CONFIG.lockedDieselPrice,
+      fuelSurchargeRate,
+      fuelSurchargeFee,
       totalFee
     }
   };
 }
 
 function initQuickQuote() {
+  const pickupSwitch = document.getElementById("quote-pickup-switch");
+  const pickupDoorBtn = document.getElementById("quote-pickup-door");
+  const pickupBranchBtn = document.getElementById("quote-pickup-branch");
+  const routeFieldsWrap = document.getElementById("quote-route-fields");
+  const originWrap = document.getElementById("quote-origin-wrap");
+  const originSelect = document.getElementById("quote-origin-district");
+
+  const modeSwitch = document.getElementById("quote-mode-switch");
   const modeIzmirBtn = document.getElementById("quote-mode-izmir");
   const modeAirBtn = document.getElementById("quote-mode-air");
   const districtWrap = document.getElementById("quote-district-wrap");
@@ -1902,16 +2507,29 @@ function initQuickQuote() {
   if (!districtSelect || !totalPriceEl) return;
 
   const DEFAULT_DISCLAIMER =
-    "Ücretlendirme ağırlık ve desi değerlerinden yüksek olanı üzerinden hesaplanır. Kesin ücret, kabul tartımı sonrası teyit edilir.";
+    "Tüm tutarlara %20 KDV dahildir. 25 km üzeri ilçelerde motokurye yerine otomatik Panelvan yönlendirilir; kesin ücret kabul tartımı sonrası teyit edilir.";
   const AIR_DISCLAIMER =
-    "Şehir dışı hava kargo başlangıç aktarma tutarıdır. Kesin ücret, kabul tartımı ve uçuş tarifesi sonrası teyit edilir.";
+    "Tüm tutarlara %20 KDV dahildir. İzmir çıkışlı bölgesel hava kargo tahmini tutarıdır; kesin ücret kabul tartımı ve uçuş tarifesi sonrası teyit edilir.";
 
+  let pickupMode = "door";
   let quoteMode = "izmir";
   let selectedPkg = "Box";
   let lastQuoteResult = null;
 
+  function setPickupMode(nextPickup) {
+    pickupMode = nextPickup === "branch" ? "branch" : "door";
+    const isDoor = pickupMode === "door";
+    pickupSwitch?.setAttribute("data-active-index", isDoor ? "0" : "1");
+    pickupDoorBtn?.classList.toggle("is-active", isDoor);
+    pickupBranchBtn?.classList.toggle("is-active", !isDoor);
+    originWrap?.classList.toggle("hidden", !isDoor);
+    routeFieldsWrap?.classList.toggle("is-branch-dropoff", !isDoor);
+    recomputeQuote();
+  }
+
   function setMode(nextMode) {
     quoteMode = nextMode === "air" ? "air" : "izmir";
+    modeSwitch?.setAttribute("data-active-index", quoteMode === "izmir" ? "0" : "1");
     modeIzmirBtn?.classList.toggle("is-active", quoteMode === "izmir");
     modeAirBtn?.classList.toggle("is-active", quoteMode === "air");
     districtWrap?.classList.toggle("hidden", quoteMode === "air");
@@ -1919,6 +2537,8 @@ function initQuickQuote() {
     recomputeQuote();
   }
 
+  pickupDoorBtn?.addEventListener("click", () => setPickupMode("door"));
+  pickupBranchBtn?.addEventListener("click", () => setPickupMode("branch"));
   modeIzmirBtn?.addEventListener("click", () => setMode("izmir"));
   modeAirBtn?.addEventListener("click", () => setMode("air"));
 
@@ -1993,24 +2613,66 @@ function initQuickQuote() {
     totalPriceEl.textContent = "— ₺";
     vehicleEl.textContent = "—";
 
+    const isDoor = pickupMode === "door";
+    const selectedOriginId = Number(originSelect?.value) || 8;
+    const originObj = isDoor
+      ? (allDistricts.find((item) => item.id === selectedOriginId && item.id !== 19) || { id: 8, name: "Bornova", distanceFromKonakKm: 10.8, latitude: 38.4697, longitude: 27.2138 })
+      : null;
+    const originText = isDoor && originObj ? originObj.name : "Konak Şube";
+
     if (quoteMode === "air") {
-      const cityName = formatAirCity(airSelect?.value || "IST");
+      const airCode = airSelect?.value || "IST";
+      const cityName = formatAirCity(airCode);
+      const previewEta = calculateDeliveryEstimateClient({
+        distanceKm: 18.2,
+        isExpress: Boolean(expressChk?.checked),
+        vehicleType: coldChk?.checked ? "Refrigerated" : "Motorcycle",
+        airCargoDestinationCode: airCode,
+        isDoorPickup: isDoor,
+        originDistrict: originObj
+      });
       corridorBadge.textContent = `Hava Kargo · ${cityName}`;
       if (distanceLabelEl) distanceLabelEl.textContent = "Çıkış Aktarma";
       distanceEl.textContent = "Havalimanı · 18.2 km";
-      etaEl.textContent = expressChk?.checked ? "Aynı gün uçuş" : "Ertesi iş günü";
-      routeSummaryEl.textContent = `Merkez Şube → Hava Kargo (${cityName}) · Ağırlık veya ölçü girin.`;
+      etaEl.textContent = previewEta.estimatedDurationLabel;
+      routeSummaryEl.textContent = `${originText} → Hava Kargo (${cityName}) · ${previewEta.dispatchNote}`;
       if (disclaimerEl) disclaimerEl.textContent = AIR_DISCLAIMER;
     } else {
       const selectedId = Number(districtSelect?.value) || 3;
       const d = allDistricts.find((item) => item.id === selectedId);
+      const isDirectExp = isDoor && Boolean(expressChk?.checked) && Boolean(originObj && d);
+      const shownKm = isDirectExp
+        ? estimateRoadDistanceKmClient(originObj, d)
+        : (d ? Number(d.distanceFromKonakKm) : 0);
       corridorBadge.textContent = d ? `${formatCorridor(d.corridor)} Koridoru` : "İzmir İçi";
-      if (distanceLabelEl) distanceLabelEl.textContent = "Şubeye Mesafe";
-      distanceEl.textContent = d ? `${Number(d.distanceFromKonakKm).toFixed(1)} km` : "— km";
-      etaEl.textContent = "— saat";
-      routeSummaryEl.textContent = d
-        ? `Merkez Şube → ${d.name} · Ağırlık veya ölçü girdiğinde ücret hesaplanır.`
-        : "Ağırlık veya paket ölçüsü girdiğinde ücret anında hesaplanır.";
+      if (distanceLabelEl) {
+        distanceLabelEl.textContent = isDirectExp ? "Direkt Mesafe" : (isDoor ? "Dağıtım Mesafesi" : "Şubeye Mesafe");
+      }
+      distanceEl.textContent = d ? `${shownKm.toFixed(1)} km` : "— km";
+      if (d) {
+        const maxKm = isDoor && originObj ? Math.max(Number(originObj.distanceFromKonakKm) || 0, shownKm) : shownKm;
+        const previewVeh = recommendVehicleTypeClient({
+          weightKg: 1,
+          volumetricWeight: 1,
+          packageType: selectedPkg,
+          isColdChain: Boolean(coldChk?.checked),
+          distanceKm: maxKm
+        });
+        const previewEta = calculateDeliveryEstimateClient({
+          distanceKm: shownKm,
+          isExpress: Boolean(expressChk?.checked),
+          vehicleType: previewVeh,
+          airCargoDestinationCode: null,
+          isDoorPickup: isDoor,
+          originDistrict: originObj,
+          destinationDistrict: d
+        });
+        etaEl.textContent = previewEta.estimatedDurationLabel;
+        routeSummaryEl.textContent = `${originText} → ${d.name} · ${previewEta.dispatchNote}`;
+      } else {
+        etaEl.textContent = "—";
+        routeSummaryEl.textContent = "Ağırlık veya paket ölçüsü girdiğinde ücret anında hesaplanır.";
+      }
       if (disclaimerEl) disclaimerEl.textContent = DEFAULT_DISCLAIMER;
     }
 
@@ -2021,6 +2683,7 @@ function initQuickQuote() {
     const m = readQuoteMeasures();
     const weightKg = m.rawWeight !== null ? Math.max(0.1, m.rawWeight) : 0.5;
     const volumetricWeight = m.rawDesi !== null ? Math.max(0.5, m.rawDesi) : null;
+    const isDoor = pickupMode === "door";
 
     return {
       districtId: quoteMode === "izmir" ? (Number(districtSelect.value) || 1) : 19,
@@ -2033,7 +2696,9 @@ function initQuickQuote() {
       heightCm: m.h,
       isFragile: Boolean(fragileChk?.checked),
       isExpress: Boolean(expressChk?.checked),
-      isColdChain: Boolean(coldChk?.checked)
+      isColdChain: Boolean(coldChk?.checked),
+      isDoorPickup: isDoor,
+      originDistrictId: isDoor ? (Number(originSelect?.value) || 8) : null
     };
   }
 
@@ -2041,7 +2706,11 @@ function initQuickQuote() {
     lastQuoteResult = data;
     totalPriceEl.textContent = formatCurrency(data.totalFee);
     const isAir = Boolean(data.airCargoDestinationCode);
+    const isDoor = Boolean(data.isDoorPickup);
+    const isDirectExp = isDoor && Boolean(data.isExpress) && !isAir;
     const airCity = isAir ? formatAirCity(data.airCargoDestinationCode) : "";
+    const originText = isDoor && data.originDistrict ? data.originDistrict : "Konak Şube";
+    const shownKm = Number(data.effectiveDistanceKm ?? data.distanceFromKonakKm) || 0;
 
     corridorBadge.textContent = isAir
       ? `Hava Kargo · ${airCity}`
@@ -2050,14 +2719,17 @@ function initQuickQuote() {
     const destLabel = isAir
       ? `Hava Kargo (${airCity})`
       : formatDistrictDisplay(data.district, data.districtId);
-    routeSummaryEl.textContent = `Merkez Şube → ${destLabel} · ${formatPackageType(data.packageType)} (${data.billableWeight} kg/desi)`;
+    const dispatchSuffix = data.dispatchNote ? ` · ${data.dispatchNote}` : "";
+    routeSummaryEl.textContent = `${originText} → ${destLabel} · ${formatPackageType(data.packageType)} (${data.billableWeight} kg/desi)${dispatchSuffix}`;
 
     if (distanceLabelEl) {
-      distanceLabelEl.textContent = isAir ? "Çıkış Aktarma" : "Şubeye Mesafe";
+      distanceLabelEl.textContent = isAir
+        ? "Çıkış Aktarma"
+        : (isDirectExp ? "Direkt Mesafe" : (isDoor ? "Dağıtım Mesafesi" : "Şubeye Mesafe"));
     }
     distanceEl.textContent = isAir
-      ? `Havalimanı · ${Number(data.distanceFromKonakKm).toFixed(1)} km`
-      : `${Number(data.distanceFromKonakKm).toFixed(1)} km`;
+      ? `Havalimanı · ${shownKm.toFixed(1)} km`
+      : `${shownKm.toFixed(1)} km`;
     etaEl.textContent = data.estimatedDurationLabel || `~${Number(data.estimatedDurationHours).toFixed(1)} saat`;
     vehicleEl.textContent = data.recommendedVehicleLabel || "—";
     if (disclaimerEl) {
@@ -2065,20 +2737,40 @@ function initQuickQuote() {
     }
 
     const b = data.breakdown || {};
+    const kmRateText = Number(b.distanceRatePerKm || 0).toFixed(1).replace(".", ",");
+    const vehicleTag = b.vehicleLabel || "Araç";
+    const baseLabel = b.isEnvelopeTariff
+      ? "Evrak / Zarf açılış ücreti"
+      : `Araç açılış ücreti (${vehicleTag})`;
+    const distanceLabel = isAir
+      ? `Havalimanı transferi (${shownKm.toFixed(1)} km × ${kmRateText} ₺)`
+      : (b.isTieredDistance
+        ? `Koridor mesafe ücreti (${shownKm.toFixed(1)} km · paylaşımlı)`
+        : (data.isExpress
+          ? `Özel anlık sevk (${shownKm.toFixed(1)} km × ${kmRateText} ₺)`
+          : `Mesafe ücreti (${shownKm.toFixed(1)} km × ${kmRateText} ₺)`));
     const rows = [
-      { label: "Taban gönderi ücreti", val: b.baseFee },
-      {
-        label: isAir
-          ? `Havalimanı transferi (${Number(data.distanceFromKonakKm).toFixed(1)} km × 3,5 ₺)`
-          : `Mesafe ücreti (${Number(data.distanceFromKonakKm).toFixed(1)} km × 3,5 ₺)`,
-        val: b.distanceFee
-      },
-      { label: `Ağırlık / Desi ücreti (${b.billableWeight} × 18 ₺)`, val: b.volumeFee }
+      { label: baseLabel, val: b.baseFee },
+      { label: distanceLabel, val: b.distanceFee }
     ];
+    if (Number(b.pickupFee) > 0) {
+      const originTag = b.originDistrictName ? ` (${b.originDistrictName})` : "";
+      rows.push({ label: `Adresten alım${originTag}`, val: b.pickupFee });
+    }
+    rows.push({ label: `Ağırlık / Desi ücreti (${b.billableWeight} kg/desi · kademeli)`, val: b.volumeFee });
     if (Number(b.fragileFee) > 0) rows.push({ label: "Kırılacak özel koruma", val: b.fragileFee });
-    if (Number(b.expressExtraFee) > 0) rows.push({ label: "Ekspres hızlı teslimat (+%40)", val: b.expressExtraFee });
-    if (Number(b.coldChainFee) > 0) rows.push({ label: "Soğuk zincir (Frigorifik)", val: b.coldChainFee });
-    if (Number(b.airCargoFee) > 0) rows.push({ label: `Hava kargo başlangıç aktarma (${airCity})`, val: b.airCargoFee });
+    if (Number(b.coldChainFee) > 0) rows.push({ label: "Soğuk zincir ısı kontrolü", val: b.coldChainFee });
+    if (Number(b.airCargoFee) > 0) {
+      const zoneSuffix = b.airCargoZoneLabel ? ` · ${b.airCargoZoneLabel}` : "";
+      rows.push({ label: `Hava kargo navlunu (${airCity}${zoneSuffix})`, val: b.airCargoFee });
+    }
+    if (Number(b.expressExtraFee) > 0) rows.push({ label: "Ekspres öncelikli çıkış (+%30)", val: b.expressExtraFee });
+    if (Number(b.fuelSurchargeFee) > 0) {
+      const pct = Math.round(Number(b.fuelSurchargeRate || 0) * 1000) / 10;
+      const pctText = String(pct).replace(".", ",");
+      const dieselText = Number(b.dieselReferencePrice || PRICING_CONFIG.lockedDieselPrice);
+      rows.push({ label: `Yakıt katkı payı (%${pctText} · ${dieselText} ₺/L)`, val: b.fuelSurchargeFee });
+    }
 
     breakdownList.innerHTML = rows.map((row) => `
       <li>
@@ -2133,6 +2825,7 @@ function initQuickQuote() {
 
   triggerQuickQuoteFn = recomputeQuote;
 
+  originSelect?.addEventListener("change", recomputeQuote);
   districtSelect.addEventListener("change", recomputeQuote);
   airSelect?.addEventListener("change", recomputeQuote);
   weightInput?.addEventListener("input", recomputeQuote);
@@ -2174,7 +2867,13 @@ function initQuickQuote() {
 
     const modePhrase = quoteMode === "air" ? "uçak kargo ile " : "";
     const pkgLabel = formatPackageType(payload.packageType).toLowerCase("tr-TR");
-    const starterSentence = `${targetName} için ${modePhrase}${measureText}${pkgLabel} göndereceğim${extraText}. `;
+    const originDistrictObj = payload.isDoorPickup
+      ? allDistricts.find((item) => item.id === payload.originDistrictId)
+      : null;
+    const pickupPhrase = payload.isDoorPickup && originDistrictObj
+      ? `${originDistrictObj.name} adresimden alınsın; `
+      : "Şubeye elden teslim edeceğim; ";
+    const starterSentence = `${pickupPhrase}${targetName} için ${modePhrase}${measureText}${pkgLabel} göndereceğim${extraText}. `;
 
     if (typeof switchComposerModeFn === "function") switchComposerModeFn("ai");
     if (aiTextarea) {
@@ -2222,6 +2921,12 @@ function initComposerModeAndManualForm() {
   const backToAiBtn = document.getElementById("back-to-ai-btn");
 
   const form = document.getElementById("manual-shipment-form");
+  const manPickupSwitch = document.getElementById("man-pickup-switch");
+  const manPickupDoorBtn = document.getElementById("man-pickup-door");
+  const manPickupBranchBtn = document.getElementById("man-pickup-branch");
+  const manPickupPanel = document.getElementById("man-pickup-panel");
+  const manOriginSelect = document.getElementById("man-origin-district");
+  const manPickupAddressInput = document.getElementById("man-pickup-address");
   const deliveryModeSelect = document.getElementById("man-delivery-mode");
   const districtWrap = document.getElementById("man-district-wrap");
   const districtSelect = document.getElementById("man-district");
@@ -2244,6 +2949,29 @@ function initComposerModeAndManualForm() {
   if (!form) return;
 
   let manualFormOpenedAt = Date.now();
+  let manPickupMode = "door";
+
+  function setManualPickupMode(nextPickup) {
+    manPickupMode = nextPickup === "branch" ? "branch" : "door";
+    const isDoor = manPickupMode === "door";
+    manPickupSwitch?.setAttribute("data-active-index", isDoor ? "0" : "1");
+    manPickupDoorBtn?.classList.toggle("is-active", isDoor);
+    manPickupBranchBtn?.classList.toggle("is-active", !isDoor);
+    manPickupPanel?.classList.toggle("hidden", !isDoor);
+    if (manPickupAddressInput) {
+      manPickupAddressInput.required = isDoor;
+      if (!isDoor) {
+        manPickupAddressInput.classList.remove("is-invalid");
+        const pErr = document.getElementById("err-man-pickupAddress");
+        if (pErr) pErr.textContent = "";
+      }
+    }
+    updateManualFeePreview();
+  }
+
+  manPickupDoorBtn?.addEventListener("click", () => setManualPickupMode("door"));
+  manPickupBranchBtn?.addEventListener("click", () => setManualPickupMode("branch"));
+  manOriginSelect?.addEventListener("change", updateManualFeePreview);
 
   function switchMode(mode) {
     const isManual = mode === "manual";
@@ -2258,7 +2986,190 @@ function initComposerModeAndManualForm() {
 
   switchComposerModeFn = switchMode;
 
+  const aiDraftBox = document.getElementById("man-ai-draft-box");
+  const aiDraftTextEl = document.getElementById("man-ai-draft-text");
+  const aiDraftCloseBtn = document.getElementById("man-ai-draft-close");
+  aiDraftCloseBtn?.addEventListener("click", () => aiDraftBox?.classList.add("hidden"));
+
+  // Velo AI yoğun / zaman aşımına uğradığında metni tarayıcıda anında ayrıştırıp kayıpsız manuel forma aktarır
+  function parseDraftFromAiText(raw) {
+    const text = String(raw || "").trim();
+    const out = {};
+    if (!text) return out;
+    const norm = normalizeTrSearch(text);
+
+    // 1) E-posta
+    const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
+    if (emailMatch) out.recipientEmail = emailMatch[0].toLowerCase();
+
+    // 2) Telefonlar (TR 05xx / 02xx / +90)
+    const phones = [...text.matchAll(/(?:\+?90\s*)?0?\s*(?:5\d{2}|2\d{2}|3\d{2}|4\d{2})[\s.-]*\d{3}[\s.-]*\d{2}[\s.-]*\d{2}/g)]
+      .map((m) => m[0].replace(/\s+/g, " ").trim());
+    if (phones.length >= 1) out.senderPhone = phones[0];
+    if (phones.length >= 2) out.recipientPhone = phones[1];
+
+    // 3) Etiketli alanlar (gönderici:, alıcı:, adres:, ürün/içerik:)
+    const grabLabel = (pattern) => {
+      const m = text.match(pattern);
+      return m && m[1] ? m[1].replace(/[.,;\s]+$/, "").trim() : "";
+    };
+    const lblSender = grabLabel(/(?:gönderici|gonderici)\s*:\s*([^,\n;()]+)/i);
+    const lblRecipient = grabLabel(/(?:alıcı|alici)\s*:\s*([^,\n;()]+)/i);
+    const lblAddress = grabLabel(/(?:adres|teslimat adresi)\s*:\s*([^;\n]+)/i);
+    const lblContent = grabLabel(/(?:ürün|urun|içerik|icerik)\s*:\s*([^,\n;]+)/i);
+
+    if (lblSender) out.senderName = lblSender;
+    else {
+      const benMatch = text.match(/\bben\s+([A-ZÇĞİÖŞÜ][a-zçğıöşü]+(?:\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+){1,2})/);
+      if (benMatch) out.senderName = benMatch[1].trim();
+    }
+    if (lblRecipient) out.recipientName = lblRecipient;
+    else {
+      const recMatch = text.match(/([A-ZÇĞİÖŞÜ][a-zçğıöşü]+(?:\s+[A-ZÇĞİÖŞÜ][a-zçğıöşü]+){1,2})['’](?:a|e|ya|ye)\b/);
+      if (recMatch) out.recipientName = recMatch[1].trim();
+    }
+    if (lblAddress) out.streetAddress = lblAddress;
+    if (lblContent) out.contentDescription = lblContent;
+
+    // 4) Ağırlık & Desi & Paket Tipi
+    const kgMatch = text.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|kilo|kilogram)\b/i);
+    if (kgMatch) out.weightKg = Number(kgMatch[1].replace(",", "."));
+    const desiMatch = text.match(/(\d+(?:[.,]\d+)?)\s*desi\b/i);
+    if (desiMatch) out.volumetricWeight = Number(desiMatch[1].replace(",", "."));
+
+    if (/\bpalet\b/i.test(norm)) out.packageType = "Pallet";
+    else if (/\bzarf\b|\bevrak\b|\bbelge\b|\bsozlesme\b/i.test(norm)) out.packageType = "Envelope";
+    else out.packageType = "Box";
+
+    // 5) Özel taşıma bayrakları
+    out.isFragile = /kirilacak|kirilgan|cam|porselen|seramik|laptop|bilgisayar|ekran|monitor/.test(norm);
+    out.isExpress = /\bacil\b|\bekspres\b|\bexpress\b|\bhizli\b|\bayni gun\b/.test(norm);
+    out.isColdChain = /soguk zincir|frigorifik|\bilac\b|\basi\b|medikal|numune|dondurulmus/.test(norm);
+
+    // 6) Hava Kargo şehir kontrolü
+    const airCityMap = [
+      ["istanbul", "IST"], ["ankara", "ESB"], ["antalya", "AYT"],
+      ["adana", "COV"], ["mersin", "COV"], ["trabzon", "TZX"],
+      ["gaziantep", "GZT"], ["diyarbakir", "DIY"], ["kayseri", "ASR"],
+      ["samsun", "SZF"], ["bodrum", "BJV"], ["dalaman", "DLM"],
+      ["van", "VAN"], ["erzurum", "ERZ"]
+    ];
+    for (const [cityKey, iata] of airCityMap) {
+      if (new RegExp(`\\b${cityKey}`, "i").test(norm)) {
+        out.airCargoDestinationCode = iata;
+        break;
+      }
+    }
+
+    // 7) İzmir ilçeleri & bilindik semt eşleşmeleri
+    const districtMentions = [];
+    const izmirOnly = allDistricts.filter((d) => d.id !== 19);
+    izmirOnly.forEach((d) => {
+      const key = normalizeTrSearch(d.name);
+      const idx = norm.indexOf(key);
+      if (idx >= 0) districtMentions.push({ id: d.id, idx, key });
+    });
+    const semtAliases = [
+      ["bostanli", 3], ["mavisehir", 3], ["alsancak", 1], ["goztepe", 1],
+      ["hatay", 1], ["sirinyer", 7], ["ozkanlar", 8], ["alacati", 30]
+    ];
+    semtAliases.forEach(([alias, id]) => {
+      const idx = norm.indexOf(alias);
+      if (idx >= 0 && !districtMentions.some((m) => m.id === id)) {
+        districtMentions.push({ id, idx, key: alias });
+      }
+    });
+    districtMentions.sort((a, b) => a.idx - b.idx);
+
+    const wantsDoorPickup = /evimden|ofisten|kapidan|adresten al|kurye gelsin|tesisimizden|subeden degil|['’]dan\s|['’]den\s|\bdan\s/.test(norm);
+    out.isDoorPickup = wantsDoorPickup;
+
+    if (out.airCargoDestinationCode) {
+      if (wantsDoorPickup && districtMentions.length > 0) {
+        out.originDistrictId = districtMentions[0].id;
+      }
+    } else if (districtMentions.length >= 2 && wantsDoorPickup) {
+      out.originDistrictId = districtMentions[0].id;
+      out.districtId = districtMentions[districtMentions.length - 1].id;
+    } else if (districtMentions.length >= 1) {
+      out.districtId = districtMentions[districtMentions.length - 1].id;
+      if (wantsDoorPickup) out.originDistrictId = districtMentions[0].id;
+    }
+
+    return out;
+  }
+
+  transferAiPromptToManualFn = (rawText) => {
+    const cleanedText = String(rawText || "").trim();
+    const draft = parseDraftFromAiText(cleanedText);
+
+    const setIf = (id, val) => {
+      const el = document.getElementById(id);
+      if (el && val !== undefined && val !== null && String(val).trim() !== "") {
+        el.value = String(val);
+        el.classList.remove("is-invalid");
+      }
+    };
+
+    setIf("man-sender-name", draft.senderName);
+    setIf("man-sender-phone", draft.senderPhone);
+    setIf("man-recipient-name", draft.recipientName);
+    setIf("man-recipient-phone", draft.recipientPhone);
+    setIf("man-recipient-email", draft.recipientEmail);
+    setIf("man-address", draft.streetAddress);
+    setIf("man-content", draft.contentDescription);
+
+    if (draft.packageType && pkgSelect) pkgSelect.value = draft.packageType;
+    if (draft.weightKg && weightInput) weightInput.value = String(draft.weightKg);
+    if (draft.volumetricWeight && desiInput) desiInput.value = String(draft.volumetricWeight);
+    if (fragileChk && typeof draft.isFragile === "boolean") fragileChk.checked = draft.isFragile;
+    if (expressChk && typeof draft.isExpress === "boolean") expressChk.checked = draft.isExpress;
+    if (coldChk && typeof draft.isColdChain === "boolean") coldChk.checked = draft.isColdChain;
+
+    setManualPickupMode(draft.isDoorPickup ? "door" : "branch");
+    if (draft.isDoorPickup && draft.originDistrictId && manOriginSelect) {
+      manOriginSelect.value = String(draft.originDistrictId);
+    }
+
+    if (draft.airCargoDestinationCode) {
+      if (deliveryModeSelect) deliveryModeSelect.value = "air";
+      if (airSelect) airSelect.value = draft.airCargoDestinationCode;
+    } else if (draft.districtId) {
+      if (deliveryModeSelect) deliveryModeSelect.value = "izmir";
+      if (districtSelect) districtSelect.value = String(draft.districtId);
+    }
+
+    syncDeliveryModeUi();
+    syncManualPackageLimits();
+    updateManualFeePreview();
+
+    if (aiDraftBox && aiDraftTextEl) {
+      if (cleanedText) {
+        aiDraftTextEl.textContent = cleanedText;
+        aiDraftBox.classList.remove("hidden");
+      } else {
+        aiDraftBox.classList.add("hidden");
+      }
+    }
+
+    switchMode("manual");
+    const firstEmpty = [
+      "man-sender-name", "man-sender-phone", "man-recipient-name",
+      "man-recipient-phone", "man-recipient-email", "man-address", "man-content"
+    ].map((id) => document.getElementById(id)).find((el) => el && !el.value.trim());
+    (firstEmpty || document.getElementById("man-sender-name"))?.focus();
+
+    if (cleanedText) {
+      showToast("Yazdığın bilgiler kaybolmadan manuel forma aktarıldı.", "success");
+    }
+  };
+
   function openManualAndFocus() {
+    const aiText = document.getElementById("ai-prompt-input")?.value?.trim() || "";
+    if (aiText && typeof transferAiPromptToManualFn === "function") {
+      transferAiPromptToManualFn(aiText);
+      return;
+    }
     switchMode("manual");
     document.getElementById("man-sender-name")?.focus();
   }
@@ -2350,6 +3261,10 @@ function initComposerModeAndManualForm() {
   deliveryModeSelect?.addEventListener("change", syncDeliveryModeUi);
 
   prefillManualFromQuoteFn = (mode, payload) => {
+    setManualPickupMode(payload.isDoorPickup ? "door" : "branch");
+    if (payload.isDoorPickup && manOriginSelect && payload.originDistrictId) {
+      manOriginSelect.value = String(payload.originDistrictId);
+    }
     if (deliveryModeSelect) deliveryModeSelect.value = mode === "air" ? "air" : "izmir";
     if (mode === "air" && airSelect && payload.airCargoDestinationCode) {
       airSelect.value = payload.airCargoDestinationCode;
@@ -2378,6 +3293,7 @@ function initComposerModeAndManualForm() {
     }
 
     const isAir = deliveryModeSelect?.value === "air";
+    const isDoor = manPickupMode === "door";
     const result = calculateLocalQuote({
       districtId: isAir ? 19 : (Number(districtSelect?.value) || 3),
       airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
@@ -2386,7 +3302,9 @@ function initComposerModeAndManualForm() {
       volumetricWeight: hasDesi ? Math.max(0.1, rawDesi) : null,
       isFragile: Boolean(fragileChk?.checked),
       isExpress: Boolean(expressChk?.checked),
-      isColdChain: Boolean(coldChk?.checked)
+      isColdChain: Boolean(coldChk?.checked),
+      isDoorPickup: isDoor,
+      originDistrictId: isDoor ? (Number(manOriginSelect?.value) || 8) : null
     });
 
     liveFeeEl.textContent = result.error ? "— ₺" : formatCurrency(result.totalFee);
@@ -2407,6 +3325,7 @@ function initComposerModeAndManualForm() {
     })
   );
   syncManualPackageLimits();
+  setManualPickupMode("door");
 
   const FIELD_INPUT_MAP = {
     senderName: "man-sender-name",
@@ -2415,6 +3334,7 @@ function initComposerModeAndManualForm() {
     recipientPhone: "man-recipient-phone",
     recipientEmail: "man-recipient-email",
     districtId: "man-district",
+    pickupAddress: "man-pickup-address",
     streetAddress: "man-address",
     contentDescription: "man-content",
     weightKg: "man-weight",
@@ -2453,6 +3373,15 @@ function initComposerModeAndManualForm() {
     }
 
     const isAir = deliveryModeSelect?.value === "air";
+    const isDoor = manPickupMode === "door";
+    if (isDoor && (!manPickupAddressInput || manPickupAddressInput.value.trim().length < 5)) {
+      manPickupAddressInput?.classList.add("is-invalid");
+      const pErr = document.getElementById("err-man-pickupAddress");
+      if (pErr) pErr.textContent = "Adresten alım için açık alım adresini en az 5 karakter girin.";
+      showToast("Adresten alım için gönderici alım adresini girin.", "error");
+      manPickupAddressInput?.focus();
+      return;
+    }
     const payload = {
       senderName: document.getElementById("man-sender-name").value.trim(),
       senderPhone: document.getElementById("man-sender-phone").value.trim(),
@@ -2461,6 +3390,9 @@ function initComposerModeAndManualForm() {
       recipientEmail: document.getElementById("man-recipient-email").value.trim(),
       districtId: isAir ? 19 : (Number(districtSelect?.value) || null),
       airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
+      isDoorPickup: isDoor,
+      originDistrictId: isDoor ? (Number(manOriginSelect?.value) || 8) : null,
+      pickupAddress: isDoor ? (manPickupAddressInput?.value.trim() || null) : null,
       streetAddress: document.getElementById("man-address").value.trim(),
       contentDescription: document.getElementById("man-content").value.trim(),
       packageType: pkgSelect?.value || "Box",
@@ -2492,6 +3424,8 @@ function initComposerModeAndManualForm() {
       form.reset();
       manDimsBox?.classList.add("hidden");
       if (manDimToggleBtn) manDimToggleBtn.textContent = "Ölçüden hesapla";
+      if (manOriginSelect) manOriginSelect.value = "8";
+      setManualPickupMode("door");
       syncDeliveryModeUi();
       manualFormOpenedAt = Date.now();
 
@@ -2591,7 +3525,9 @@ async function initCorridorNetwork() {
     renderDistricts("", "");
 
     // Fiyat teklifi ve Klasik Form ilçe listelerini dinamik olarak doldur
+    populateDistrictSelect(document.getElementById("quote-origin-district"), allDistricts, 8);
     populateDistrictSelect(document.getElementById("quote-district"), allDistricts, 3);
+    populateDistrictSelect(document.getElementById("man-origin-district"), allDistricts, 8);
     populateDistrictSelect(document.getElementById("man-district"), allDistricts, 3);
     if (typeof triggerQuickQuoteFn === "function") triggerQuickQuoteFn();
   } catch (err) {
@@ -3099,4 +4035,9 @@ document.addEventListener("DOMContentLoaded", () => {
   initFaqAccordion();
   initSectionScrollSpy();
   initScrollingPlaceholders();
+  if (window.VeloBarcode) {
+    const initialCode = document.getElementById("lbl-tracking")?.textContent?.trim() || "VL-00000";
+    window.VeloBarcode.renderCode128Into(document.getElementById("lbl-barcode"), initialCode, { height: 64, quietZone: 12 });
+    window.VeloBarcode.renderQrInto(document.getElementById("lbl-qr"), initialCode, { ecc: "Q", quietZone: 2 });
+  }
 });

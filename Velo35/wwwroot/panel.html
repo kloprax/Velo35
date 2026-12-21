@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261221b">
+  <link rel="stylesheet" href="css/style.css?v=20261221s">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -145,8 +145,8 @@
             <p class="kpi-label">Teslim Edilen</p>
             <p class="kpi-value" id="kpi-delivered">0</p>
           </article>
-          <article class="kpi-card">
-            <p class="kpi-label">Toplam Ciro</p>
+          <article class="kpi-card" id="kpi-revenue-card">
+            <p class="kpi-label" id="kpi-revenue-label">Toplam Ciro</p>
             <p class="kpi-value" id="kpi-revenue">0 ₺</p>
           </article>
           <article class="kpi-card">
@@ -168,9 +168,38 @@
         </div>
 
         <!-- ================================================================
-             SEKME 1: KARGOLAR (Onay Kuyruğu + Filtreleme + Düzenleme + Durum)
+             SEKME 1: KARGOLAR (Banko Kabul + Onay Kuyruğu + Filtreleme + Durum)
              ================================================================ -->
         <div class="tab-panel" id="tab-shipments" role="tabpanel">
+          <!-- Şube Bankosu — Hızlı Barkod / VL Kodu Kabul ve Teslim Barı -->
+          <section class="card counter-scan-bar" id="counter-scan-bar" aria-label="Şube Bankosu Hızlı Barkod ve Kod Kabulü">
+            <div class="counter-scan-copy">
+              <span class="section-eyebrow" style="margin-bottom:4px;">Şube Bankosu · Hızlı Barkod / VL Kabul</span>
+              <p style="font-size:0.84rem; color:var(--text-body); margin:0;">
+                Müşterinin barkodunu okutun veya <strong>VL</strong> kodunu yazıp Enter'a basın; fiziksel kabul, kantar tartımı, etiket yazdırma ve 2/2 şubeden teslim tek ekranda açılır.
+              </p>
+            </div>
+            <form class="counter-scan-form" id="counter-scan-form" novalidate>
+              <label for="counter-scan-input" class="sr-only">Barkod veya VL takip kodu</label>
+              <input
+                type="text"
+                id="counter-scan-input"
+                class="form-input mono counter-scan-input"
+                placeholder="Barkod okutun veya VL-7K9M2P4X yazın..."
+                autocomplete="off"
+                spellcheck="false"
+              >
+              <button type="submit" class="btn btn-primary btn-sm" id="counter-scan-btn">Kodu Aç</button>
+              <button type="button" class="btn btn-secondary btn-sm" id="counter-camera-btn" title="Kamera ile barkod okut">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"></path>
+                  <circle cx="12" cy="13" r="4"></circle>
+                </svg>
+                <span>Kamera</span>
+              </button>
+            </form>
+          </section>
+
           <!-- Admin Onayı Bekleyen Manuel Talepler Şeridi -->
           <div class="pending-approval-banner hidden" id="pending-approval-banner" role="status">
             <div class="pending-approval-copy">
@@ -180,6 +209,30 @@
             <div class="toolbar-group">
               <button type="button" class="btn btn-primary btn-sm" id="filter-pending-approval-btn">Onay bekleyenleri filtrele</button>
               <button type="button" class="btn btn-ghost btn-sm hidden" id="purge-expired-pending-btn">48 saat+ onaysızları temizle</button>
+            </div>
+          </div>
+
+          <!-- Operasyon Hızlı Kuyruk Şeridi (Dağıtıma Hazır, Şubeye Teslim, Kapıdan Alım & 2/2 Şube Bekleme) -->
+          <div class="ops-queue-strip hidden" id="ops-queue-strip" role="status">
+            <div class="ops-queue-chips">
+              <button type="button" class="filter-pill is-active" data-quick-filter="all" id="qf-all-btn">Tümü</button>
+              <button type="button" class="filter-pill hidden" data-quick-filter="ready-dispatch" id="qf-ready-btn">
+                Dağıtıma Hazır <strong class="mono" id="qf-ready-count">0</strong>
+              </button>
+              <button type="button" class="filter-pill hidden" data-quick-filter="pending-dropoff" id="qf-dropoff-btn">
+                Şubeye Teslim Bekleyen <strong class="mono" id="qf-dropoff-count">0</strong>
+              </button>
+              <button type="button" class="filter-pill hidden" data-quick-filter="pending-pickup" id="qf-pickup-btn">
+                Kapıdan Alım Bekleyen <strong class="mono" id="qf-pickup-count">0</strong>
+              </button>
+              <button type="button" class="filter-pill hidden" data-quick-filter="held-branch" id="qf-held-btn">
+                Şubede Bekleyen (2/2) <strong class="mono" id="qf-held-count">0</strong>
+              </button>
+            </div>
+            <div class="toolbar-group">
+              <button type="button" class="btn btn-primary btn-sm hidden" id="qf-dispatch-all-btn">
+                Hazır Kargoları Dağıtıma Çıkar
+              </button>
             </div>
           </div>
 
@@ -243,14 +296,14 @@
              SEKME 2: ROTALAR & SEFERLER (ORS + Gemini Optimizasyon & Dağıtıcı Haritası)
              ================================================================ -->
         <div class="tab-panel hidden" id="tab-routes" role="tabpanel">
-          <!-- Admin Sabah Dağıtım Optimizasyon Konsolu (İleride personele de açılabilir) -->
+          <!-- Admin & Personel Dağıtım ve Rota Optimizasyon Konsolu -->
           <div class="card route-planner-card hidden" id="route-planner-card">
             <div class="route-planner-head">
               <div>
-                <span class="section-eyebrow" style="margin-bottom:8px;">OpenRouteService + Velo AI</span>
-                <h2 style="font-size:1.18rem; margin-bottom:4px;">Sabah Dağıtım Optimizasyonu</h2>
+                <span class="section-eyebrow" style="margin-bottom:8px;">OpenRouteService + Velo AI · Otomatik Atama</span>
+                <h2 style="font-size:1.18rem; margin-bottom:4px;">Dağıtım &amp; Rota Başlatma Konsolu</h2>
                 <p style="font-size:0.88rem; color:var(--text-body);">
-                  Bekleyen gönderileri koridor bazında ayırır, açık adresleri koordinatlar, en uygun müsait araçlara atar ve dağıtıcılar için gerçek yol rotası ile yükleme brifingi oluşturur.
+                  Şubede kabul edilmiş (<span class="mono">Alındı</span>) kargoları koridor bazında optimize eder, en uygun filo aracına yükler, boşta olan aktif dağıtıcıya otomatik atar ve alıcılara 4 haneli teslimat PIN e-postasını gönderir.
                 </p>
               </div>
               <div class="route-planner-status" id="ors-status-pill">
@@ -261,11 +314,16 @@
             <!-- Koridor bazlı bekleyen yük kartları (tıklanarak seçilebilir) -->
             <div class="pending-corridors-grid" id="pending-corridors-grid" aria-label="Koridor Bazlı Bekleyen Kargolar"></div>
 
-            <!-- Tek tıkla sabah dağıtımı + tek koridor hızlı atama -->
+            <!-- Dağıtıcı Atama Modu + Tek tıkla tüm koridorlar / tek koridor & araç seçimi -->
             <div class="route-planner-actions">
-              <div class="toolbar-group">
+              <div class="toolbar-group" style="flex-wrap:wrap;">
+                <label for="planner-courier-select" class="sr-only">Dağıtıcı Atama Tercihi</label>
+                <select id="planner-courier-select" class="form-select" title="Sefer oluşturulurken dağıtıcı atama modu">
+                  <option value="auto">Otomatik Müsait Dağıtıcıya Ata (Önerilen)</option>
+                  <option value="open">Atamadan Açık Havuza Bırak</option>
+                </select>
                 <button type="button" class="btn btn-primary" id="morning-dispatch-all-btn">
-                  Sabah Dağıtımını Optimize Et (Tüm Koridorlar)
+                  Tüm Hazır Koridorları Dağıtıma Çıkar
                 </button>
                 <button type="button" class="btn btn-secondary" id="morning-dispatch-selected-btn">
                   Seçili Koridorları Başlat
@@ -273,7 +331,7 @@
                 <button type="button" class="btn btn-ghost btn-sm" id="refresh-routes-btn">Yenile</button>
               </div>
 
-              <form id="create-route-form" class="toolbar-group route-single-form">
+              <form id="create-route-form" class="toolbar-group route-single-form" style="flex-wrap:wrap;">
                 <label for="route-corridor-select" class="sr-only">Tek Koridor Seç</label>
                 <select id="route-corridor-select" class="form-select" required>
                   <option value="North">Kuzey Koridoru</option>
@@ -281,6 +339,10 @@
                   <option value="Central">Merkez Koridoru</option>
                   <option value="East">Doğu Koridoru</option>
                   <option value="West">Batı Koridoru</option>
+                </select>
+                <label for="route-vehicle-select" class="sr-only">Filo Aracı Seç</label>
+                <select id="route-vehicle-select" class="form-select" title="Tek koridor için filo aracı seçimi">
+                  <option value="">Otomatik En Uygun Araç</option>
                 </select>
                 <button type="submit" class="btn btn-secondary btn-sm" id="create-route-btn">Tek koridor başlat</button>
               </form>
@@ -744,6 +806,25 @@
           <input type="email" id="sm-recipient-email" class="form-input mono" placeholder="Örn: ad.soyad@gmail.com">
         </div>
 
+        <div class="form-group">
+          <label for="sm-pickup-mode" class="form-label">Gönderi Teslim Alma Şekli</label>
+          <select id="sm-pickup-mode" class="form-select">
+            <option value="branch">Şubeye Elden Teslim (Konak Hub — Alım Ücreti Yok)</option>
+            <option value="door">Adresten Alım (Kurye Gönderici Adresinden Alır)</option>
+          </select>
+        </div>
+
+        <div class="form-grid-2 hidden" id="sm-pickup-fields">
+          <div class="form-group">
+            <label for="sm-origin-district" class="form-label">Alım İlçesi (İzmir)</label>
+            <select id="sm-origin-district" class="form-select"></select>
+          </div>
+          <div class="form-group">
+            <label for="sm-pickup-address" class="form-label">Alım Açık Adresi</label>
+            <input type="text" id="sm-pickup-address" class="form-input" placeholder="Mahalle, cadde/sokak, bina ve daire no">
+          </div>
+        </div>
+
         <div class="form-grid-2">
           <div class="form-group">
             <label for="sm-delivery-mode" class="form-label">Teslimat Türü</label>
@@ -858,13 +939,268 @@
     </div>
   </div>
 
+  <!-- Şube Kabul Tartım & Ücret Güncelleme Modalı (Admin & Staff) -->
+  <div class="modal-backdrop hidden" id="weigh-in-modal" role="dialog" aria-modal="true" aria-labelledby="weigh-in-modal-title">
+    <div class="modal-dialog card" style="max-width:520px;">
+      <div class="modal-header">
+        <div>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Şube Kabul Kantar Ölçümü</span>
+          <h2 id="weigh-in-modal-title" style="font-size:1.18rem;">Tartım &amp; Ücret Güncelle</h2>
+        </div>
+        <button type="button" class="icon-btn" id="weigh-in-modal-close" aria-label="Pencereyi kapat">×</button>
+      </div>
+
+      <div class="modal-meta-bar" id="weigh-in-meta"></div>
+
+      <form id="weigh-in-form" novalidate>
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="wi-pkg-type" class="form-label">Paket Tipi</label>
+            <select id="wi-pkg-type" class="form-select">
+              <option value="Envelope">Zarf</option>
+              <option value="Box">Koli</option>
+              <option value="Pallet">Palet</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="wi-weight" class="form-label">Gerçek Ağırlık (kg)</label>
+            <input type="number" id="wi-weight" class="form-input mono" min="0.1" max="3500" step="0.1" required>
+          </div>
+          <div class="form-group">
+            <label for="wi-desi" class="form-label">Gerçek Desi</label>
+            <input type="number" id="wi-desi" class="form-input mono" min="0.1" max="5000" step="0.1" required>
+          </div>
+        </div>
+        <span class="pkg-limit-hint mono" id="wi-pkg-limit-hint" style="margin-top:-8px; margin-bottom:14px;">Koli: maks. 100 kg · 300 desi</span>
+
+        <div class="form-group">
+          <label for="wi-note" class="form-label">Kabul / Tartım Notu (İsteğe Bağlı)</label>
+          <input type="text" id="wi-note" class="form-input" placeholder="Örn: Kantar ölçümünde 30 desi tespit edildi, ücret güncellendi.">
+        </div>
+
+        <div class="modal-footer">
+          <div class="manual-fee-pill">
+            <span class="manual-fee-label" id="wi-fee-diff-label">Güncel Ücret</span>
+            <strong class="mono" id="wi-live-fee">— ₺</strong>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm" id="wi-cancel-btn">İptal</button>
+            <button type="submit" class="btn btn-primary" id="wi-submit-btn">Tartımı Kaydet</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Şube Bankosu — Tek Ekranlık Gönderi Kabul / Tartım / Teslim Modalı -->
+  <div class="modal-backdrop hidden" id="counter-intake-modal" role="dialog" aria-modal="true" aria-labelledby="ci-title">
+    <div class="modal-dialog card" style="max-width:680px;">
+      <div class="modal-header">
+        <div>
+          <span class="section-eyebrow" id="ci-eyebrow" style="margin-bottom:4px;">Şube Banko İşlemi</span>
+          <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
+            <h2 id="ci-title" class="mono" style="font-size:1.28rem;">VL-00000</h2>
+            <span class="badge" id="ci-status-badge">—</span>
+            <span class="badge hidden" id="ci-ops-badge">—</span>
+          </div>
+        </div>
+        <button type="button" class="icon-btn" id="ci-close-btn" aria-label="Banko penceresini kapat">×</button>
+      </div>
+
+      <!-- Gerçek Code 128 Barkod + ECC-H Karekod Şeridi -->
+      <div class="ci-codes-strip">
+        <div class="ci-barcode-box" id="ci-barcode-box" aria-label="Gönderi Code 128 barkodu"></div>
+        <div class="ci-qr-box" id="ci-qr-box" aria-label="Gönderi karekodu"></div>
+      </div>
+
+      <!-- Gönderi Özet Kartları -->
+      <div class="ci-summary-grid" id="ci-summary-grid"></div>
+
+      <!-- Uyarı / Operasyon Notu -->
+      <div class="courier-stop-note hidden" id="ci-op-note" style="margin-bottom:14px;"></div>
+
+      <!-- Aksiyon 1: Şube Fiziksel Kabul & Canlı Kantar Tartımı -->
+      <form class="ci-action-box hidden" id="ci-intake-form" novalidate>
+        <div class="ci-action-head">
+          <strong id="ci-intake-heading">Fiziksel Kabul &amp; Kantar Ölçümü</strong>
+          <span class="mono" id="ci-intake-sub" style="font-size:0.75rem; color:var(--text-muted);">Beyan doğruysa doğrudan onaylayın; fark varsa ağırlık/desiyi düzeltin.</span>
+        </div>
+
+        <div class="form-grid-3">
+          <div class="form-group">
+            <label for="ci-pkg-type" class="form-label">Paket Tipi</label>
+            <select id="ci-pkg-type" class="form-select">
+              <option value="Envelope">Zarf</option>
+              <option value="Box">Koli</option>
+              <option value="Pallet">Palet</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="ci-weight" class="form-label">Kantar Ağırlık (kg)</label>
+            <input type="number" id="ci-weight" class="form-input mono" min="0.1" max="3500" step="0.1" required>
+          </div>
+          <div class="form-group">
+            <label for="ci-desi" class="form-label">Ölçülen Desi</label>
+            <input type="number" id="ci-desi" class="form-input mono" min="0.1" max="5000" step="0.1" required>
+          </div>
+        </div>
+        <span class="pkg-limit-hint mono" id="ci-pkg-limit-hint" style="margin-top:-8px; margin-bottom:12px;">Koli: maks. 100 kg · 300 desi</span>
+
+        <div class="form-group" style="margin-bottom:12px;">
+          <label for="ci-note" class="form-label">Banko Notu (İsteğe Bağlı)</label>
+          <input type="text" id="ci-note" class="form-input" placeholder="Örn: Paket sağlam teslim alındı / kantar 30 desi ölçtü">
+        </div>
+
+        <div class="ci-action-foot">
+          <div class="manual-fee-pill">
+            <span class="manual-fee-label" id="ci-fee-diff-label">Güncel Ücret</span>
+            <strong class="mono" id="ci-live-fee">— ₺</strong>
+          </div>
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-secondary btn-sm hidden" id="ci-admin-approve-btn">İncele &amp; Onayla</button>
+            <button type="submit" class="btn btn-primary" id="ci-intake-submit-btn">Paketi Şubede Teslim Al</button>
+          </div>
+        </div>
+      </form>
+
+      <!-- Aksiyon 2: 2/2 Şube Rafından Alıcıya PIN ile Elden Teslim -->
+      <form class="ci-action-box hidden" id="ci-branch-deliver-form" novalidate>
+        <div class="ci-action-head">
+          <strong>Şube Rafından Alıcıya Elden Teslim (2/2 Deneme)</strong>
+          <span style="font-size:0.78rem; color:var(--text-body);">Bu gönderi 2 kez dağıtımda teslim edilemediği için şubede bekliyor. Alıcının e-postasına giden 4 haneli teslimat PIN kodunu girerek teslim edin.</span>
+        </div>
+        <div class="ci-deliver-row">
+          <input type="text" id="ci-deliver-pin" class="form-input mono courier-pin-input" inputmode="numeric" maxlength="4" placeholder="PIN (4 hane)" autocomplete="off">
+          <input type="text" id="ci-deliver-note" class="form-input" placeholder="İsteğe bağlı teslim notu (örn. kimlik kontrol edildi)" style="flex:1 1 200px;">
+          <button type="submit" class="btn btn-primary btn-sm" id="ci-deliver-submit-btn">Şubeden Teslim Et</button>
+        </div>
+      </form>
+
+      <!-- Aksiyon 3: Salt Okunur Durum Bilgisi (Dağıtımda / Teslim Edildi / İptal / ADB) -->
+      <div class="ci-readonly-banner hidden" id="ci-readonly-banner"></div>
+
+      <!-- Son Hareketler -->
+      <div class="ci-events-section" id="ci-events-section">
+        <p class="kpi-label" style="margin-bottom:8px;">Son Hareket Geçmişi</p>
+        <ul class="ci-events-list" id="ci-events-list"></ul>
+      </div>
+
+      <div class="modal-footer" style="margin-top:14px;">
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="ci-print-label-btn">Termal Etiket Yazdır</button>
+          <button type="button" class="btn btn-primary btn-sm hidden" id="ci-dispatch-btn">Dağıtıma Çıkar</button>
+        </div>
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="ci-next-scan-btn">Başka Kod Okut</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="ci-done-btn">Kapat</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hızlı Dağıtıma Çıkar & Rota Başlatma Modalı (Admin & Personel) -->
+  <div class="modal-backdrop hidden" id="quick-dispatch-modal" role="dialog" aria-modal="true" aria-labelledby="qd-modal-title">
+    <div class="modal-dialog card" style="max-width:620px;">
+      <div class="modal-header">
+        <div>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Sefer &amp; Araç Ataması</span>
+          <h2 id="qd-modal-title" style="font-size:1.18rem;">Dağıtıma Çıkar</h2>
+        </div>
+        <button type="button" class="icon-btn" id="qd-close-btn" aria-label="Pencereyi kapat">×</button>
+      </div>
+
+      <div class="modal-meta-bar" id="qd-meta-bar"></div>
+
+      <form id="quick-dispatch-form" novalidate>
+        <div class="form-group">
+          <label class="form-label">Sefer Kapsamı</label>
+          <div class="qd-scope-options" id="qd-scope-options">
+            <label class="qd-scope-card is-selected" id="qd-scope-corridor-card">
+              <input type="radio" name="qd-scope" value="corridor" id="qd-scope-corridor" checked>
+              <div>
+                <strong id="qd-scope-corridor-title">Koridordaki Tüm Hazır Kargolar</strong>
+                <span class="mono" id="qd-scope-corridor-sub">Aynı koridordaki tüm paketler tek seferde optimize edilir.</span>
+              </div>
+            </label>
+            <label class="qd-scope-card" id="qd-scope-single-card">
+              <input type="radio" name="qd-scope" value="single" id="qd-scope-single">
+              <div>
+                <strong id="qd-scope-single-title">Yalnızca Bu Kargo</strong>
+                <span class="mono" id="qd-scope-single-sub">Sadece seçili paket için acil/münferit çıkış başlatılır.</span>
+              </div>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label for="qd-vehicle-select" class="form-label">Filo Aracı</label>
+            <select id="qd-vehicle-select" class="form-select">
+              <option value="">Otomatik En Uygun Araç (Önerilen)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="qd-courier-select" class="form-label">Dağıtıcı Ataması</label>
+            <select id="qd-courier-select" class="form-select">
+              <option value="auto">Otomatik Müsait Dağıtıcıya Ata</option>
+              <option value="open">Açık Havuza Bırak</option>
+            </select>
+          </div>
+        </div>
+
+        <p style="font-size:0.8rem; color:var(--text-muted); margin-top:-4px; margin-bottom:14px;">
+          Onayladığınızda kargolar <strong>Dağıtımda</strong> durumuna geçer, ORS yol rotası oluşturulur ve alıcılara 4 haneli teslimat PIN kodu e-posta ile iletilir.
+        </p>
+
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary btn-sm" id="qd-cancel-btn">Vazgeç</button>
+          <button type="submit" class="btn btn-primary" id="qd-submit-btn">Seferi Başlat &amp; Dağıtıma Çıkar</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Kamera ile Barkod Okutma Modalı -->
+  <div class="modal-backdrop hidden" id="camera-scan-modal" role="dialog" aria-modal="true" aria-labelledby="camera-scan-title">
+    <div class="modal-dialog card" style="max-width:460px;">
+      <div class="modal-header">
+        <div>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Kamera QR &amp; Barkod Okuyucu</span>
+          <h2 id="camera-scan-title" style="font-size:1.12rem;">Karekod veya Barkodu Çerçeveye Tutun</h2>
+        </div>
+        <button type="button" class="icon-btn" id="camera-scan-close" aria-label="Kamerayı kapat">×</button>
+      </div>
+      <div class="camera-viewport" id="camera-viewport">
+        <video id="camera-scan-video" playsinline muted autoplay></video>
+        <div class="camera-guide-line" aria-hidden="true"></div>
+      </div>
+      <p id="camera-scan-status" style="font-size:0.84rem; color:var(--text-body); margin:12px 0 0; text-align:center;">
+        ZXing barkod motoru hazırlanıyor...
+      </p>
+      <p style="font-size:0.75rem; color:var(--text-muted); margin:6px 0 0; text-align:center;">
+        İpucu: Kameraya ek olarak etiket ekran görüntüsünü <strong>Fotoğraftan Oku</strong> ile seçebilir veya doğrudan <strong>Ctrl+V</strong> ile yapıştırabilirsiniz.
+      </p>
+      <input type="file" id="camera-file-input" class="sr-only" accept="image/*">
+      <div class="modal-footer" style="margin-top:14px; justify-content:space-between;">
+        <div class="toolbar-group">
+          <button type="button" class="btn btn-secondary btn-sm" id="camera-file-btn">Fotoğraftan Oku</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="camera-mirror-btn" title="Önizleme aynalamasını değiştir">Aynalama: Açık</button>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="camera-scan-cancel">Kapat</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Bildirim Kutuları (Toast) -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
   <!-- Leaflet Harita JS -->
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
-  <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261221b" defer></script>
+  <!-- Self-hosted ZXing-C++ WebAssembly + QR (ECC-H) + Code 128 + Panel JS -->
+  <script src="lib/zxing/zxing-reader.iife.js?v=3.1.9" defer></script>
+  <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
+  <script src="js/barcode.js?v=20261221q" defer></script>
+  <script src="js/panel.js?v=20261221r" defer></script>
 </body>
 </html>
