@@ -105,7 +105,9 @@ public static class DbInitializer
                 ["SubmissionSource"] = "TEXT NULL",
                 ["RequesterIp"] = "TEXT NULL",
                 ["ApprovedAt"] = "TEXT NULL",
-                ["ApprovedByUserId"] = "INTEGER NULL"
+                ["ApprovedByUserId"] = "INTEGER NULL",
+                ["AliciEposta"] = "TEXT NULL",
+                ["PinEmailSentAt"] = "TEXT NULL"
             });
 
             EnsureColumns(connection, "IletisimTalepleri", new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)

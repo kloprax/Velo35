@@ -10,6 +10,7 @@ public class AiShipmentAnalysisResult
     public string? SenderPhone { get; set; }
     public string? RecipientName { get; set; }
     public string? RecipientPhone { get; set; }
+    public string? RecipientEmail { get; set; }
     public string? DistrictName { get; set; }
     public string? StreetAddress { get; set; }
     public string? ContentDescription { get; set; }
@@ -25,7 +26,7 @@ public class AiShipmentAnalysisResult
     public string? TranscribedSummary { get; set; }      // Short Turkish summary extracted from image/audio input
     public string? AssistantReply { get; set; }          // Polite contextual Turkish request when required fields are missing
     public bool? IsSuspiciousOrFake { get; set; }        // True when public input appears to be gibberish, spam, or fabricated
-    public List<string>? InvalidFields { get; set; }     // Field keys rejected as fake/unrealistic (senderName, senderPhone, recipientName, recipientPhone, district, streetAddress, contentDescription)
+    public List<string>? InvalidFields { get; set; }     // Field keys rejected as fake/unrealistic (senderName, senderPhone, recipientName, recipientPhone, recipientEmail, district, streetAddress, contentDescription)
     public bool? IsProhibitedContent { get; set; }       // True when content is strictly illegal/prohibited (full-auto weapons, explosives, ammunition, narcotics)
     public string? ProhibitedReason { get; set; }        // Clear Turkish legal explanation when IsProhibitedContent is true
     public bool? RequiresBranchApproval { get; set; }    // True when legal regulated item (e.g. licensed semi-auto firearm / shotgun) requires in-person branch & license check before PIN issuance
@@ -68,7 +69,8 @@ public record ManualShipmentRequest(
     bool IsColdChain = false,
     string? CustomerNote = null,
     string? Website = null,       // Anti-spam honeypot field (must stay empty)
-    long? FillDurationMs = null   // Anti-spam minimum fill duration check (client elapsed ms)
+    long? FillDurationMs = null,  // Anti-spam minimum fill duration check (client elapsed ms)
+    string? RecipientEmail = null
 );
 
 public record UpdateShipmentRequest(
@@ -88,7 +90,10 @@ public record UpdateShipmentRequest(
     bool IsColdChain = false,
     string? AiOperationNote = null,
     string? AiCustomerWarning = null,
-    string? ApprovalNote = null
+    string? ApprovalNote = null,
+    string? RecipientEmail = null
 );
 
 public record RejectShipmentRequest(string? Reason = null);
+
+public record ResendPinRequest(bool Regenerate = false, string? RecipientEmail = null);

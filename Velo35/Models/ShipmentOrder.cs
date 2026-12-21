@@ -10,6 +10,8 @@ public class ShipmentOrder
     public string? SenderPhone { get; set; }
     public string RecipientName { get; set; } = string.Empty;
     public string? RecipientPhone { get; set; }
+    public string? RecipientEmail { get; set; }
+    public DateTime? PinEmailSentAt { get; set; }
     public string StreetAddress { get; set; } = string.Empty;
 
     public string ContentDescription { get; set; } = string.Empty;

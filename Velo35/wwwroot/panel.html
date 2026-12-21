@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261219a">
+  <link rel="stylesheet" href="css/style.css?v=20261221b">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -326,7 +326,7 @@
                 <span class="badge mono" id="manifest-progress">0 / 0</span>
               </div>
               <ol class="courier-stops-list" id="courier-stops-list">
-                <li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat PIN kodları burada görünür.</li>
+                <li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat durumu burada görünür.</li>
               </ol>
             </aside>
           </div>
@@ -739,6 +739,11 @@
           </div>
         </div>
 
+        <div class="form-group">
+          <label for="sm-recipient-email" class="form-label">Alıcı E-postası <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(Teslimat PIN kodu yalnızca bu adrese gider)</span></label>
+          <input type="email" id="sm-recipient-email" class="form-input mono" placeholder="Örn: ad.soyad@gmail.com">
+        </div>
+
         <div class="form-grid-2">
           <div class="form-group">
             <label for="sm-delivery-mode" class="form-label">Teslimat Türü</label>
@@ -860,6 +865,6 @@
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin="" defer></script>
 
   <!-- Operasyon & Admin Paneli JavaScript dosyası -->
-  <script src="js/panel.js?v=20261219c" defer></script>
+  <script src="js/panel.js?v=20261221b" defer></script>
 </body>
 </html>

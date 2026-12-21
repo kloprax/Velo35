@@ -741,6 +741,7 @@ function initAiShipment() {
     senderPhone: "—",
     receiver: "Örnek Alıcı",
     receiverPhone: "—",
+    receiverEmail: "—",
     district: "Konak",
     corridor: "Merkez",
     address: "Yeni bir gönderi oluşturduğunda adres burada görünür.",
@@ -752,6 +753,7 @@ function initAiShipment() {
     senderPhone: "gönderici tel: ",
     recipientName: "alıcı: ",
     recipientPhone: "alıcı tel: ",
+    recipientEmail: "alıcı mail: ",
     district: "ilçe: ",
     corridor: "ilçe: ",
     streetAddress: "adres: ",
@@ -790,6 +792,8 @@ function initAiShipment() {
       document.getElementById("lbl-sender-phone").textContent = LABEL_DEFAULTS.senderPhone;
       document.getElementById("lbl-receiver").textContent = LABEL_DEFAULTS.receiver;
       document.getElementById("lbl-receiver-phone").textContent = LABEL_DEFAULTS.receiverPhone;
+      const receiverEmailEl = document.getElementById("lbl-receiver-email");
+      if (receiverEmailEl) receiverEmailEl.textContent = LABEL_DEFAULTS.receiverEmail;
       document.getElementById("lbl-district").textContent = LABEL_DEFAULTS.district;
       document.getElementById("lbl-corridor").textContent = LABEL_DEFAULTS.corridor;
       document.getElementById("lbl-address").textContent = LABEL_DEFAULTS.address;
@@ -835,6 +839,7 @@ function initAiShipment() {
     applySlot("senderPhone", "lbl-sender-phone", d.senderPhone, "Eksik · Telefon");
     applySlot("recipientName", "lbl-receiver", d.recipientName, "Eksik · Ad Soyad");
     applySlot("recipientPhone", "lbl-receiver-phone", d.recipientPhone, "Eksik · Telefon");
+    applySlot("recipientEmail", "lbl-receiver-email", d.recipientEmail, "Eksik · Alıcı E-postası (PIN için)");
     applySlot("district", "lbl-district", districtText, "Eksik · İlçe / Şehir");
     applySlot("corridor", "lbl-corridor", corridorText, "Bekleniyor");
     applySlot("streetAddress", "lbl-address", d.streetAddress, "Eksik · Mahalle, cadde/sokak ve bina no");
@@ -934,6 +939,7 @@ function initAiShipment() {
       if (d.senderPhone) found.push({ label: "Gönderici Tel", value: d.senderPhone });
       if (d.recipientName) found.push({ label: "Alıcı", value: d.recipientName });
       if (d.recipientPhone) found.push({ label: "Alıcı Tel", value: d.recipientPhone });
+      if (d.recipientEmail) found.push({ label: "Alıcı E-posta", value: d.recipientEmail });
       if (d.district) {
         const dest = d.airCargoDestinationCode
           ? `Hava Kargo → ${formatAirCity(d.airCargoDestinationCode)}`
@@ -1209,7 +1215,7 @@ function initAiShipment() {
   // Örnek taslak doldurma butonları (Hem İzmir içi hem ADB hava kargo)
   if (sampleIzmirBtn) {
     sampleIzmirBtn.addEventListener("click", () => {
-      textarea.value = "Ben Mert Aydın (0532 486 71 29), Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a (0544 619 38 52) acil olarak 1 adet laptop göndereceğim. Kırılacak eşya.";
+      textarea.value = "Ben Mert Aydın (0532 486 71 29), Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a (0544 619 38 52, alıcı mail: velo35lojistik@outlook.com) acil olarak 1 adet laptop göndereceğim. Kırılacak eşya.";
       clearValidation();
       hideMissingCard(true);
       textarea.focus();
@@ -1218,7 +1224,7 @@ function initAiShipment() {
 
   if (sampleAirBtn) {
     sampleAirBtn.addEventListener("click", () => {
-      textarea.value = "Ege Medikal A.Ş. (0232 464 82 15) tarafından İstanbul Kadıköy Bağdat Caddesi no 120'deki Dr. Selin Kaya'ya (0533 742 65 18) uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım.";
+      textarea.value = "Ege Medikal A.Ş. (0232 464 82 15) tarafından İstanbul Kadıköy Bağdat Caddesi no 120'deki Dr. Selin Kaya'ya (0533 742 65 18, alıcı mail: velo35lojistik@outlook.com) uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım.";
       clearValidation();
       hideMissingCard(true);
       textarea.focus();
@@ -1265,12 +1271,13 @@ function initAiShipment() {
 
     if (!hasMedia && text.length === 0) {
       showMissingCard({
-        message: "Gönderini hazırlayabilmem için gönderici ve alıcının ad-soyad ile telefon numaralarını, varış ilçesini, açık adresi ve paketin içindeki ürünü paylaşır mısın?",
+        message: "Gönderini hazırlayabilmem için gönderici ve alıcının ad-soyad ile telefon numaralarını, teslimat PIN kodunun gönderileceği alıcı e-postasını, varış ilçesini, açık adresi ve paketin içindeki ürünü paylaşır mısın?",
         missingFields: [
           { key: "senderName", label: "Gönderici ad soyad", hint: "Örn: Mert Aydın", snippet: "gönderici: " },
           { key: "senderPhone", label: "Gönderici telefonu", hint: "Örn: 0532 486 71 29", snippet: "gönderici tel: " },
           { key: "recipientName", label: "Alıcı ad soyad", hint: "Örn: Ahmet Yılmaz", snippet: "alıcı: " },
           { key: "recipientPhone", label: "Alıcı telefonu", hint: "Örn: 0544 619 38 52", snippet: "alıcı tel: " },
+          { key: "recipientEmail", label: "Alıcı e-postası", hint: "PIN yalnızca bu adrese gider (Örn: ad.soyad@gmail.com)", snippet: "alıcı mail: " },
           { key: "district", label: "Varış ilçesi / şehir", hint: "Örn: Karşıyaka veya İstanbul", snippet: "ilçe: " },
           { key: "streetAddress", label: "Açık adres", hint: "Mahalle, cadde/sokak ve bina no", snippet: "adres: " },
           { key: "contentDescription", label: "Paket içeriği", hint: "Somut ürün adı (yalnızca koli değil)", snippet: "içerik: " }
@@ -1342,7 +1349,12 @@ function initAiShipment() {
 
       if (result.requiresBranchApproval || result.submissionSource === "AiBranchApproval") {
         showToast(
-          `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; PIN kodunuz şube tesliminden sonra verilecektir.`,
+          `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; teslimat PIN kodu dağıtıma çıkıldığında yalnızca alıcının e-postasına gönderilecektir.`,
+          "success"
+        );
+      } else if (result.createdEmailSent) {
+        showToast(
+          `Gönderi oluşturuldu (${result.trackingCode})! Alıcıya takip bilgisi e-posta ile iletildi; 4 haneli teslimat PIN kodu kargo dağıtıma çıktığında gönderilecektir.`,
           "success"
         );
       } else {
@@ -1578,15 +1590,18 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 // POST /api/shipments/ai veya /api/shipments/manual yanıtıyla sağdaki termal etiketi günceller
 function updateShippingLabel(data) {
   const isBranchApproval = Boolean(data.requiresBranchApproval) || data.submissionSource === "AiBranchApproval";
-  const isPendingPin = (data.status === "PendingApproval" || Boolean(data.requiresAdminApproval)) && (!data.deliveryPin || data.deliveryPin === "----");
+  const isPendingApproval = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval);
   document.getElementById("lbl-tracking").textContent = data.trackingCode || "—";
+  // Güvenlik: 4 haneli teslimat PIN kodu hiçbir zaman termal etikette gösterilmez; kargo dağıtıma çıktığında yalnızca alıcının e-postasına iletilir
   document.getElementById("lbl-pin").textContent = isBranchApproval
     ? "ŞUBE SONRASI"
-    : (isPendingPin ? "ONAY SONRASI" : (data.deliveryPin || "----"));
+    : (isPendingApproval ? "ONAY SONRASI" : "DAĞITIMDA");
   document.getElementById("lbl-sender").textContent = data.senderName || "—";
   document.getElementById("lbl-sender-phone").textContent = data.senderPhone || "—";
   document.getElementById("lbl-receiver").textContent = data.recipientName || "—";
   document.getElementById("lbl-receiver-phone").textContent = data.recipientPhone || "—";
+  const receiverEmailEl = document.getElementById("lbl-receiver-email");
+  if (receiverEmailEl) receiverEmailEl.textContent = data.recipientEmail || "—";
   document.getElementById("lbl-district").textContent = data.airCargoDestinationCode
     ? `Hava Kargo → ${formatAirCity(data.airCargoDestinationCode)}`
     : formatDistrictDisplay(data.district, data.districtId);
@@ -1598,10 +1613,10 @@ function updateShippingLabel(data) {
 
   const pendingBanner = document.getElementById("lbl-pending-banner");
   if (pendingBanner) {
-    const isPending = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval) || isBranchApproval;
+    const isPending = isPendingApproval || isBranchApproval;
     pendingBanner.textContent = isBranchApproval
-      ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE TESLİMİ SONRASI VERİLİR"
-      : "ÖN KAYIT ALINDI · OPERASYON TEYİDİNDEN SONRA AKTİF OLUR";
+      ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE SONRASI ALICI MAİLİNE GİDER"
+      : "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU ALICI MAİLİNE GÖNDERİLİR";
     pendingBanner.classList.toggle("hidden", !isPending);
   }
 
@@ -2398,6 +2413,7 @@ function initComposerModeAndManualForm() {
     senderPhone: "man-sender-phone",
     recipientName: "man-recipient-name",
     recipientPhone: "man-recipient-phone",
+    recipientEmail: "man-recipient-email",
     districtId: "man-district",
     streetAddress: "man-address",
     contentDescription: "man-content",
@@ -2442,6 +2458,7 @@ function initComposerModeAndManualForm() {
       senderPhone: document.getElementById("man-sender-phone").value.trim(),
       recipientName: document.getElementById("man-recipient-name").value.trim(),
       recipientPhone: document.getElementById("man-recipient-phone").value.trim(),
+      recipientEmail: document.getElementById("man-recipient-email").value.trim(),
       districtId: isAir ? 19 : (Number(districtSelect?.value) || null),
       airCargoDestinationCode: isAir ? (airSelect?.value || "IST") : null,
       streetAddress: document.getElementById("man-address").value.trim(),
@@ -2479,7 +2496,7 @@ function initComposerModeAndManualForm() {
       manualFormOpenedAt = Date.now();
 
       showToast(
-        `Gönderi talebiniz alındı (${result.trackingCode})! Operasyon teyidi ardından dağıtıma alınacaktır.`,
+        `Gönderi talebiniz alındı (${result.trackingCode})! Operasyon onayı ardından alıcıya takip bilgisi iletilecek; teslimat PIN kodu ise dağıtıma çıkıldığında gönderilecektir.`,
         "success"
       );
       if (!isStackedLabelLayout()) {

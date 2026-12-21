@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261219a">
+    <link rel="stylesheet" href="css/style.css?v=20261221b">
 </head>
 <body>
 
@@ -257,7 +257,7 @@
                                     <div class="ai-composer-box" id="ai-composer-box">
                                         <textarea id="ai-prompt-input"
                                                   class="ai-textarea"
-                                                  placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52 acil 1 adet laptop göndereceğim.)"></textarea>
+                                                  placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52, alıcı mail: ahmet@gmail.com, acil 1 adet laptop göndereceğim.)"></textarea>
 
                                         <!-- Aktif ses kaydı çubuğu -->
                                         <div class="ai-status-bar ai-recording-bar hidden" id="ai-recording-bar" role="status" aria-live="polite">
@@ -434,6 +434,12 @@
                                     </div>
                                 </div>
 
+                                <div class="form-group">
+                                    <label for="man-recipient-email" class="form-label">Alıcı E-postası <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(Teslimat PIN kodu yalnızca bu adrese gönderilir)</span></label>
+                                    <input type="email" id="man-recipient-email" class="form-input mono" placeholder="Örn: ahmet.yilmaz@gmail.com" autocomplete="off" required>
+                                    <span class="field-error" id="err-man-recipientEmail"></span>
+                                </div>
+
                                 <div class="form-grid-2">
                                     <div class="form-group">
                                         <label for="man-delivery-mode" class="form-label">Teslimat Türü</label>
@@ -586,8 +592,8 @@
                                 <p class="label-key">Takip Kodu</p>
                                 <p class="label-tracking" id="lbl-tracking">VL-00000</p>
                             </div>
-                            <div class="label-pin-box">
-                                PIN: <span id="lbl-pin">----</span>
+                            <div class="label-pin-box" title="Güvenlik gereği 4 haneli teslimat PIN kodu etikette basılmaz; kargonuz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilir.">
+                                PIN: <span id="lbl-pin">DAĞITIMDA</span>
                             </div>
                         </div>
 
@@ -625,6 +631,11 @@
                                 <p class="label-key">Alıcı Tel</p>
                                 <p class="label-val mono" id="lbl-receiver-phone">—</p>
                             </div>
+                        </div>
+
+                        <div class="label-row-full label-field-slot" data-label-field="recipientEmail">
+                            <p class="label-key">Alıcı E-postası (Teslimat PIN Adresi)</p>
+                            <p class="label-val mono" id="lbl-receiver-email">—</p>
                         </div>
 
                         <div class="label-row">
@@ -1013,7 +1024,7 @@
                         </button>
                         <div class="faq-body">
                             <div class="faq-body-inner">
-                                Gönderi oluşturulduğunda etiket üzerinde üretilen 4 haneli PIN kodu, kurye teslimatı tamamlarken güvenlik doğrulaması olarak kullanılır. Böylece özellikle laptop veya medikal paket gibi hassas gönderilerin doğru kişiye ulaştığı garanti altına alınır.
+                                Gönderiniz oluşturulduğunda alıcıya takip bilgilendirme e-postası gönderilir. 4 haneli teslimat PIN kodu ise güvenlik gereği kargo etiketi üzerine basılmaz; paketiniz kurye aracına yüklenip <strong>Dağıtımda</strong> durumuna geçtiği anda üretilerek yalnızca alıcının e-posta adresine iletilir. Kurye teslimatı tamamlarken bu kodu alıcıdan doğrulayarak paketin doğru kişiye ulaştığını garanti altına alır.
                             </div>
                         </div>
                     </div>
@@ -1118,6 +1129,6 @@
     <div class="toast-container" id="toast-container" aria-live="polite"></div>
 
     <!-- Sayfa JavaScript dosyası -->
-    <script src="js/app.js?v=20261219c" defer></script>
+    <script src="js/app.js?v=20261221b" defer></script>
 </body>
 </html>

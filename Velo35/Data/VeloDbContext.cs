@@ -179,6 +179,8 @@ public class VeloDbContext : DbContext
             entity.Property(s => s.SenderPhone).HasColumnName("GondericiTelefon");
             entity.Property(s => s.RecipientName).HasColumnName("AliciAd");
             entity.Property(s => s.RecipientPhone).HasColumnName("AliciTelefon");
+            entity.Property(s => s.RecipientEmail).HasColumnName("AliciEposta");
+            entity.Property(s => s.PinEmailSentAt).HasColumnName("PinEmailSentAt");
             entity.Property(s => s.StreetAddress).HasColumnName("AcikAdres");
             entity.Property(s => s.ContentDescription).HasColumnName("IcerikAciklamasi");
             entity.Property(s => s.PackageType).HasColumnName("PaketTipi");

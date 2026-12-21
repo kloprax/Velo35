@@ -101,18 +101,6 @@ builder.Services.AddRateLimiter(options =>
             Window = TimeSpan.FromMinutes(5),
             QueueLimit = 0
         }));
-
-    options.AddPolicy("shipment-status-pin", http =>
-    {
-        var userKey = http.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value ?? "anon";
-        var partitionKey = $"{userKey}:{GetClientIp(http)}";
-        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
-        {
-            PermitLimit = 20,
-            Window = TimeSpan.FromMinutes(5),
-            QueueLimit = 0
-        });
-    });
 });
 
 var configuredCorsOrigins = builder.Configuration
@@ -169,6 +157,10 @@ builder.Services.AddHttpClient<GeminiService>(client =>
 builder.Services.AddHttpClient<OpenRouteService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(25);
+});
+builder.Services.AddHttpClient<EmailService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(15);
 });
 builder.Services.AddScoped<LogisticsEngine>();
 

@@ -888,7 +888,7 @@ async function loadShipments() {
               <option value="Delivered" ${shipment.status === "Delivered" ? "selected" : ""}>Teslim Edildi</option>
               <option value="Cancelled" ${shipment.status === "Cancelled" ? "selected" : ""}>İptal Edildi</option>
             </select>
-            <input type="text" class="form-input mono row-pin-input hidden" placeholder="Teslimat PIN (4 hane)" maxlength="6">
+            <input type="text" class="form-input mono row-pin-input hidden" placeholder="${isAdmin ? "PIN (boş = admin override)" : "Teslimat PIN (4 hane)"}" maxlength="6">
             <div class="row-control-btns">
               <button type="button" class="btn btn-primary btn-sm row-update-btn">Güncelle</button>
               ${isEditable ? `<button type="button" class="btn btn-secondary btn-sm row-edit-btn">Düzenle</button>` : ""}
@@ -897,16 +897,42 @@ async function loadShipments() {
           </div>
         `;
 
-      const pinDisplayText = (!shipment.deliveryPin || shipment.deliveryPin === "----")
-        ? (shipment.submissionSource === "AiBranchApproval"
-          ? "Şube onayında üretilir"
-          : (isPendingApproval ? "Onay sonrası üretilir" : "----"))
-        : shipment.deliveryPin;
+      const hasPin = Boolean(shipment.hasDeliveryPin) || (Boolean(shipment.deliveryPin) && shipment.deliveryPin !== "----");
+      const canResendPin = isAdmin && !isPendingApproval && shipment.status !== "Delivered" && shipment.status !== "Cancelled";
+
+      let pinCellHtml = "";
+      if (!hasPin) {
+        const pendingPinLabel = shipment.submissionSource === "AiBranchApproval" && isPendingApproval
+          ? "Şube onayında"
+          : (isPendingApproval
+            ? "Onay bekliyor"
+            : (shipment.status === "Delivered" || shipment.status === "Cancelled" ? "—" : "Dağıtımda üretilir"));
+        pinCellHtml = `
+          <div class="mono pin-cell-row">
+            <span>PIN: ${escapeHtml(pendingPinLabel)}</span>
+            ${canResendPin ? `<button type="button" class="pin-inline-btn row-pin-resend-btn" title="Dağıtım öncesi manuel PIN üret ve alıcıya gönder">PIN Gönder</button>` : ""}
+          </div>
+        `;
+      } else if (isAdmin) {
+        pinCellHtml = `
+          <div class="mono pin-cell-row">
+            <span>PIN: <strong class="pin-mask-value" data-revealed="false">••••</strong></span>
+            <button type="button" class="pin-inline-btn row-pin-reveal-btn" title="Admin güvenlik görüntüleme">Göster</button>
+            ${canResendPin ? `<button type="button" class="pin-inline-btn row-pin-resend-btn" title="PIN kodunu alıcı e-postasına tekrar gönder veya yenile">PIN Gönder</button>` : ""}
+          </div>
+          ${shipment.pinEmailSentAt ? `<div class="pin-mail-badge mono">✓ PIN maili iletildi</div>` : ""}
+        `;
+      } else {
+        pinCellHtml = `
+          <div class="mono pin-cell-row"><span>PIN: Alıcı mailinde (gizli)</span></div>
+          ${shipment.pinEmailSentAt ? `<div class="pin-mail-badge mono">✓ PIN maili gönderildi</div>` : ""}
+        `;
+      }
 
       tr.innerHTML = `
         <td>
           <div class="mono" style="font-weight:600;">${escapeHtml(shipment.trackingCode)}</div>
-          <div class="mono" style="font-size:0.78rem; color:var(--text-muted); margin-top:4px;">PIN: ${escapeHtml(pinDisplayText)}</div>
+          ${pinCellHtml}
           <div style="margin-top:6px; display:flex; flex-wrap:wrap; gap:4px;">
             <span class="badge ${statusBadgeClass(shipment.status)}">${escapeHtml(formatStatus(shipment.status))}</span>
             ${sourceLabel ? `<span class="badge mono">${escapeHtml(sourceLabel)}</span>` : ""}
@@ -914,6 +940,7 @@ async function loadShipments() {
         </td>
         <td>
           <div style="font-weight:600;">${escapeHtml(shipment.recipientName)} ${shipment.recipientPhone ? `<span class="mono" style="font-size:0.76rem; color:var(--text-muted); font-weight:400;">(${escapeHtml(shipment.recipientPhone)})</span>` : ""}</div>
+          ${shipment.recipientEmail ? `<div class="mono" style="font-size:0.75rem; color:var(--text-muted); margin-top:1px;">✉ ${escapeHtml(shipment.recipientEmail)}</div>` : ""}
           <div style="font-size:0.8rem; color:var(--text-muted);">${escapeHtml(shipment.streetAddress || "Adres belirtilmedi")}</div>
           <div style="font-size:0.78rem; color:var(--text-muted); margin-top:3px;">Gönderici: ${escapeHtml(shipment.senderName)}${shipment.senderPhone ? ` (${escapeHtml(shipment.senderPhone)})` : ""}</div>
         </td>
@@ -936,6 +963,62 @@ async function loadShipments() {
           ${actionCellHtml}
         </td>
       `;
+
+      if (isAdmin && (hasPin || canResendPin)) {
+        const revealBtn = tr.querySelector(".row-pin-reveal-btn");
+        const maskEl = tr.querySelector(".pin-mask-value");
+        revealBtn?.addEventListener("click", () => {
+          if (!maskEl) return;
+          const isRevealed = maskEl.getAttribute("data-revealed") === "true";
+          if (isRevealed) {
+            maskEl.textContent = "••••";
+            maskEl.setAttribute("data-revealed", "false");
+            revealBtn.textContent = "Göster";
+          } else {
+            maskEl.textContent = shipment.deliveryPin || "----";
+            maskEl.setAttribute("data-revealed", "true");
+            revealBtn.textContent = "Gizle";
+          }
+        });
+
+        const resendBtn = tr.querySelector(".row-pin-resend-btn");
+        resendBtn?.addEventListener("click", async () => {
+          let targetEmail = shipment.recipientEmail || "";
+          if (!targetEmail) {
+            const entered = window.prompt(`${shipment.trackingCode} için alıcı e-posta adresi tanımlı değil.\nPIN kodunun gönderileceği alıcı e-posta adresini girin:`, "");
+            if (entered === null || !entered.trim()) return;
+            targetEmail = entered.trim();
+          }
+
+          let regenerate = !hasPin;
+          if (hasPin) {
+            regenerate = window.confirm(
+              `${shipment.trackingCode} teslimat PIN kodu ${targetEmail} adresine gönderilecek.\n\n• Yeni bir PIN üretip eskisini iptal etmek için TAMAM'a,\n• Mevcut PIN kodunu aynı şekilde tekrar göndermek için İPTAL'e basın.`
+            );
+          } else {
+            if (!window.confirm(`${shipment.trackingCode} henüz dağıtıma çıkmadı. Şimdi teslimat PIN kodu üretilip ${targetEmail} adresine gönderilsin mi?`)) return;
+          }
+
+          resendBtn.disabled = true;
+          resendBtn.textContent = "Gönderiliyor...";
+          try {
+            const res = await authFetch(`/api/shipments/${shipment.id}/resend-pin`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                regenerate,
+                recipientEmail: targetEmail !== (shipment.recipientEmail || "") ? targetEmail : null
+              })
+            });
+            showToast(res.message || "Teslimat PIN kodu alıcı e-postasına gönderildi.", "success");
+            loadShipments();
+          } catch (err) {
+            showToast(err.message || "PIN e-postası gönderilemedi.", "error");
+            resendBtn.disabled = false;
+            resendBtn.textContent = "PIN Gönder";
+          }
+        });
+      }
 
       if (isPendingApproval && isAdmin) {
         tr.querySelector(".row-review-btn")?.addEventListener("click", () => {
@@ -1209,6 +1292,8 @@ function initShipmentModal() {
       document.getElementById("sm-sender-phone").value = shipment.senderPhone || "";
       document.getElementById("sm-recipient-name").value = shipment.recipientName || "";
       document.getElementById("sm-recipient-phone").value = shipment.recipientPhone || "";
+      const smRecEmailEl = document.getElementById("sm-recipient-email");
+      if (smRecEmailEl) smRecEmailEl.value = shipment.recipientEmail || "";
       const isAir = Boolean(shipment.airCargoDestinationCode) || shipment.districtId === 19;
       deliveryModeEl.value = isAir ? "air" : "izmir";
       populatePanelDistrictSelect(districtSelect, panelDistricts, isAir ? 3 : (shipment.districtId || 3));
@@ -1281,6 +1366,7 @@ function initShipmentModal() {
       senderPhone: document.getElementById("sm-sender-phone").value.trim() || null,
       recipientName: document.getElementById("sm-recipient-name").value.trim(),
       recipientPhone: document.getElementById("sm-recipient-phone").value.trim() || null,
+      recipientEmail: document.getElementById("sm-recipient-email")?.value?.trim() || "",
       districtId: isAir ? 19 : (Number(districtSelect.value) || 1),
       airCargoDestinationCode: isAir ? (airSelect.value || "IST") : null,
       streetAddress: document.getElementById("sm-address").value.trim(),
@@ -1543,11 +1629,13 @@ function renderCurrentMapView() {
   routeLayerGroup.addLayer(window.L.polyline(path, { color, weight: 4.5, opacity: 0.96 }));
   path.forEach((pt) => bounds.push(pt));
 
+  const isAdminMap = currentUser?.role === "Admin";
   (route.stops || []).forEach((stop) => {
     const pt = [stop.latitude, stop.longitude];
     const legInfo = stop.legDistanceKm != null
       ? `<br><small>Önceki noktadan: ${Number(stop.legDistanceKm).toFixed(1)} km · ~${stop.legDurationMinutes ?? 0} dk</small>`
       : "";
+    const pinSummary = isAdminMap ? "Alıcı mailinde (Admin Override)" : "Alıcıdan alınacak";
     const marker = window.L.marker(pt, {
       icon: createStopIcon(stop.sequence, color, stop.status === "Delivered")
     }).bindPopup(`
@@ -1555,7 +1643,7 @@ function renderCurrentMapView() {
         <strong>${stop.sequence}. Durak · ${escapeHtml(stop.trackingCode)}</strong><br>
         <span>${escapeHtml(stop.recipientName)}</span><br>
         <small>${escapeHtml(stop.district)} — ${escapeHtml(stop.streetAddress || "Adres belirtilmedi")}</small><br>
-        <small>PIN: <strong>${escapeHtml(stop.deliveryPin || "----")}</strong> · ${stop.weightKg} kg · ${escapeHtml(formatStatus(stop.status))}</small>
+        <small>PIN: <strong>${escapeHtml(pinSummary)}</strong> · ${stop.weightKg} kg · ${escapeHtml(formatStatus(stop.status))}</small>
         ${legInfo}
       </div>
     `);
@@ -1605,10 +1693,11 @@ function renderCourierManifest(route) {
   if (!route || !Array.isArray(route.stops) || route.stops.length === 0) {
     if (titleEl) titleEl.textContent = "Durak Listesi";
     if (progressEl) progressEl.textContent = "0 / 0";
-    listEl.innerHTML = `<li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat PIN kodları burada görünür.</li>`;
+    listEl.innerHTML = `<li class="courier-empty">Bir sefer seçtiğinde optimize edilmiş durak sırası, alıcı adresleri ve teslimat durumu burada görünür.</li>`;
     return;
   }
 
+  const isAdminManifest = currentUser?.role === "Admin";
   const color = getCorridorColor(route.corridor);
   const deliveredCount = route.stops.filter((s) => s.status === "Delivered").length;
   if (titleEl) titleEl.textContent = `${route.dispatchCode} · ${route.vehiclePlate}`;
@@ -1653,13 +1742,32 @@ function renderCourierManifest(route) {
       ${stop.aiOperationNote ? `<div class="courier-stop-note">${escapeHtml(stop.aiOperationNote)}</div>` : ""}
 
       <div class="courier-stop-actions">
-        <span class="mono" style="font-size:0.78rem; color:var(--text-muted);">PIN: <strong>${escapeHtml(stop.deliveryPin || "----")}</strong></span>
+        ${isAdminManifest
+          ? `<span class="mono pin-cell-row" style="margin-top:0;">PIN: <strong class="stop-pin-mask" data-revealed="false">••••</strong>${stop.deliveryPin ? `<button type="button" class="pin-inline-btn stop-pin-reveal-btn">Göster</button>` : ""}</span>`
+          : `<span class="mono" style="font-size:0.78rem; color:var(--text-muted);">PIN: <strong>Alıcıdan alınacak</strong></span>`
+        }
         <div style="display:flex; gap:6px; align-items:center;">
           <button type="button" class="btn btn-ghost btn-sm focus-stop-btn">Haritada gör</button>
-          ${!isDelivered ? `<button type="button" class="btn btn-primary btn-sm deliver-stop-btn">Teslim edildi</button>` : ""}
+          ${!isDelivered ? `<button type="button" class="btn btn-primary btn-sm deliver-stop-btn">${isAdminManifest ? "Teslim (Override)" : "Teslim edildi"}</button>` : ""}
         </div>
       </div>
     `;
+
+    const stopRevealBtn = li.querySelector(".stop-pin-reveal-btn");
+    const stopMaskEl = li.querySelector(".stop-pin-mask");
+    stopRevealBtn?.addEventListener("click", () => {
+      if (!stopMaskEl) return;
+      const revealed = stopMaskEl.getAttribute("data-revealed") === "true";
+      if (revealed) {
+        stopMaskEl.textContent = "••••";
+        stopMaskEl.setAttribute("data-revealed", "false");
+        stopRevealBtn.textContent = "Göster";
+      } else {
+        stopMaskEl.textContent = stop.deliveryPin || "----";
+        stopMaskEl.setAttribute("data-revealed", "true");
+        stopRevealBtn.textContent = "Gizle";
+      }
+    });
 
     const focusBtn = li.querySelector(".focus-stop-btn");
     focusBtn?.addEventListener("click", () => {
@@ -1708,7 +1816,7 @@ function renderCourierManifest(route) {
       } catch (err) {
         showToast(err.message, "error");
         deliverBtn.disabled = false;
-        deliverBtn.textContent = "Teslim edildi";
+        deliverBtn.textContent = isAdminUser ? "Teslim (Override)" : "Teslim edildi";
       }
     });
 

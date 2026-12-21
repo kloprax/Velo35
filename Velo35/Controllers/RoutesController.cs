@@ -21,17 +21,20 @@ public class RoutesController : ControllerBase
     private readonly LogisticsEngine _logisticsEngine;
     private readonly OpenRouteService _openRouteService;
     private readonly GeminiService _geminiService;
+    private readonly EmailService _emailService;
 
     public RoutesController(
         VeloDbContext context,
         LogisticsEngine logisticsEngine,
         OpenRouteService openRouteService,
-        GeminiService geminiService)
+        GeminiService geminiService,
+        EmailService emailService)
     {
         _context = context;
         _logisticsEngine = logisticsEngine;
         _openRouteService = openRouteService;
         _geminiService = geminiService;
+        _emailService = emailService;
     }
 
     // GET: api/routes/pending-overview
@@ -120,7 +123,7 @@ public class RoutesController : ControllerBase
         }
 
         var primary = createdRoutes[0];
-        return Ok(BuildRouteDto(primary));
+        return Ok(BuildRouteDto(primary, includeDeliveryPin: true));
     }
 
     // POST: api/routes/morning-dispatch (One-click morning corridor optimization & vehicle assignment)
@@ -213,14 +216,17 @@ public class RoutesController : ControllerBase
 
         var totalAssigned = createdRoutes.Sum(r => r.Shipments.Count);
         var corridorCount = createdRoutes.Select(r => r.Corridor).Distinct().Count();
+        var pinEmailsSent = createdRoutes.SelectMany(r => r.Shipments).Count(s => s.PinEmailSentAt.HasValue);
+        var emailSummary = pinEmailsSent > 0 ? $" · {pinEmailsSent} alıcıya teslimat PIN e-postası gönderildi" : string.Empty;
 
         return Ok(new
         {
-            message = $"Sabah dağıtımı optimize edildi: {corridorCount} koridor için {createdRoutes.Count} sefer başlatıldı ({totalAssigned} kargo).",
+            message = $"Sabah dağıtımı optimize edildi: {corridorCount} koridor için {createdRoutes.Count} sefer başlatıldı ({totalAssigned} kargo{emailSummary}).",
             createdRouteCount = createdRoutes.Count,
             assignedShipmentCount = totalAssigned,
+            pinEmailsSent,
             skippedCorridors,
-            routes = createdRoutes.Select(r => BuildRouteDto(r)).ToList()
+            routes = createdRoutes.Select(r => BuildRouteDto(r, includeDeliveryPin: true)).ToList()
         });
     }
 
@@ -228,6 +234,7 @@ public class RoutesController : ControllerBase
     [HttpGet]
     public async Task<IActionResult> GetRoutes(CancellationToken ct)
     {
+        var isAdmin = User.IsInRole("Admin");
         var isCourier = User.IsInRole("Courier");
         var currentUserId = ParseCurrentUserId();
 
@@ -248,7 +255,8 @@ public class RoutesController : ControllerBase
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(ct);
 
-        return Ok(routes.Select(r => BuildRouteDto(r, includeDeliveryPin: !isCourier)).ToList());
+        // Güvenlik: Teslimat PIN kodu yalnızca alıcıya e-posta ile iletilir; API üzerinden sadece Admin override için erişebilir
+        return Ok(routes.Select(r => BuildRouteDto(r, includeDeliveryPin: isAdmin)).ToList());
     }
 
     // PATCH: api/routes/5/assign-courier (Admin/Staff — assign or unassign a courier)
@@ -268,12 +276,13 @@ public class RoutesController : ControllerBase
         if (route.IsCompleted)
             return BadRequest(new { message = "Tamamlanmış sefere dağıtıcı atanamaz." });
 
+        var isAdmin = User.IsInRole("Admin");
         if (!request.CourierUserId.HasValue)
         {
             route.AssignedCourierId = null;
             route.AssignedCourier = null;
             await _context.SaveChangesAsync(ct);
-            return Ok(new { message = $"{route.DispatchCode} seferindeki dağıtıcı ataması kaldırıldı.", route = BuildRouteDto(route) });
+            return Ok(new { message = $"{route.DispatchCode} seferindeki dağıtıcı ataması kaldırıldı.", route = BuildRouteDto(route, includeDeliveryPin: isAdmin) });
         }
 
         var courier = await _context.Users.FirstOrDefaultAsync(
@@ -287,7 +296,7 @@ public class RoutesController : ControllerBase
         route.AssignedCourier = courier;
         await _context.SaveChangesAsync(ct);
 
-        return Ok(new { message = $"{route.DispatchCode} seferi {courier.FullName} dağıtıcısına atandı.", route = BuildRouteDto(route) });
+        return Ok(new { message = $"{route.DispatchCode} seferi {courier.FullName} dağıtıcısına atandı.", route = BuildRouteDto(route, includeDeliveryPin: isAdmin) });
     }
 
     // POST: api/routes/5/claim (Courier — claim an unassigned active route)
@@ -520,10 +529,16 @@ public class RoutesController : ControllerBase
             _context.DeliveryRoutes.Add(route);
             await _context.SaveChangesAsync(ct);
 
+            var dispatchedEmailTargets = new List<(ShipmentOrder Shipment, bool IsRegenerated)>();
             for (int i = 0; i < orderedShipments.Count; i++)
             {
                 var shipment = orderedShipments[i];
                 var leg = i < directions.StopLegs.Count ? directions.StopLegs[i] : new LegMetric(0, 0);
+
+                // Seçenek B: Teslimat PIN kodu güvenlik gereği kargo dağıtıma çıktığı anda üretilir (tekrar dağıtıma çıkıyorsa yenilenir)
+                var wasPreviouslyDispatched = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
+                shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
+                ShipmentsController.ClearPinLockout(shipment.Id);
 
                 shipment.DeliveryRouteId = route.Id;
                 shipment.Status = ShipmentStatus.OutForDelivery;
@@ -538,10 +553,32 @@ public class RoutesController : ControllerBase
                     Description = $"{dispatchCode} seferiyle {vehicle.LicensePlate} ({vehicle.MakeModel}) aracına {i + 1}. durak olarak yüklendi, dağıtıma çıktı.",
                     PerformedByUserId = userId
                 });
+
+                if (!string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+                    dispatchedEmailTargets.Add((shipment, wasPreviouslyDispatched));
             }
 
             route.Shipments = orderedShipments;
             await _context.SaveChangesAsync(ct);
+
+            // Dağıtıma çıkan her kargonun alıcısına 4 haneli teslimat PIN kodunu e-posta ile ilet
+            var anyPinEmailSent = false;
+            foreach (var (targetShipment, isRegenerated) in dispatchedEmailTargets)
+            {
+                var (sent, _) = await _emailService.SendDeliveryPinEmailAsync(
+                    targetShipment,
+                    targetShipment.District.Name,
+                    isRegenerated,
+                    ct);
+                if (sent)
+                {
+                    targetShipment.PinEmailSentAt = DateTime.UtcNow;
+                    anyPinEmailSent = true;
+                }
+            }
+            if (anyPinEmailSent)
+                await _context.SaveChangesAsync(ct);
+
             createdRoutes.Add(route);
         }
 
@@ -619,7 +656,7 @@ public class RoutesController : ControllerBase
                $"Son durak ({last.District.Name}) iç kısma, ilk durak ({first.District.Name} — {first.TrackingCode}) kapıya yakın olacak şekilde yükleyin.{specialText}";
     }
 
-    private static object BuildRouteDto(DeliveryRoute route, bool includeDeliveryPin = true)
+    private static object BuildRouteDto(DeliveryRoute route, bool includeDeliveryPin = false)
     {
         var orderedShipments = route.Shipments
             .OrderBy(s => s.RouteStopOrder ?? int.MaxValue)

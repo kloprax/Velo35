@@ -4984,6 +4984,55 @@ button {
   }
 }
 
+/* Panel PIN maskeleme ve Admin tekrar gönderim aksiyonları */
+.pin-cell-row {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  margin-top: 4px;
+}
+
+.pin-mask-value,
+.stop-pin-mask {
+  color: var(--text-main);
+  letter-spacing: 0.08em;
+}
+
+.pin-inline-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  font-family: var(--font-sans);
+  color: var(--text-body);
+  background: var(--bg-soft);
+  border: 1px solid var(--border-mid);
+  border-radius: 6px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+}
+
+.pin-inline-btn:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  color: var(--text-main);
+  background: var(--bg-secondary);
+}
+
+.pin-inline-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.pin-mail-badge {
+  font-size: 0.7rem;
+  color: var(--success-text);
+  margin-top: 3px;
+}
+
 /* --------------------------------------------------------------------------
    15. ETİKET YAZDIRMA STİLİ (@media print)
    Etiket dışındaki tüm bölümleri display:none ile akıştan çıkararak
