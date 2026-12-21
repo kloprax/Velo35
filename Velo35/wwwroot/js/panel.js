@@ -88,7 +88,7 @@ function formatCorridor(corridor) {
 // Backend'den gelen kargo durum enum değerlerini Türkçe gösterir
 function formatStatus(status) {
   const map = {
-    PendingApproval: "Onay Bekliyor",
+    PendingApproval: "Onayınızı Bekliyor",
     Received: "Alındı",
     InTransit: "Aktarmada",
     OutForDelivery: "Dağıtımda",
@@ -1051,23 +1051,17 @@ async function loadShipments() {
 
       let actionCellHtml = "";
       if (isPendingApproval) {
-        actionCellHtml = isAdmin
-          ? `
-            <div class="status-control">
-              <button type="button" class="btn btn-primary btn-sm row-review-btn">İncele &amp; Onayla</button>
-              <div class="row-control-btns">
-                ${canWeighIn ? `<button type="button" class="btn btn-secondary btn-sm row-weigh-in-btn">Tartım</button>` : ""}
-                ${canPrintLabel ? `<button type="button" class="btn btn-ghost btn-sm row-print-label-btn">Etiket</button>` : ""}
-                <button type="button" class="btn btn-danger-ghost btn-sm row-reject-btn">Reddet</button>
-              </div>
+        actionCellHtml = `
+          <div class="status-control">
+            <span class="badge badge-warn">Onayınızı bekliyor</span>
+            <button type="button" class="btn btn-primary btn-sm row-review-btn">İncele &amp; Onayla</button>
+            <div class="row-control-btns">
+              ${canWeighIn ? `<button type="button" class="btn btn-secondary btn-sm row-weigh-in-btn">Tartım</button>` : ""}
+              ${canPrintLabel ? `<button type="button" class="btn btn-ghost btn-sm row-print-label-btn">Etiket</button>` : ""}
+              <button type="button" class="btn btn-danger-ghost btn-sm row-reject-btn">Reddet</button>
             </div>
-          `
-          : `
-            <div class="status-control">
-              <span class="badge badge-warn">Admin onayı bekleniyor</span>
-              ${branchToolsHtml}
-            </div>
-          `;
+          </div>
+        `;
       } else if (isAdmin) {
         actionCellHtml = `
           <div class="status-control">
@@ -1125,7 +1119,7 @@ async function loadShipments() {
         const pendingPinLabel = shipment.submissionSource === "AiBranchApproval" && isPendingApproval
           ? "Şube onayında"
           : (isPendingApproval
-            ? "Onay bekliyor"
+            ? "Onayınızı bekliyor"
             : (shipment.status === "Delivered" || shipment.status === "Cancelled" ? "—" : "Dağıtımda üretilir"));
         pinCellHtml = `
           <div class="mono pin-cell-row">
@@ -1175,7 +1169,7 @@ async function loadShipments() {
         <td>
           ${shipment.dispatchCode
             ? `<div class="mono" style="font-weight:600;">${escapeHtml(shipment.dispatchCode)}</div><div class="mono" style="font-size:0.78rem; color:var(--text-muted);">${escapeHtml(shipment.vehiclePlate || "")}</div>`
-            : `<span style="color:var(--text-muted); font-size:0.82rem;">${isPendingApproval ? "Onay bekleniyor" : "Sefer bekleniyor"}</span>`
+            : `<span style="color:var(--text-muted); font-size:0.82rem;">${isPendingApproval ? "Onayınızı bekliyor" : "Sefer bekleniyor"}</span>`
           }
         </td>
         <td style="max-width:210px; font-size:0.82rem; color:var(--text-body);">
@@ -1242,7 +1236,7 @@ async function loadShipments() {
         });
       }
 
-      if (isPendingApproval && isAdmin) {
+      if (isPendingApproval) {
         tr.querySelector(".row-review-btn")?.addEventListener("click", () => {
           openShipmentModalFn?.("approve", shipment);
         });
@@ -1535,7 +1529,7 @@ function initShipmentModal() {
     const isCreate = mode === "create";
 
     if (isApprove) {
-      eyebrowEl.textContent = "Admin Onayı · Adres & Bilgi Kontrolü";
+      eyebrowEl.textContent = "Onayınızı Bekliyor · Adres & Bilgi Kontrolü";
       titleEl.textContent = `${shipment.trackingCode} — İncele, Düzelt ve Onayla`;
       submitBtn.textContent = "Onayla ve Hub'a Al";
     } else if (isEdit) {
@@ -2279,12 +2273,10 @@ function initCounterDesk() {
       scheduleCounterFee(true);
 
       if (isPendingApproval) {
-        if (intakeHeading) intakeHeading.textContent = "Onay Bekleyen Gönderi — Kantar Ön Ölçümü";
-        if (intakeSub) intakeSub.textContent = isAdmin
-          ? "Tartımı güncelleyebilir veya doğrudan 'İncele & Onayla' ile talebi onaylayabilirsiniz."
-          : "Bu gönderi henüz yönetici onayı bekliyor. Kantar tartımını şimdi güncelleyebilirsiniz.";
+        if (intakeHeading) intakeHeading.textContent = "Onayınızı Bekleyen Gönderi — Kantar Ön Ölçümü";
+        if (intakeSub) intakeSub.textContent = "Tartımı güncelleyebilir veya doğrudan 'İncele & Onayla' ile talebi onaylayabilirsiniz.";
         if (intakeSubmitBtn) intakeSubmitBtn.textContent = "Tartımı Kaydet";
-        if (isAdmin) adminApproveBtn?.classList.remove("hidden");
+        adminApproveBtn?.classList.remove("hidden");
       } else if (isAwaitingPhysical) {
         if (intakeHeading) intakeHeading.textContent = shipment.isDoorPickup
           ? "Kapıdan Alım Kaydı — Şube Bankosunda Teslim Al"

@@ -941,7 +941,7 @@ function renderNextStopSpotlight(route) {
       <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
         <span class="courier-stop-num" style="background:${color}; width:26px; height:26px; font-size:0.82rem;">${nextStop.sequence}</span>
         <div>
-          <span class="section-eyebrow" style="margin-bottom:2px;">Sıradaki Durak · ${escapeHtml(route.dispatchCode)}</span>
+          <span class="section-eyebrow" data-kicker="VELO DISPATCH" style="margin-bottom:2px;">Sıradaki Durak · ${escapeHtml(route.dispatchCode)}</span>
           <h3 style="font-size:1.08rem; margin:0;">
             ${escapeHtml(nextStop.recipientName)}
             <span class="mono" style="font-size:0.82rem; color:var(--text-muted); font-weight:500; margin-left:6px;">${escapeHtml(nextStop.trackingCode)}</span>

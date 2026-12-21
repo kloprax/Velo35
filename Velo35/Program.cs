@@ -89,7 +89,15 @@ builder.Services.AddRateLimiter(options =>
     options.AddPolicy("public-manual", http =>
         RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
         {
-            PermitLimit = 10,
+            PermitLimit = 15,
+            Window = TimeSpan.FromMinutes(5),
+            QueueLimit = 0
+        }));
+
+    options.AddPolicy("public-ai-bulk", http =>
+        RateLimitPartition.GetFixedWindowLimiter(GetClientIp(http), _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = 6,
             Window = TimeSpan.FromMinutes(5),
             QueueLimit = 0
         }));
@@ -241,7 +249,7 @@ app.UseHttpsRedirection();
 // Tüm HTML sayfaları ve API yanıtları için zorunlu tarayıcı güvenlik başlıkları (Strict CSP + Anti-Clickjacking)
 const string contentSecurityPolicy =
     "default-src 'self'; " +
-    "script-src 'self' 'wasm-unsafe-eval' https://unpkg.com; " +
+    "script-src 'self' 'wasm-unsafe-eval' https://unpkg.com https://cdn.sheetjs.com https://cdn.jsdelivr.net https://cdnjs.cloudflare.com; " +
     "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com https://unpkg.com; " +
     "font-src 'self' https://fonts.gstatic.com data:; " +
     "img-src 'self' data: blob: https://*.tile.openstreetmap.org https://unpkg.com; " +

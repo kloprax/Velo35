@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261221s">
+    <link rel="stylesheet" href="css/style.css?v=20261221u">
 </head>
 <body>
 
@@ -255,7 +255,7 @@
             <div class="container">
                 <div class="section-header section-header-split">
                     <div>
-                        <span class="section-eyebrow">01 / Gönderi Oluştur</span>
+                        <span class="section-eyebrow" data-kicker="VELO AI"><span class="eyebrow-num">01</span><span class="eyebrow-sep">/</span><span>Gönderi Oluştur</span></span>
                         <h2 class="section-title">Tek cümleyle yaz, söyle ya da fotoğraf bırak.</h2>
                         <p class="section-desc">Doğal Türkçe yazarak, sesli kaydederek veya paket fotoğrafı yükleyerek Velo AI Asistan ile kargo etiketini saniyeler içinde hazırla.</p>
                     </div>
@@ -319,6 +319,10 @@
                                                    class="sr-only"
                                                    accept="image/jpeg,image/png,image/webp,image/gif,image/heic,image/heif"
                                                    multiple>
+                                            <input type="file"
+                                                   id="ai-bulk-file-input"
+                                                   class="sr-only"
+                                                   accept=".xlsx,.csv,.docx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,application/vnd.openxmlformats-officedocument.wordprocessingml.document">
 
                                             <div class="ai-media-btns">
                                                 <button type="button"
@@ -347,6 +351,20 @@
                                                         <line x1="8" y1="23" x2="16" y2="23"></line>
                                                     </svg>
                                                     <span id="mic-btn-label">Ses kaydet</span>
+                                                </button>
+
+                                                <button type="button"
+                                                        id="ai-bulk-upload-btn"
+                                                        class="media-tool-btn bulk-file-tool-btn"
+                                                        aria-label="Dosya Yükle (.xlsx / .csv / .docx)"
+                                                        title="Toplu gönderi dosyası yükle (maks. 5 MB · .xlsx, .csv, .docx · en fazla 50 gönderi)">
+                                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                        <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path>
+                                                        <polyline points="14 2 14 8 20 8"></polyline>
+                                                        <line x1="12" y1="18" x2="12" y2="12"></line>
+                                                        <polyline points="9 15 12 12 15 15"></polyline>
+                                                    </svg>
+                                                    <span>Dosya Yükle (.xlsx / .csv / .docx)</span>
                                                 </button>
                                             </div>
 
@@ -424,6 +442,86 @@
                                 <p id="ai-detected-summary-text"></p>
                             </div>
 
+                            <!-- VeloAI Dosyadan Toplu Gönderi (.xlsx / .csv / .docx) Alanı -->
+                            <div class="bulk-ai-panel hidden" id="ai-bulk-panel" aria-live="polite">
+                                <div class="bulk-status-bar hidden" id="ai-bulk-status-bar" role="status">
+                                    <span class="ai-spinner" aria-hidden="true"></span>
+                                    <span id="ai-bulk-status-text">Dosya tarayıcıda güvenli şekilde okunuyor...</span>
+                                </div>
+
+                                <div class="bulk-alert-box hidden" id="ai-bulk-error-box" role="alert">
+                                    <div class="bulk-alert-head">
+                                        <strong id="ai-bulk-error-title">Dosya İşlenemedi</strong>
+                                        <button type="button" class="ai-missing-close" id="ai-bulk-error-close" aria-label="Uyarıyı kapat">×</button>
+                                    </div>
+                                    <p id="ai-bulk-error-text"></p>
+                                </div>
+
+                                <!-- Önizleme & Onay Tablosu -->
+                                <div class="bulk-card hidden" id="ai-bulk-preview-card">
+                                    <div class="bulk-card-head">
+                                        <div>
+                                            <div class="bulk-card-eyebrow mono">VELO AI · TOPLU ÖNİZLEME &amp; ONAY</div>
+                                            <h4 class="bulk-card-title" id="ai-bulk-file-title">—</h4>
+                                            <p class="bulk-card-sub" id="ai-bulk-summary-sub">—</p>
+                                        </div>
+                                        <div class="bulk-head-actions">
+                                            <span class="badge mono" id="ai-bulk-counts-badge">0 hazır</span>
+                                            <button type="button" class="btn btn-ghost btn-sm" id="ai-bulk-cancel-btn">Kapat</button>
+                                        </div>
+                                    </div>
+
+                                    <div class="bulk-truncation-note hidden" id="ai-bulk-truncation-note"></div>
+
+                                    <div class="bulk-table-wrap">
+                                        <table class="bulk-preview-table">
+                                            <thead>
+                                                <tr>
+                                                    <th class="bulk-col-check">
+                                                        <input type="checkbox" id="ai-bulk-select-all" aria-label="Tüm hazır gönderileri seç" checked>
+                                                    </th>
+                                                    <th>#</th>
+                                                    <th>Alıcı &amp; Varış</th>
+                                                    <th>Ürün &amp; Paket</th>
+                                                    <th>Tutar</th>
+                                                    <th>Durum</th>
+                                                    <th></th>
+                                                </tr>
+                                            </thead>
+                                            <tbody id="ai-bulk-preview-tbody"></tbody>
+                                        </table>
+                                    </div>
+
+                                    <div class="bulk-card-foot">
+                                        <div class="manual-fee-pill">
+                                            <span class="manual-fee-label" id="ai-bulk-selected-label">Seçili Tahmini Toplam</span>
+                                            <strong class="mono" id="ai-bulk-selected-total">0,00 ₺</strong>
+                                        </div>
+                                        <div class="bulk-foot-btns">
+                                            <button type="button" class="btn btn-secondary btn-sm" id="ai-bulk-reupload-btn">Farklı Dosya</button>
+                                            <button type="button" class="btn btn-primary btn-sm" id="ai-bulk-confirm-btn">Onayla ve Oluştur</button>
+                                        </div>
+                                    </div>
+                                </div>
+
+                                <!-- Oluşturulan Takip Kodları Özeti -->
+                                <div class="bulk-card bulk-result-card hidden" id="ai-bulk-result-card">
+                                    <div class="bulk-card-head">
+                                        <div>
+                                            <div class="bulk-card-eyebrow mono">TOPLU OLUŞTURMA TAMAMLANDI</div>
+                                            <h4 class="bulk-card-title" id="ai-bulk-result-title">—</h4>
+                                            <p class="bulk-card-sub" id="ai-bulk-result-sub">—</p>
+                                        </div>
+                                        <div class="bulk-head-actions">
+                                            <button type="button" class="btn btn-secondary btn-sm" id="ai-bulk-copy-codes-btn">Kodları kopyala</button>
+                                            <button type="button" class="btn btn-ghost btn-sm" id="ai-bulk-result-close-btn">Kapat</button>
+                                        </div>
+                                    </div>
+                                    <div class="bulk-result-list" id="ai-bulk-result-list"></div>
+                                    <div class="bulk-failed-list hidden" id="ai-bulk-failed-list"></div>
+                                </div>
+                            </div>
+
                             <p class="ai-hint-note">
                                 İzmir içi 30 ilçe teslimatları doğrudan koridor rotasına, şehir dışı gönderiler ise Adnan Menderes Havalimanı kargo terminali aktarmasına yönlendirilir.
                             </p>
@@ -440,6 +538,23 @@
                                     <p class="manual-panel-sub">Talebiniz operasyon ekibimizin kısa adres teyidi ardından dağıtım planına alınır.</p>
                                 </div>
                                 <button type="button" class="btn btn-ghost btn-sm" id="back-to-ai-btn">← Velo AI'a dön</button>
+                            </div>
+
+                            <!-- Tekli / Toplu Gönderi Giriş Modu Switch'i (Varsayılan: Tekli) -->
+                            <div class="manual-mode-bar">
+                                <div class="segmented-switch is-sliding" id="man-entry-mode-switch" data-active-index="0" role="group" aria-label="Manuel Gönderi Giriş Modu">
+                                    <span class="segmented-thumb" aria-hidden="true"></span>
+                                    <button type="button" class="segmented-btn is-active" id="man-mode-single-btn" data-man-entry="single">
+                                        <span>Tekli Gönderi</span>
+                                    </button>
+                                    <button type="button" class="segmented-btn" id="man-mode-bulk-btn" data-man-entry="bulk">
+                                        <span>Toplu Gönderi</span>
+                                        <span class="bulk-mode-pill mono" id="man-mode-bulk-count">0/10</span>
+                                    </button>
+                                </div>
+                                <p class="manual-mode-hint hidden" id="man-bulk-mode-hint">
+                                    Her gönderiyi doldurup <strong>+ Listeye Ekle</strong> ile kuyruğa alın (maks. 10 gönderi). Gönderici bilgileri sonraki gönderi için korunur.
+                                </p>
                             </div>
 
                             <!-- Velo AI'dan aktarılan orijinal not referansı (sıfır veri kaybı) -->
@@ -647,11 +762,73 @@
                                         <span class="manual-fee-label">Tahmini Tutar</span>
                                         <strong class="mono" id="man-live-fee">— ₺</strong>
                                     </div>
-                                    <button type="submit" class="btn btn-primary" id="manual-submit-btn">
-                                        Gönderi talebi oluştur
-                                    </button>
+                                    <div class="manual-submit-actions">
+                                        <button type="submit" class="btn btn-primary" id="manual-submit-btn">
+                                            Gönderi talebi oluştur
+                                        </button>
+                                        <button type="button" class="btn btn-primary hidden" id="man-bulk-add-btn">
+                                            + Listeye Ekle
+                                        </button>
+                                    </div>
                                 </div>
                             </form>
+
+                            <!-- Manuel Toplu Gönderi Kuyruğu (maks. 10) -->
+                            <div class="man-bulk-queue-panel hidden" id="man-bulk-queue-panel" aria-live="polite">
+                                <div class="bulk-card">
+                                    <div class="bulk-card-head">
+                                        <div>
+                                            <div class="bulk-card-eyebrow mono">MANUEL TOPLU GÖNDERİ KUYRUĞU</div>
+                                            <h4 class="bulk-card-title">Eklenen Gönderiler</h4>
+                                            <p class="bulk-card-sub">Kuyruktaki gönderiler sırayla kaydedilip takip kodları oluşturulur.</p>
+                                        </div>
+                                        <div class="bulk-head-actions">
+                                            <span class="badge mono" id="man-bulk-queue-badge">0 / 10</span>
+                                            <button type="button" class="btn btn-ghost btn-sm hidden" id="man-bulk-clear-btn">Listeyi temizle</button>
+                                        </div>
+                                    </div>
+
+                                    <p class="bulk-empty-hint" id="man-bulk-empty-hint">
+                                        Henüz listeye gönderi eklenmedi. Yukarıdaki formu doldurup <strong>+ Listeye Ekle</strong> butonuna tıklayın.
+                                    </p>
+
+                                    <ul class="bulk-queue-list hidden" id="man-bulk-queue-list"></ul>
+
+                                    <div class="bulk-progress-bar hidden" id="man-bulk-progress" role="status">
+                                        <span class="ai-spinner" aria-hidden="true"></span>
+                                        <span id="man-bulk-progress-text">Gönderiler oluşturuluyor...</span>
+                                    </div>
+
+                                    <div class="bulk-card-foot">
+                                        <div class="manual-fee-pill">
+                                            <span class="manual-fee-label">Kuyruk Tahmini Toplamı</span>
+                                            <strong class="mono" id="man-bulk-total-fee">0,00 ₺</strong>
+                                        </div>
+                                        <button type="button" class="btn btn-primary btn-sm" id="man-bulk-submit-btn" disabled>
+                                            Tümünü Oluştur
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <!-- Manuel Toplu Oluşturma Özeti & Takip Kodları -->
+                            <div class="man-bulk-result-panel hidden" id="man-bulk-result-panel" aria-live="polite">
+                                <div class="bulk-card bulk-result-card">
+                                    <div class="bulk-card-head">
+                                        <div>
+                                            <div class="bulk-card-eyebrow mono">TOPLU GÖNDERİ ÖZETİ</div>
+                                            <h4 class="bulk-card-title" id="man-bulk-result-title">—</h4>
+                                            <p class="bulk-card-sub" id="man-bulk-result-sub">—</p>
+                                        </div>
+                                        <div class="bulk-head-actions">
+                                            <button type="button" class="btn btn-secondary btn-sm" id="man-bulk-copy-codes-btn">Kodları kopyala</button>
+                                            <button type="button" class="btn btn-ghost btn-sm" id="man-bulk-result-close-btn">Kapat</button>
+                                        </div>
+                                    </div>
+                                    <div class="bulk-result-list" id="man-bulk-result-list"></div>
+                                    <div class="bulk-failed-list hidden" id="man-bulk-failed-list"></div>
+                                </div>
+                            </div>
                         </div>
                     </div>
 
@@ -768,7 +945,7 @@
         <section class="section quote-section" id="quote">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">02 / Hızlı Fiyat Teklifi</span>
+                    <span class="section-eyebrow" data-kicker="VELO RATE"><span class="eyebrow-num">02</span><span class="eyebrow-sep">/</span><span>Hızlı Fiyat Teklifi</span></span>
                     <h2 class="section-title">Gönderi açmadan önce ücretini saniyeler içinde öğren.</h2>
                     <p class="section-desc">İzmir'in 30 ilçesi veya şehir dışı hava kargo aktarması için ağırlık, desi ve özel taşıma seçeneklerini belirle; şeffaf fiyat dökümünü ve tahmini teslimat bilgisini anında gör.</p>
                 </div>
@@ -955,7 +1132,7 @@
         <section class="section" id="shipments">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">03 / İzmir Koridor Ağı</span>
+                    <span class="section-eyebrow" data-kicker="VELO NETWORK"><span class="eyebrow-num">03</span><span class="eyebrow-sep">/</span><span>İzmir Koridor Ağı</span></span>
                     <h2 class="section-title">30 ilçe ve hava kargo terminali tek dağıtım ağında.</h2>
                     <p class="section-desc">Merkez şubemizden 5 ana lojistik koridora ayrılan tüm İzmir ilçelerini (30 ilçe + Adnan Menderes Havalimanı Kargo Terminali = 31 nokta) koridor bazında inceleyebilir, şubeye mesafe bilgilerini görebilirsin.</p>
                 </div>
@@ -1000,7 +1177,7 @@
         <section class="section" id="features">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">04 / Neden Velo35?</span>
+                    <span class="section-eyebrow" data-kicker="VELO DISPATCH"><span class="eyebrow-num">04</span><span class="eyebrow-sep">/</span><span>Neden Velo35?</span></span>
                     <h2 class="section-title">Kargo göndermenin en zahmetsiz hâli.</h2>
                     <p class="section-desc">Uzun formlar, gereksiz aktarma beklemeleri ve sürpriz ücretler olmadan İzmir içi ve şehir dışı hızlı teslimat.</p>
                 </div>
@@ -1038,7 +1215,7 @@
         <section class="section" id="contact">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">05 / İletişim &amp; Kurumsal Teklif</span>
+                    <span class="section-eyebrow" data-kicker="VELO B2B"><span class="eyebrow-num">05</span><span class="eyebrow-sep">/</span><span>İletişim &amp; Kurumsal Teklif</span></span>
                     <h2 class="section-title">Operasyon ekibimizle doğrudan iletişime geç.</h2>
                     <p class="section-desc">Kurumsal anlaşma, düzenli filo tahsisi veya özel lojistik taleplerin için mesajını bırak; ekibimiz panel üzerinden anında görsün.</p>
                 </div>
@@ -1103,7 +1280,7 @@
         <section class="section faq-section" id="faq">
             <div class="container">
                 <div class="section-header">
-                    <span class="section-eyebrow">06 / SSS</span>
+                    <span class="section-eyebrow" data-kicker="VELO HELP"><span class="eyebrow-num">06</span><span class="eyebrow-sep">/</span><span>SSS</span></span>
                     <h2 class="section-title">Sıkça sorulan sorular</h2>
                 </div>
 
@@ -1246,6 +1423,6 @@
     <!-- Gerçek QR (ECC-H) & Code 128 barkod üreteci + Sayfa JS -->
     <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
     <script src="js/barcode.js?v=20261221q" defer></script>
-    <script src="js/app.js?v=20261221q" defer></script>
+    <script src="js/app.js?v=20261221t" defer></script>
 </body>
 </html>

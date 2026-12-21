@@ -128,3 +128,48 @@ public record UpdateShipmentRequest(
 public record RejectShipmentRequest(string? Reason = null);
 
 public record ResendPinRequest(bool Regenerate = false, string? RecipientEmail = null);
+
+public record BulkAiParseRequest(
+    string Text,
+    string? FileName = null
+);
+
+public class BulkAiParseResult
+{
+    public List<AiShipmentAnalysisResult>? Shipments { get; set; }
+    public string? Summary { get; set; }
+    public int? TotalDetectedCount { get; set; }
+    public bool TruncatedToLimit { get; set; }
+}
+
+public record BulkConfirmShipmentItem(
+    string SenderName,
+    string SenderPhone,
+    string RecipientName,
+    string RecipientPhone,
+    string? RecipientEmail,
+    int? DistrictId,
+    string? DistrictName,
+    string? AirCargoDestinationCode,
+    string StreetAddress,
+    string ContentDescription,
+    string PackageType = "Box",
+    double WeightKg = 1.0,
+    double VolumetricWeight = 1.0,
+    bool IsFragile = false,
+    bool IsExpress = false,
+    bool IsColdChain = false,
+    bool IsDoorPickup = false,
+    int? OriginDistrictId = null,
+    string? OriginDistrictName = null,
+    string? PickupAddress = null,
+    string? CustomerNote = null,
+    string? AiCustomerWarning = null,
+    string? AiOperationNote = null,
+    bool RequiresBranchApproval = false
+);
+
+public record BulkAiConfirmRequest(
+    List<BulkConfirmShipmentItem> Items,
+    string? FileName = null
+);

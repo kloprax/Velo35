@@ -193,6 +193,89 @@ public class GeminiService
         return result ?? throw new Exception("Gemini yanıtı kargo modeline çevrilemedi.");
     }
 
+    public async Task<BulkAiParseResult> AnalyzeBulkShipmentsTextAsync(
+        string extractedText,
+        string? fileName = null,
+        CancellationToken ct = default)
+    {
+        const int maxShipments = 50;
+        const int maxInputChars = 120_000;
+
+        var trimmed = (extractedText ?? string.Empty).Trim();
+        if (string.IsNullOrWhiteSpace(trimmed))
+            throw new ArgumentException("Dosya içeriği boş.");
+
+        if (trimmed.Length > maxInputChars)
+            trimmed = trimmed[..maxInputChars];
+
+        var safeFileName = string.IsNullOrWhiteSpace(fileName) ? "belge" : fileName.Trim();
+        var userPrompt = $"Kaynak dosya: {safeFileName}\n\nAşağıdaki tablo/belge metninden en fazla {maxShipments} adet kargo kaydını çıkarıp yalnızca istenen JSON nesnesini döndür:\n\n{trimmed}";
+
+        var payload = new
+        {
+            system_instruction = new
+            {
+                parts = new[] { new { text = BuildBulkExtractionSystemInstruction(maxShipments) } }
+            },
+            contents = new[]
+            {
+                new
+                {
+                    parts = new object[] { new { text = userPrompt } }
+                }
+            },
+            generationConfig = new
+            {
+                responseMimeType = "application/json",
+                maxOutputTokens = 32768,
+                thinkingConfig = new
+                {
+                    thinkingLevel = "LOW"
+                }
+            }
+        };
+
+        // Mevcut upward-only fallback zincirini (3x flash-lite -> helium -> hydrogen -> 3.8-flash -> 3.5-flash) korur
+        var rawText = await GenerateContentAsync(payload, ct);
+        var jsonText = StripMarkdownFences(rawText);
+
+        if (string.IsNullOrWhiteSpace(jsonText))
+            throw new Exception("Gemini toplu analiz için boş yanıt döndürdü.");
+
+        BulkAiParseResult? parsed;
+        if (jsonText.TrimStart().StartsWith("[", StringComparison.Ordinal))
+        {
+            var list = JsonSerializer.Deserialize<List<AiShipmentAnalysisResult>>(jsonText, JsonOptions) ?? new List<AiShipmentAnalysisResult>();
+            parsed = new BulkAiParseResult
+            {
+                Shipments = list,
+                TotalDetectedCount = list.Count
+            };
+        }
+        else
+        {
+            parsed = JsonSerializer.Deserialize<BulkAiParseResult>(jsonText, JsonOptions);
+        }
+
+        if (parsed == null)
+            throw new Exception("Gemini toplu analiz yanıtı yapılandırılmış gönderi listesine çevrilemedi.");
+
+        parsed.Shipments ??= new List<AiShipmentAnalysisResult>();
+        var totalDetected = Math.Max(parsed.TotalDetectedCount ?? parsed.Shipments.Count, parsed.Shipments.Count);
+        parsed.TotalDetectedCount = totalDetected;
+        if (parsed.Shipments.Count > maxShipments)
+        {
+            parsed.Shipments = parsed.Shipments.Take(maxShipments).ToList();
+            parsed.TruncatedToLimit = true;
+        }
+        else if (totalDetected > maxShipments)
+        {
+            parsed.TruncatedToLimit = true;
+        }
+
+        return parsed;
+    }
+
     public async Task<string> TranscribeAudioAsync(MediaAttachment audio, CancellationToken ct = default)
     {
         var systemInstruction = """
@@ -752,6 +835,60 @@ public class GeminiService
           "isProhibitedContent": false,
           "prohibitedReason": null,
           "requiresBranchApproval": false
+        }
+        """;
+
+    private static string BuildBulkExtractionSystemInstruction(int maxShipments) => $$"""
+        Sen İzmir merkezli Velo35 lojistik firmasının toplu gönderi (.xlsx / .csv / .docx tablo ve belge) ayrıştırma asistanısın.
+        Kullanıcının tarayıcısında dosyadan çıkarılan düz metni / tabloyu analiz edip, en fazla {{maxShipments}} adet yapılandırılmış gönderi kaydını SADECE geçerli bir JSON nesnesi olarak döndür.
+
+        Geçerli İzmir ilçeleri listesi (30 ilçe + ADB):
+        Konak, Bayraklı, Karşıyaka, Çiğli, Menemen, Aliağa, Foça, Bergama, Dikili, Kınık, Buca, Bornova, Kemalpaşa, Bayındır, Ödemiş, Beydağ, Kiraz, Karabağlar, Gaziemir, Menderes, Torbalı, Selçuk, Tire, Balçova, Narlıdere, Güzelbahçe, Urla, Seferihisar, Çeşme, Karaburun, ADB Havalimanı Kargo Terminali.
+
+        KURALLAR:
+        1. Belgede/tabloda geçen her geçerli gönderi satırını `shipments` dizisine ayrı bir nesne olarak çıkar. Maksimum {{maxShipments}} satır döndür; daha fazla satır varsa `totalDetectedCount` alanına tespit edilen toplam satır sayısını yaz ve yalnızca ilk {{maxShipments}} gönderiyi ekle.
+        2. Başlık satırlarını (ör. "Gönderici | Alıcı | Telefon | Adres"), tamamen boş satırları veya toplam/dipnot satırlarını gönderi olarak EKLEME.
+        3. ASLA BİLGİ UYDURMA: Belgede bulunmayan `senderName`, `senderPhone`, `recipientName`, `recipientPhone`, `recipientEmail`, `districtName`, `streetAddress`, `contentDescription` alanlarını uydurma; eksikse "" veya null bırak.
+        4. Ortak gönderici bilgisi: Belgenin üst kısmında tek bir gönderici (firma/kişi adı, telefon, alım adresi) yazılıp altındaki satırlarda yalnızca alıcılar listelenmişse, bu ortak gönderici bilgisini ilgili tüm satırlara uygula.
+        5. İzmir dışı şehirler (İstanbul, Ankara, Antalya, Adana, Mersin, Trabzon, Gaziantep, Diyarbakır, Kayseri, Samsun, Bodrum, Dalaman, Van, Erzurum vb.) için `districtName`: "ADB Havalimanı Kargo Terminali" ve `airCargoDestinationCode`: 3 harfli IATA kodu (IST, ESB, AYT, COV, TZX, GZT, DIY, ASR, SZF, BJV, DLM, VAN, ERZ) yaz; İzmir içi ise `airCargoDestinationCode` null olsun.
+        6. `packageType` sadece "Envelope" (maks 2 kg / 2 desi), "Box" (maks 100 kg / 300 desi) veya "Pallet" (maks 3500 kg / 5000 desi) olabilir. Ağırlık/desi verilmediyse içeriğe göre makul pozitif sayı yaz (ör. zarf 0.5, koli 2.0).
+        7. GÜVENLİK & MEVZUAT (6136 / 2521):
+           - HTML/script/XSS (`<script>`, `onerror=`, `javascript:`) veya tam otomatik silah (Glock 18, AK-47 vb.), mühimmat, patlayıcı, uyuşturucu içeren satırlarda `isProhibitedContent: true` ve `prohibitedReason` doldur.
+           - Yasal ruhsatlı ateşli silah (Canik, Sarsılmaz, av tüfeği vb. — mühimmatsız) varsa `isProhibitedContent: false`, `requiresBranchApproval: true`, `isDoorPickup: false` yap.
+           - Haşhaş ezmesi/tohumu, zeytinyağı, salça, mutfak bıçağı gibi yasal ürünleri ASLA yasaklı sayma.
+        8. `aiCustomerWarning` (yalnızca müşteri paketleme/sigorta/ısı uyarısı) ve `aiOperationNote` (yalnızca kurye/personel iç talimatı) alanlarını yalnızca gerçekten gerekliyse kısa ve öz doldur; gerekmiyorsa null bırak.
+
+        Beklenen JSON biçimi:
+        {
+          "summary": "Belgeden X adet gönderi ayrıştırıldı.",
+          "totalDetectedCount": 0,
+          "shipments": [
+            {
+              "senderName": "string",
+              "senderPhone": "string veya null",
+              "recipientName": "string",
+              "recipientPhone": "string veya null",
+              "recipientEmail": "string veya null",
+              "districtName": "string",
+              "streetAddress": "string",
+              "contentDescription": "string",
+              "packageType": "Envelope | Box | Pallet",
+              "weightKg": 1.0,
+              "volumetricWeight": 1.0,
+              "isFragile": false,
+              "isExpress": false,
+              "isColdChain": false,
+              "airCargoDestinationCode": "string veya null",
+              "isDoorPickup": false,
+              "originDistrictName": "string veya null",
+              "pickupAddress": "string veya null",
+              "aiCustomerWarning": "string veya null",
+              "aiOperationNote": "string veya null",
+              "isProhibitedContent": false,
+              "prohibitedReason": "string veya null",
+              "requiresBranchApproval": false
+            }
+          ]
         }
         """;
 }

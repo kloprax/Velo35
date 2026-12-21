@@ -3361,8 +3361,384 @@ function initComposerModeAndManualForm() {
     });
   });
 
+  // Tekli / Toplu Gönderi Switch'i (Varsayılan: Tekli — mevcut tekli akışa dokunmaz)
+  const MANUAL_BULK_MAX = 10;
+  const entryModeSwitch = document.getElementById("man-entry-mode-switch");
+  const modeSingleBtn = document.getElementById("man-mode-single-btn");
+  const modeBulkBtn = document.getElementById("man-mode-bulk-btn");
+  const modeBulkCountPill = document.getElementById("man-mode-bulk-count");
+  const bulkModeHint = document.getElementById("man-bulk-mode-hint");
+  const bulkAddBtn = document.getElementById("man-bulk-add-btn");
+  const bulkQueuePanel = document.getElementById("man-bulk-queue-panel");
+  const bulkQueueBadge = document.getElementById("man-bulk-queue-badge");
+  const bulkClearBtn = document.getElementById("man-bulk-clear-btn");
+  const bulkEmptyHint = document.getElementById("man-bulk-empty-hint");
+  const bulkQueueListEl = document.getElementById("man-bulk-queue-list");
+  const bulkProgressEl = document.getElementById("man-bulk-progress");
+  const bulkProgressTextEl = document.getElementById("man-bulk-progress-text");
+  const bulkTotalFeeEl = document.getElementById("man-bulk-total-fee");
+  const bulkSubmitBtn = document.getElementById("man-bulk-submit-btn");
+  const bulkResultPanel = document.getElementById("man-bulk-result-panel");
+  const bulkResultTitle = document.getElementById("man-bulk-result-title");
+  const bulkResultSub = document.getElementById("man-bulk-result-sub");
+  const bulkResultList = document.getElementById("man-bulk-result-list");
+  const bulkFailedList = document.getElementById("man-bulk-failed-list");
+  const bulkCopyCodesBtn = document.getElementById("man-bulk-copy-codes-btn");
+  const bulkResultCloseBtn = document.getElementById("man-bulk-result-close-btn");
+
+  let manualEntryMode = "single";
+  let manualBulkQueue = [];
+  let manualBulkSubmitting = false;
+  let manualBulkCreatedCodes = [];
+
+  function setManualEntryMode(nextMode) {
+    manualEntryMode = nextMode === "bulk" ? "bulk" : "single";
+    const isBulk = manualEntryMode === "bulk";
+    entryModeSwitch?.setAttribute("data-active-index", isBulk ? "1" : "0");
+    modeSingleBtn?.classList.toggle("is-active", !isBulk);
+    modeBulkBtn?.classList.toggle("is-active", isBulk);
+    bulkModeHint?.classList.toggle("hidden", !isBulk);
+    submitBtn?.classList.toggle("hidden", isBulk);
+    bulkAddBtn?.classList.toggle("hidden", !isBulk);
+    bulkQueuePanel?.classList.toggle("hidden", !isBulk);
+    if (!isBulk) {
+      bulkResultPanel?.classList.add("hidden");
+    }
+    renderManualBulkQueue();
+  }
+
+  modeSingleBtn?.addEventListener("click", () => {
+    if (!manualBulkSubmitting) setManualEntryMode("single");
+  });
+  modeBulkBtn?.addEventListener("click", () => {
+    if (!manualBulkSubmitting) setManualEntryMode("bulk");
+  });
+
+  function renderManualBulkQueue() {
+    const count = manualBulkQueue.length;
+    if (modeBulkCountPill) modeBulkCountPill.textContent = `${count}/${MANUAL_BULK_MAX}`;
+    if (bulkQueueBadge) bulkQueueBadge.textContent = `${count} / ${MANUAL_BULK_MAX}`;
+    bulkClearBtn?.classList.toggle("hidden", count === 0 || manualBulkSubmitting);
+    bulkEmptyHint?.classList.toggle("hidden", count > 0);
+    bulkQueueListEl?.classList.toggle("hidden", count === 0);
+
+    const totalFee = manualBulkQueue.reduce((sum, item) => sum + (Number(item.estimatedFee) || 0), 0);
+    if (bulkTotalFeeEl) bulkTotalFeeEl.textContent = formatCurrency(totalFee);
+    if (bulkSubmitBtn) {
+      bulkSubmitBtn.disabled = count === 0 || manualBulkSubmitting;
+      bulkSubmitBtn.textContent = count > 0 ? `Tümünü Oluştur (${count})` : "Tümünü Oluştur";
+    }
+    if (bulkAddBtn) {
+      bulkAddBtn.disabled = count >= MANUAL_BULK_MAX || manualBulkSubmitting;
+    }
+
+    if (!bulkQueueListEl) return;
+    bulkQueueListEl.innerHTML = "";
+
+    manualBulkQueue.forEach((entry, idx) => {
+      const li = document.createElement("li");
+      li.className = "bulk-queue-item";
+      const destText = entry.payload.airCargoDestinationCode
+        ? `Hava Kargo → ${formatAirCity(entry.payload.airCargoDestinationCode)}`
+        : entry.districtLabel;
+      li.innerHTML = `
+        <div class="bulk-queue-main">
+          <div class="bulk-queue-top">
+            <span class="bulk-queue-idx mono">${idx + 1}</span>
+            <strong>${escapeHtml(entry.payload.recipientName)}</strong>
+            <span class="badge">${escapeHtml(destText)}</span>
+          </div>
+          <div class="bulk-queue-meta">
+            ${escapeHtml(entry.payload.contentDescription)} · ${escapeHtml(formatPackageType(entry.payload.packageType))} · ${entry.payload.weightKg} kg · ${escapeHtml(entry.payload.recipientEmail)}
+          </div>
+        </div>
+        <div class="bulk-queue-right">
+          <span class="bulk-queue-fee mono">${entry.estimatedFee > 0 ? formatCurrency(entry.estimatedFee) : "—"}</span>
+          <button type="button" class="bulk-remove-btn" data-remove-idx="${idx}" aria-label="Gönderiyi listeden sil" title="Listeden sil" ${manualBulkSubmitting ? "disabled" : ""}>×</button>
+        </div>
+      `;
+      li.querySelector(".bulk-remove-btn")?.addEventListener("click", () => {
+        if (manualBulkSubmitting) return;
+        manualBulkQueue.splice(idx, 1);
+        renderManualBulkQueue();
+      });
+      bulkQueueListEl.appendChild(li);
+    });
+  }
+
+  function validateAndBuildManualQueueItem() {
+    clearManualFieldErrors();
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    const measureCheck = validateManualMeasureInline(true);
+    if (measureCheck.summary) {
+      showToast(measureCheck.summary, "error");
+      (measureCheck.weightKg ? weightInput : desiInput)?.focus();
+      return null;
+    }
+
+    const isAir = deliveryModeSelect?.value === "air";
+    const isDoor = manPickupMode === "door";
+
+    const senderName = document.getElementById("man-sender-name").value.trim();
+    const senderPhone = document.getElementById("man-sender-phone").value.trim();
+    const recipientName = document.getElementById("man-recipient-name").value.trim();
+    const recipientPhone = document.getElementById("man-recipient-phone").value.trim();
+    const recipientEmail = document.getElementById("man-recipient-email").value.trim();
+    const streetAddress = document.getElementById("man-address").value.trim();
+    const contentDescription = document.getElementById("man-content").value.trim();
+    const pickupAddress = manPickupAddressInput?.value.trim() || "";
+
+    const quickErrors = {};
+    if (senderName.length < 3) quickErrors.senderName = "Gönderici ad soyad / firma adı girin.";
+    if (senderPhone.replace(/\D/g, "").length < 10) quickErrors.senderPhone = "Geçerli TR telefon numarası girin.";
+    if (recipientName.length < 3) quickErrors.recipientName = "Alıcı ad soyad / firma adı girin.";
+    if (recipientPhone.replace(/\D/g, "").length < 10) quickErrors.recipientPhone = "Geçerli TR telefon numarası girin.";
+    if (!emailRegex.test(recipientEmail)) quickErrors.recipientEmail = "Teslimat PIN kodu için geçerli alıcı e-postası girin.";
+    if (isDoor && pickupAddress.length < 5) quickErrors.pickupAddress = "Adresten alım için açık alım adresini en az 5 karakter girin.";
+    if (streetAddress.length < 5) quickErrors.streetAddress = "Açık teslimat adresini girin.";
+    if (contentDescription.length < 2) quickErrors.contentDescription = "Paket içeriğindeki somut ürünü yazın.";
+
+    if (Object.keys(quickErrors).length > 0) {
+      let firstInvalid = null;
+      Object.entries(quickErrors).forEach(([key, msg]) => {
+        const inputEl = document.getElementById(FIELD_INPUT_MAP[key]);
+        if (inputEl) {
+          inputEl.classList.add("is-invalid");
+          firstInvalid ??= inputEl;
+        }
+        const errSpan = document.getElementById(`err-man-${key}`);
+        if (errSpan) errSpan.textContent = msg;
+      });
+      firstInvalid?.focus();
+      showToast("Listeye eklemek için işaretli alanları doldurun.", "error");
+      return null;
+    }
+
+    const districtId = isAir ? 19 : (Number(districtSelect?.value) || null);
+    const originDistrictId = isDoor ? (Number(manOriginSelect?.value) || 8) : null;
+    const airCargoCode = isAir ? (airSelect?.value || "IST") : null;
+    const weightKg = Number(weightInput?.value) || 0;
+    const volumetricWeight = Number(desiInput?.value) || Math.max(0.5, weightKg);
+
+    const quote = calculateLocalQuote({
+      districtId: districtId || 3,
+      airCargoDestinationCode: airCargoCode,
+      packageType: pkgSelect?.value || "Box",
+      weightKg,
+      volumetricWeight,
+      isFragile: Boolean(fragileChk?.checked),
+      isExpress: Boolean(expressChk?.checked),
+      isColdChain: Boolean(coldChk?.checked),
+      isDoorPickup: isDoor,
+      originDistrictId
+    });
+
+    const selectedDistrictObj = allDistricts.find((d) => d.id === districtId);
+
+    return {
+      districtLabel: selectedDistrictObj ? formatDistrictDisplay(selectedDistrictObj.name, selectedDistrictObj.id) : "İzmir",
+      estimatedFee: quote.error ? 0 : (Number(quote.totalFee) || 0),
+      payload: {
+        senderName,
+        senderPhone,
+        recipientName,
+        recipientPhone,
+        recipientEmail,
+        districtId,
+        airCargoDestinationCode: airCargoCode,
+        isDoorPickup: isDoor,
+        originDistrictId,
+        pickupAddress: isDoor ? pickupAddress : null,
+        streetAddress,
+        contentDescription,
+        packageType: pkgSelect?.value || "Box",
+        weightKg,
+        volumetricWeight,
+        isFragile: Boolean(fragileChk?.checked),
+        isExpress: Boolean(expressChk?.checked),
+        isColdChain: Boolean(coldChk?.checked),
+        customerNote: document.getElementById("man-note").value.trim() || null,
+        website: document.getElementById("man-website")?.value || "",
+        fillDurationMs: Math.max(3000, Date.now() - manualFormOpenedAt)
+      }
+    };
+  }
+
+  function addCurrentFormToBulkQueue() {
+    if (manualBulkSubmitting) return;
+    if (manualBulkQueue.length >= MANUAL_BULK_MAX) {
+      showToast(`Manuel toplu kuyrukta en fazla ${MANUAL_BULK_MAX} gönderi bulunabilir.`, "error");
+      return;
+    }
+
+    const item = validateAndBuildManualQueueItem();
+    if (!item) return;
+
+    manualBulkQueue.push(item);
+    renderManualBulkQueue();
+
+    // Hızlı toplu giriş için gönderici ve alım bilgilerini koru, alıcı ve paket alanlarını temizle
+    ["man-recipient-name", "man-recipient-phone", "man-recipient-email", "man-address", "man-content", "man-weight", "man-desi", "man-len", "man-wid", "man-hei", "man-note"]
+      .forEach((id) => {
+        const el = document.getElementById(id);
+        if (el) {
+          el.value = "";
+          el.classList.remove("is-invalid");
+        }
+      });
+    if (fragileChk) fragileChk.checked = false;
+    if (expressChk) expressChk.checked = false;
+    if (coldChk) coldChk.checked = false;
+    manDimsBox?.classList.add("hidden");
+    if (manDimToggleBtn) manDimToggleBtn.textContent = "Ölçüden hesapla";
+    updateManualFeePreview();
+
+    showToast(`Gönderi kuyruğa eklendi (${manualBulkQueue.length}/${MANUAL_BULK_MAX}).`, "success");
+    document.getElementById("man-recipient-name")?.focus();
+  }
+
+  bulkAddBtn?.addEventListener("click", addCurrentFormToBulkQueue);
+
+  bulkClearBtn?.addEventListener("click", () => {
+    if (manualBulkSubmitting) return;
+    manualBulkQueue = [];
+    renderManualBulkQueue();
+  });
+
+  bulkResultCloseBtn?.addEventListener("click", () => {
+    bulkResultPanel?.classList.add("hidden");
+  });
+
+  bulkCopyCodesBtn?.addEventListener("click", async () => {
+    if (manualBulkCreatedCodes.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(manualBulkCreatedCodes.join("\n"));
+      showToast(`${manualBulkCreatedCodes.length} takip kodu panoya kopyalandı.`, "success");
+    } catch {
+      showToast("Panoya kopyalanamadı.", "error");
+    }
+  });
+
+  bulkSubmitBtn?.addEventListener("click", async () => {
+    if (manualBulkSubmitting || manualBulkQueue.length === 0) return;
+
+    manualBulkSubmitting = true;
+    const queueSnapshot = [...manualBulkQueue];
+    const succeeded = [];
+    const failed = [];
+    const remaining = [];
+
+    bulkResultPanel?.classList.add("hidden");
+    bulkProgressEl?.classList.remove("hidden");
+    renderManualBulkQueue();
+
+    try {
+      for (let i = 0; i < queueSnapshot.length; i++) {
+        const entry = queueSnapshot[i];
+        if (bulkProgressTextEl) {
+          bulkProgressTextEl.textContent = `Gönderiler oluşturuluyor (${i + 1} / ${queueSnapshot.length})...`;
+        }
+        setLabelAnalyzingState(true, `Toplu gönderi kaydediliyor (${i + 1} / ${queueSnapshot.length})...`);
+
+        try {
+          const result = await apiFetch("/api/shipments/manual", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              ...entry.payload,
+              fillDurationMs: Math.max(3000, entry.payload.fillDurationMs || 3500)
+            })
+          });
+          succeeded.push(result);
+          saveRecentShipment(result);
+        } catch (err) {
+          let detailMsg = err?.message || "Gönderi oluşturulamadı.";
+          if (err?.status === 422 && err?.payload?.fieldErrors) {
+            const firstFieldErr = Object.values(err.payload.fieldErrors)[0];
+            if (firstFieldErr) detailMsg = String(firstFieldErr);
+          }
+          failed.push({
+            index: i + 1,
+            recipientName: entry.payload.recipientName,
+            reason: detailMsg
+          });
+          remaining.push(entry);
+        }
+      }
+
+      manualBulkQueue = remaining;
+      manualBulkCreatedCodes = succeeded.map((s) => s.trackingCode).filter(Boolean);
+
+      if (succeeded.length > 0) {
+        updateShippingLabel(succeeded[succeeded.length - 1]);
+        renderRecentShipments();
+      }
+
+      if (bulkResultPanel && bulkResultTitle && bulkResultSub && bulkResultList && bulkFailedList) {
+        const totalCreatedFee = succeeded.reduce((sum, item) => sum + (Number(item.fee) || 0), 0);
+        bulkResultTitle.textContent = `${succeeded.length} gönderi başarıyla oluşturuldu`;
+        bulkResultSub.textContent = failed.length > 0
+          ? `Toplam tutar: ${formatCurrency(totalCreatedFee)} · ${failed.length} gönderi hata nedeniyle kuyrukta bırakıldı.`
+          : `Toplam tutar: ${formatCurrency(totalCreatedFee)} · Takip koduna tıklayarak etiketi görüntüleyebilirsiniz.`;
+
+        bulkResultList.innerHTML = "";
+        succeeded.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "bulk-result-row";
+          const destLabel = item.airCargoDestinationCode
+            ? `Hava Kargo → ${formatAirCity(item.airCargoDestinationCode)}`
+            : formatDistrictDisplay(item.district, item.districtId);
+          row.innerHTML = `
+            <div>
+              <div class="bulk-cell-primary">${escapeHtml(item.recipientName)} · ${escapeHtml(destLabel)}</div>
+              <div class="bulk-cell-sub">${escapeHtml(item.contentDescription || "")} · ${formatCurrency(item.fee)}</div>
+            </div>
+            <button type="button" class="bulk-track-chip mono" title="Etiketi önizle">${escapeHtml(item.trackingCode)}</button>
+          `;
+          row.querySelector(".bulk-track-chip")?.addEventListener("click", () => {
+            updateShippingLabel(item);
+            scrollToShippingLabel();
+          });
+          bulkResultList.appendChild(row);
+        });
+
+        if (failed.length > 0) {
+          bulkFailedList.innerHTML = `
+            <strong>Oluşturulamayan Gönderiler (${failed.length}):</strong>
+            <ul>${failed.map((f) => `<li>#${f.index} ${escapeHtml(f.recipientName)} — ${escapeHtml(f.reason)}</li>`).join("")}</ul>
+          `;
+          bulkFailedList.classList.remove("hidden");
+        } else {
+          bulkFailedList.classList.add("hidden");
+          bulkFailedList.innerHTML = "";
+        }
+
+        bulkCopyCodesBtn?.classList.toggle("hidden", manualBulkCreatedCodes.length === 0);
+        bulkResultPanel.classList.remove("hidden");
+      }
+
+      if (succeeded.length > 0 && failed.length === 0) {
+        showToast(`${succeeded.length} gönderi sırayla oluşturuldu!`, "success");
+      } else if (succeeded.length > 0) {
+        showToast(`${succeeded.length} gönderi oluşturuldu, ${failed.length} gönderide hata oluştu.`, "error");
+      } else {
+        showToast("Kuyruktaki gönderiler oluşturulamadı. Hata detaylarını kontrol edin.", "error");
+      }
+    } finally {
+      manualBulkSubmitting = false;
+      bulkProgressEl?.classList.add("hidden");
+      setLabelAnalyzingState(false);
+      renderManualBulkQueue();
+    }
+  });
+
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (manualEntryMode === "bulk") {
+      addCurrentFormToBulkQueue();
+      return;
+    }
     clearManualFieldErrors();
 
     const measureCheck = validateManualMeasureInline(true);
@@ -4019,6 +4395,614 @@ function initScrollingPlaceholders() {
 }
 
 /* --------------------------------------------------------------------------
+   10C. VELO AI — DOSYADAN TOPLU GÖNDERİ (.xlsx / .csv / .docx, MAKS. 5 MB / 50 KAYIT)
+   -------------------------------------------------------------------------- */
+const BULK_FILE_MAX_BYTES = 5 * 1024 * 1024;
+const BULK_EXTRACTED_MAX_CHARS = 120000;
+const BULK_MACRO_EXTENSIONS = new Set([".xlsm", ".docm", ".xlsb", ".xltm", ".dotm", ".pptm"]);
+const BULK_ALLOWED_EXTENSIONS = new Set([".xlsx", ".csv", ".docx"]);
+const SHEETJS_CDN_URLS = [
+  "https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"
+];
+const MAMMOTH_CDN_URLS = [
+  "https://cdn.jsdelivr.net/npm/mammoth@1.11.0/mammoth.browser.min.js",
+  "https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.13.1/mammoth.browser.min.js"
+];
+
+const loadedExternalScripts = new Map();
+
+function loadExternalScript(url) {
+  if (loadedExternalScripts.has(url)) {
+    return loadedExternalScripts.get(url);
+  }
+  const promise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = url;
+    script.async = true;
+    script.crossOrigin = "anonymous";
+    script.onload = () => resolve();
+    script.onerror = () => {
+      loadedExternalScripts.delete(url);
+      script.remove();
+      reject(new Error(`CDN kitaplığı yüklenemedi: ${url}`));
+    };
+    document.head.appendChild(script);
+  });
+  loadedExternalScripts.set(url, promise);
+  return promise;
+}
+
+async function ensureCdnLibrary(globalName, urls) {
+  if (window[globalName]) return window[globalName];
+  let lastErr = null;
+  for (const url of urls) {
+    try {
+      await loadExternalScript(url);
+      if (window[globalName]) return window[globalName];
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr || new Error(`${globalName} kitaplığı yüklenemedi.`);
+}
+
+function getFileExtensionLower(fileName) {
+  const name = String(fileName || "").trim().toLowerCase();
+  const dotIdx = name.lastIndexOf(".");
+  return dotIdx >= 0 ? name.slice(dotIdx) : "";
+}
+
+function containsBinaryAsciiToken(uint8Array, asciiToken) {
+  const tokenBytes = Array.from(asciiToken, (ch) => ch.charCodeAt(0));
+  const limit = uint8Array.length - tokenBytes.length;
+  for (let i = 0; i <= limit; i++) {
+    let matched = true;
+    for (let j = 0; j < tokenBytes.length; j++) {
+      if (uint8Array[i + j] !== tokenBytes[j]) {
+        matched = false;
+        break;
+      }
+    }
+    if (matched) return true;
+  }
+  return false;
+}
+
+function decodeCsvTextSafe(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer);
+  let text = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
+  // Türkçe Windows-1254 CSV dosyalarında bozuk karakter (U+FFFD) varsa ISO-8859-9/windows-1254 dene
+  if (text.includes("\uFFFD")) {
+    try {
+      text = new TextDecoder("windows-1254").decode(bytes);
+    } catch {
+      // UTF-8 fallback korunur
+    }
+  }
+  return text.replace(/^\uFEFF/, "");
+}
+
+function workbookToCleanText(XLSX, workbook) {
+  const sections = [];
+  let charCount = 0;
+
+  for (const sheetName of workbook.SheetNames || []) {
+    const ws = workbook.Sheets[sheetName];
+    if (!ws) continue;
+
+    const rows = XLSX.utils.sheet_to_json(ws, {
+      header: 1,
+      defval: "",
+      raw: false,
+      blankrows: false
+    });
+
+    const lines = [];
+    for (const row of rows) {
+      if (!Array.isArray(row)) continue;
+      const cells = row.map((cell) => String(cell ?? "").replace(/\r?\n+/g, " ").trim());
+      if (cells.every((c) => c === "")) continue;
+      const line = cells.join(" | ");
+      lines.push(line);
+      charCount += line.length + 1;
+      if (charCount >= BULK_EXTRACTED_MAX_CHARS) break;
+    }
+
+    if (lines.length > 0) {
+      sections.push(`[Sayfa: ${sheetName}]\n${lines.join("\n")}`);
+    }
+    if (charCount >= BULK_EXTRACTED_MAX_CHARS) break;
+  }
+
+  return sections.join("\n\n").slice(0, BULK_EXTRACTED_MAX_CHARS).trim();
+}
+
+async function extractPlainTextFromBulkFile(file) {
+  const ext = getFileExtensionLower(file.name);
+  const buffer = await file.arrayBuffer();
+
+  if (ext === ".xlsx" || ext === ".docx") {
+    const bytes = new Uint8Array(buffer);
+    const isZip = bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4b && bytes[2] === 0x03 && bytes[3] === 0x04;
+    if (!isZip) {
+      throw new Error("Geçersiz veya bozuk Office dosyası. Lütfen standart .xlsx veya .docx dosyası yükleyin.");
+    }
+    // Adı değiştirilmiş makro dosyalarına (vbaProject.bin) karşı ikincil güvenlik kontrolü
+    if (containsBinaryAsciiToken(bytes, "vbaProject.bin")) {
+      throw new Error("Güvenlik gereği makro (VBA) içeren dosyalar kabul edilmez. Lütfen dosyanızı makrosuz olarak kaydedip tekrar deneyin.");
+    }
+  }
+
+  if (ext === ".xlsx" || ext === ".csv") {
+    const XLSX = await ensureCdnLibrary("XLSX", SHEETJS_CDN_URLS);
+    const workbook = ext === ".csv"
+      ? XLSX.read(decodeCsvTextSafe(buffer), { type: "string", raw: true })
+      : XLSX.read(buffer, { type: "array", raw: false });
+    return workbookToCleanText(XLSX, workbook);
+  }
+
+  if (ext === ".docx") {
+    const mammoth = await ensureCdnLibrary("mammoth", MAMMOTH_CDN_URLS);
+    const result = await mammoth.extractRawText({ arrayBuffer: buffer });
+    return String(result?.value || "").replace(/\r\n/g, "\n").trim().slice(0, BULK_EXTRACTED_MAX_CHARS);
+  }
+
+  throw new Error("Desteklenmeyen dosya formatı.");
+}
+
+function initBulkAiFileUpload() {
+  const uploadBtn = document.getElementById("ai-bulk-upload-btn");
+  const fileInput = document.getElementById("ai-bulk-file-input");
+  const panel = document.getElementById("ai-bulk-panel");
+  const statusBar = document.getElementById("ai-bulk-status-bar");
+  const statusText = document.getElementById("ai-bulk-status-text");
+  const errorBox = document.getElementById("ai-bulk-error-box");
+  const errorTitle = document.getElementById("ai-bulk-error-title");
+  const errorText = document.getElementById("ai-bulk-error-text");
+  const errorCloseBtn = document.getElementById("ai-bulk-error-close");
+  const previewCard = document.getElementById("ai-bulk-preview-card");
+  const fileTitleEl = document.getElementById("ai-bulk-file-title");
+  const summarySubEl = document.getElementById("ai-bulk-summary-sub");
+  const countsBadgeEl = document.getElementById("ai-bulk-counts-badge");
+  const truncationNoteEl = document.getElementById("ai-bulk-truncation-note");
+  const selectAllChk = document.getElementById("ai-bulk-select-all");
+  const tbody = document.getElementById("ai-bulk-preview-tbody");
+  const selectedLabelEl = document.getElementById("ai-bulk-selected-label");
+  const selectedTotalEl = document.getElementById("ai-bulk-selected-total");
+  const cancelBtn = document.getElementById("ai-bulk-cancel-btn");
+  const reuploadBtn = document.getElementById("ai-bulk-reupload-btn");
+  const confirmBtn = document.getElementById("ai-bulk-confirm-btn");
+  const resultCard = document.getElementById("ai-bulk-result-card");
+  const resultTitleEl = document.getElementById("ai-bulk-result-title");
+  const resultSubEl = document.getElementById("ai-bulk-result-sub");
+  const resultListEl = document.getElementById("ai-bulk-result-list");
+  const failedListEl = document.getElementById("ai-bulk-failed-list");
+  const copyCodesBtn = document.getElementById("ai-bulk-copy-codes-btn");
+  const resultCloseBtn = document.getElementById("ai-bulk-result-close-btn");
+
+  if (!uploadBtn || !fileInput || !panel) return;
+
+  let currentFileName = "";
+  let previewRows = [];
+  let isBusy = false;
+  let lastCreatedCodes = [];
+
+  function setBusy(busy, message = "") {
+    isBusy = busy;
+    uploadBtn.disabled = busy;
+    if (confirmBtn && busy) confirmBtn.disabled = true;
+    if (reuploadBtn) reuploadBtn.disabled = busy;
+    if (statusBar) statusBar.classList.toggle("hidden", !busy);
+    if (statusText && message) statusText.textContent = message;
+  }
+
+  function showBulkError(title, message) {
+    panel.classList.remove("hidden");
+    previewCard?.classList.add("hidden");
+    resultCard?.classList.add("hidden");
+    if (errorTitle) errorTitle.textContent = title || "Dosya İşlenemedi";
+    if (errorText) errorText.textContent = message || "Dosya okunurken bir hata oluştu.";
+    errorBox?.classList.remove("hidden");
+    showToast(message || title, "error");
+  }
+
+  function hideBulkError() {
+    errorBox?.classList.add("hidden");
+  }
+
+  function resetBulkPanel() {
+    previewRows = [];
+    currentFileName = "";
+    hideBulkError();
+    previewCard?.classList.add("hidden");
+    resultCard?.classList.add("hidden");
+    statusBar?.classList.add("hidden");
+    panel.classList.add("hidden");
+  }
+
+  function updatePreviewSelectionSummary() {
+    const readyRows = previewRows.filter((r) => r.isValid && !r.isProhibited);
+    const selectedRows = readyRows.filter((r) => r._selected);
+    const invalidCount = previewRows.filter((r) => !r.isValid && !r.isProhibited).length;
+    const prohibitedCount = previewRows.filter((r) => r.isProhibited).length;
+    const selectedTotal = selectedRows.reduce((sum, r) => sum + (Number(r.estimatedFee) || 0), 0);
+
+    if (countsBadgeEl) {
+      const parts = [`${readyRows.length} hazır`];
+      if (invalidCount > 0) parts.push(`${invalidCount} eksik`);
+      if (prohibitedCount > 0) parts.push(`${prohibitedCount} yasaklı`);
+      countsBadgeEl.textContent = parts.join(" · ");
+    }
+
+    if (selectAllChk) {
+      selectAllChk.disabled = readyRows.length === 0 || isBusy;
+      selectAllChk.checked = readyRows.length > 0 && selectedRows.length === readyRows.length;
+      selectAllChk.indeterminate = selectedRows.length > 0 && selectedRows.length < readyRows.length;
+    }
+
+    if (selectedLabelEl) {
+      selectedLabelEl.textContent = `Seçili Tahmini Toplam (${selectedRows.length} gönderi)`;
+    }
+    if (selectedTotalEl) {
+      selectedTotalEl.textContent = formatCurrency(selectedTotal);
+    }
+    if (confirmBtn) {
+      confirmBtn.disabled = isBusy || selectedRows.length === 0;
+      confirmBtn.textContent = selectedRows.length > 0
+        ? `Onayla ve Oluştur (${selectedRows.length})`
+        : "Onayla ve Oluştur";
+    }
+  }
+
+  function renderPreviewTable() {
+    if (!tbody) return;
+    tbody.innerHTML = "";
+
+    previewRows.forEach((row, idx) => {
+      const tr = document.createElement("tr");
+      if (row.isProhibited) tr.className = "is-row-prohibited";
+      else if (!row.isValid) tr.className = "is-row-invalid";
+
+      const destLabel = row.airCargoDestinationCode
+        ? `Hava Kargo → ${formatAirCity(row.airCargoDestinationCode)}`
+        : (row.districtName || "İlçe tanımsız");
+
+      let statusBadgeHtml;
+      if (row.isProhibited) {
+        statusBadgeHtml = `<span class="badge badge-danger">Yasaklı</span>`;
+      } else if (!row.isValid) {
+        statusBadgeHtml = `<span class="badge badge-warn">Eksik / Hatalı</span>`;
+      } else if (row.requiresBranchApproval) {
+        statusBadgeHtml = `<span class="badge badge-warn">Şube Onayı</span>`;
+      } else {
+        statusBadgeHtml = `<span class="badge badge-success">Hazır</span>`;
+      }
+
+      const issuesHtml = Array.isArray(row.issues) && row.issues.length > 0
+        ? `<ul class="bulk-issue-list">${row.issues.map((msg) => `<li>${escapeHtml(msg)}</li>`).join("")}</ul>`
+        : "";
+
+      const flags = [];
+      if (row.isFragile) flags.push("Kırılacak");
+      if (row.isExpress) flags.push("Ekspres");
+      if (row.isColdChain) flags.push("Soğuk Zincir");
+      if (row.isDoorPickup) flags.push("Adresten Alım");
+
+      tr.innerHTML = `
+        <td class="bulk-col-check">
+          <input type="checkbox" class="ai-bulk-row-chk" ${row._selected ? "checked" : ""} ${(!row.isValid || row.isProhibited || isBusy) ? "disabled" : ""} aria-label="Satır ${idx + 1} seç">
+        </td>
+        <td class="mono">${idx + 1}</td>
+        <td>
+          <div class="bulk-cell-primary">${escapeHtml(row.recipientName || "—")}</div>
+          <div class="bulk-cell-sub">${escapeHtml(destLabel)} · ${escapeHtml(row.streetAddress || "Adres yok")}</div>
+          <div class="bulk-cell-sub mono">${escapeHtml(row.recipientPhone || "—")} · ${escapeHtml(row.recipientEmail || "E-posta yok")}</div>
+        </td>
+        <td>
+          <div class="bulk-cell-primary">${escapeHtml(row.contentDescription || "—")}</div>
+          <div class="bulk-cell-sub mono">${escapeHtml(formatPackageType(row.packageType))} · ${row.weightKg} kg · ${row.volumetricWeight} desi</div>
+          ${flags.length ? `<div class="bulk-cell-sub">${escapeHtml(flags.join(" · "))}</div>` : ""}
+        </td>
+        <td class="mono">${row.estimatedFee > 0 ? formatCurrency(row.estimatedFee) : "—"}</td>
+        <td>
+          ${statusBadgeHtml}
+          ${issuesHtml}
+        </td>
+        <td>
+          <button type="button" class="bulk-remove-btn ai-bulk-row-remove" aria-label="Satırı kaldır" title="Satırı kaldır" ${isBusy ? "disabled" : ""}>×</button>
+        </td>
+      `;
+
+      tr.querySelector(".ai-bulk-row-chk")?.addEventListener("change", (ev) => {
+        row._selected = Boolean(ev.target.checked);
+        updatePreviewSelectionSummary();
+      });
+
+      tr.querySelector(".ai-bulk-row-remove")?.addEventListener("click", () => {
+        if (isBusy) return;
+        previewRows.splice(idx, 1);
+        if (previewRows.length === 0) {
+          resetBulkPanel();
+          return;
+        }
+        renderPreviewTable();
+      });
+
+      tbody.appendChild(tr);
+    });
+
+    updatePreviewSelectionSummary();
+  }
+
+  async function handleBulkFileSelected(file) {
+    if (!file || isBusy) return;
+
+    const ext = getFileExtensionLower(file.name);
+    hideBulkError();
+    resultCard?.classList.add("hidden");
+
+    // 1) Makro içeren Office dosyalarını frontend'de kesin reddet (.xlsm / .docm vb.)
+    if (BULK_MACRO_EXTENSIONS.has(ext)) {
+      showBulkError(
+        "Güvenlik Uyarısı · Makro İçeren Dosya Reddedildi",
+        `Güvenlik politikamız gereği makro içeren "${ext}" dosyaları kabul edilmez. Lütfen dosyanızı makrosuz .xlsx, .csv veya .docx formatında kaydedip tekrar yükleyin.`
+      );
+      return;
+    }
+
+    // 2) Yalnızca izin verilen uzantılar (.xlsx / .csv / .docx)
+    if (!BULK_ALLOWED_EXTENSIONS.has(ext)) {
+      showBulkError(
+        "Desteklenmeyen Dosya Formatı",
+        "Yalnızca .xlsx (Excel), .csv veya .docx (Word) dosyaları yüklenebilir."
+      );
+      return;
+    }
+
+    // 3) Dosya boyutu sınırı (maks. 5 MB)
+    if (file.size === 0) {
+      showBulkError("Boş Dosya", "Seçilen dosya boş görünüyor. Lütfen geçerli bir gönderi listesi seçin.");
+      return;
+    }
+    if (file.size > BULK_FILE_MAX_BYTES) {
+      const sizeMb = (file.size / (1024 * 1024)).toFixed(2);
+      showBulkError(
+        "Dosya Boyutu Sınırı Aşıldı",
+        `Seçilen dosya ${sizeMb} MB boyutunda. Güvenlik ve performans nedeniyle maksimum dosya boyutu 5 MB olabilir.`
+      );
+      return;
+    }
+
+    panel.classList.remove("hidden");
+    previewCard?.classList.add("hidden");
+    setBusy(true, `"${file.name}" tarayıcıda güvenli şekilde okunuyor...`);
+
+    try {
+      const extractedText = await extractPlainTextFromBulkFile(file);
+      if (!extractedText || extractedText.length < 10) {
+        throw new Error("Dosyadan okunabilir gönderi metni veya tablo satırı çıkarılamadı.");
+      }
+
+      setBusy(true, "Çıkarılan tablo Velo AI ile yapılandırılmış gönderi listesine dönüştürülüyor...");
+      const parsed = await apiFetch("/api/shipments/ai/bulk-parse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          text: extractedText,
+          fileName: file.name
+        }),
+        timeoutMs: AI_ATTEMPT_TIMEOUT_MS
+      });
+
+      currentFileName = parsed.fileName || file.name;
+      previewRows = (parsed.items || []).slice(0, 50).map((item) => ({
+        ...item,
+        _selected: Boolean(item.isValid && !item.isProhibited)
+      }));
+
+      if (previewRows.length === 0) {
+        showBulkError("Gönderi Bulunamadı", "Dosyada geçerli bir gönderi kaydı tespit edilemedi.");
+        return;
+      }
+
+      if (fileTitleEl) fileTitleEl.textContent = currentFileName;
+      if (summarySubEl) summarySubEl.textContent = parsed.summary || `${previewRows.length} satır ayrıştırıldı.`;
+      if (truncationNoteEl) {
+        if (parsed.truncatedToLimit) {
+          truncationNoteEl.textContent = `Belgede ${parsed.totalDetectedCount || "50'den fazla"} satır tespit edildi. Tek seferde en fazla 50 gönderi işlenebildiği için ilk 50 satır önizlemeye alındı.`;
+          truncationNoteEl.classList.remove("hidden");
+        } else {
+          truncationNoteEl.classList.add("hidden");
+        }
+      }
+
+      setBusy(false);
+      previewCard?.classList.remove("hidden");
+      renderPreviewTable();
+      previewCard?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      showToast(`${previewRows.length} gönderi satırı ayrıştırıldı. Kontrol edip onaylayabilirsiniz.`, "success");
+    } catch (err) {
+      setBusy(false);
+      showBulkError(
+        err?.payload?.code === "SECURITY_VIOLATION" ? "Güvenlik Filtresi · XSS / Kod Koruması" : "Toplu Dosya Ayrıştırılamadı",
+        err?.message || "Dosya işlenirken beklenmeyen bir hata oluştu."
+      );
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  uploadBtn.addEventListener("click", () => {
+    if (!isBusy) fileInput.click();
+  });
+
+  reuploadBtn?.addEventListener("click", () => {
+    if (!isBusy) fileInput.click();
+  });
+
+  fileInput.addEventListener("change", () => {
+    const file = fileInput.files?.[0];
+    fileInput.value = "";
+    if (file) handleBulkFileSelected(file);
+  });
+
+  errorCloseBtn?.addEventListener("click", () => {
+    hideBulkError();
+    if (previewCard?.classList.contains("hidden") && resultCard?.classList.contains("hidden")) {
+      panel.classList.add("hidden");
+    }
+  });
+
+  cancelBtn?.addEventListener("click", () => {
+    if (!isBusy) resetBulkPanel();
+  });
+
+  resultCloseBtn?.addEventListener("click", () => {
+    resetBulkPanel();
+  });
+
+  selectAllChk?.addEventListener("change", () => {
+    const checked = Boolean(selectAllChk.checked);
+    previewRows.forEach((row) => {
+      if (row.isValid && !row.isProhibited) {
+        row._selected = checked;
+      }
+    });
+    renderPreviewTable();
+  });
+
+  copyCodesBtn?.addEventListener("click", async () => {
+    if (lastCreatedCodes.length === 0) return;
+    try {
+      await navigator.clipboard.writeText(lastCreatedCodes.join("\n"));
+      showToast(`${lastCreatedCodes.length} takip kodu panoya kopyalandı.`, "success");
+    } catch {
+      showToast("Panoya kopyalanamadı.", "error");
+    }
+  });
+
+  confirmBtn?.addEventListener("click", async () => {
+    if (isBusy) return;
+    const selectedItems = previewRows.filter((r) => r._selected && r.isValid && !r.isProhibited);
+    if (selectedItems.length === 0) {
+      showToast("Lütfen oluşturmak için en az bir hazır gönderi seçin.", "error");
+      return;
+    }
+
+    hideBulkError();
+    setBusy(true, `${selectedItems.length} gönderi oluşturuluyor...`);
+    setLabelAnalyzingState(true, `Toplu gönderiler kaydediliyor (${selectedItems.length} adet)...`);
+
+    try {
+      const payloadItems = selectedItems.map((r) => ({
+        senderName: r.senderName,
+        senderPhone: r.senderPhone,
+        recipientName: r.recipientName,
+        recipientPhone: r.recipientPhone,
+        recipientEmail: r.recipientEmail,
+        districtId: r.districtId,
+        districtName: r.districtName,
+        airCargoDestinationCode: r.airCargoDestinationCode,
+        streetAddress: r.streetAddress,
+        contentDescription: r.contentDescription,
+        packageType: r.packageType,
+        weightKg: r.weightKg,
+        volumetricWeight: r.volumetricWeight,
+        isFragile: Boolean(r.isFragile),
+        isExpress: Boolean(r.isExpress),
+        isColdChain: Boolean(r.isColdChain),
+        isDoorPickup: Boolean(r.isDoorPickup),
+        originDistrictId: r.originDistrictId,
+        originDistrictName: r.originDistrictName,
+        pickupAddress: r.pickupAddress,
+        aiCustomerWarning: r.aiCustomerWarning,
+        aiOperationNote: r.aiOperationNote,
+        requiresBranchApproval: Boolean(r.requiresBranchApproval)
+      }));
+
+      const res = await apiFetch("/api/shipments/ai/bulk-confirm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fileName: currentFileName,
+          items: payloadItems
+        }),
+        timeoutMs: AI_ATTEMPT_TIMEOUT_MS
+      });
+
+      const created = Array.isArray(res.created) ? res.created : [];
+      const failed = Array.isArray(res.failed) ? res.failed : [];
+      lastCreatedCodes = created.map((c) => c.trackingCode).filter(Boolean);
+
+      created.forEach((item) => saveRecentShipment(item));
+      if (created.length > 0) {
+        updateShippingLabel(created[created.length - 1]);
+        renderRecentShipments();
+      }
+
+      previewCard?.classList.add("hidden");
+      if (resultTitleEl) resultTitleEl.textContent = `${created.length} gönderi oluşturuldu`;
+      if (resultSubEl) {
+        resultSubEl.textContent = failed.length > 0
+          ? `Toplam tutar: ${formatCurrency(res.totalFee || 0)} · ${failed.length} satır doğrulamadan geçemedi.`
+          : `Toplam tutar: ${formatCurrency(res.totalFee || 0)} · Takip koduna tıklayarak etiketi önizleyip yazdırabilirsiniz.`;
+      }
+
+      if (resultListEl) {
+        resultListEl.innerHTML = "";
+        created.forEach((item) => {
+          const row = document.createElement("div");
+          row.className = "bulk-result-row";
+          const destLabel = item.airCargoDestinationCode
+            ? `Hava Kargo → ${formatAirCity(item.airCargoDestinationCode)}`
+            : formatDistrictDisplay(item.district, item.districtId);
+          row.innerHTML = `
+            <div>
+              <div class="bulk-cell-primary">${escapeHtml(item.recipientName)} · ${escapeHtml(destLabel)}</div>
+              <div class="bulk-cell-sub">${escapeHtml(item.contentDescription || "")} · ${formatCurrency(item.fee)}</div>
+            </div>
+            <button type="button" class="bulk-track-chip mono" title="Etiketi önizle">${escapeHtml(item.trackingCode)}</button>
+          `;
+          row.querySelector(".bulk-track-chip")?.addEventListener("click", () => {
+            updateShippingLabel(item);
+            scrollToShippingLabel();
+          });
+          resultListEl.appendChild(row);
+        });
+      }
+
+      if (failedListEl) {
+        if (failed.length > 0) {
+          failedListEl.innerHTML = `
+            <strong>Oluşturulamayan Satırlar (${failed.length}):</strong>
+            <ul>${failed.map((f) => `<li>Satır #${f.rowIndex} (${escapeHtml(f.recipientName || "—")}) — ${escapeHtml(f.reason || "Geçersiz veri")}</li>`).join("")}</ul>
+          `;
+          failedListEl.classList.remove("hidden");
+        } else {
+          failedListEl.classList.add("hidden");
+          failedListEl.innerHTML = "";
+        }
+      }
+
+      copyCodesBtn?.classList.toggle("hidden", lastCreatedCodes.length === 0);
+      resultCard?.classList.remove("hidden");
+
+      if (created.length > 0) {
+        showToast(`${created.length} toplu gönderi başarıyla oluşturuldu!`, "success");
+      } else {
+        showToast("Seçilen gönderiler oluşturulamadı. Hata detaylarını kontrol edin.", "error");
+      }
+    } catch (err) {
+      showBulkError("Toplu Gönderi Oluşturulamadı", err?.message || "Onay işlemi sırasında hata oluştu.");
+    } finally {
+      setBusy(false);
+      setLabelAnalyzingState(false);
+      updatePreviewSelectionSummary();
+    }
+  });
+}
+
+/* --------------------------------------------------------------------------
    11. SAYFA BAŞLATICI
    -------------------------------------------------------------------------- */
 document.addEventListener("DOMContentLoaded", () => {
@@ -4028,6 +5012,7 @@ document.addEventListener("DOMContentLoaded", () => {
   initTracking();
   initQuickQuote();
   initAiShipment();
+  initBulkAiFileUpload();
   initComposerModeAndManualForm();
   initCorridorNetwork();
   initFeatureCards();

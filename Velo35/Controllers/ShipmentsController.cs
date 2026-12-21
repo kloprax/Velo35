@@ -25,11 +25,15 @@ public class ShipmentsController : ControllerBase
 
     // Anti-spam limits for public manual submissions awaiting approval
     private const int MaxPendingPerIp = 10;
-    private const int MaxPendingPerPhone = 5;
+    private const int MaxPendingPerPhone = 10;
     private const int MaxTotalPendingQueue = 100;
     private const int MinManualFormFillMs = 2500;
     private const int DuplicateSubmitGuardSeconds = 45;
     private const int PendingExpiryHours = 48;
+
+    // Bulk AI file-import limits (pure extracted text from browser, max 50 shipments)
+    private const int MaxBulkAiShipments = 50;
+    private const int MaxBulkTextChars = 150_000;
 
     // 4-digit delivery PIN brute-force protection
     private const int MaxFailedPinAttempts = 5;
@@ -524,6 +528,546 @@ public class ShipmentsController : ControllerBase
             saved = saveToDatabase,
             shipment = shipmentPayload,
             rawAnalysis = analysis
+        });
+    }
+
+    // POST: api/shipments/ai/bulk-parse (Public — parses browser-extracted .xlsx/.csv/.docx plain text via Gemini upward-only chain, max 50 items)
+    [HttpPost("ai/bulk-parse")]
+    [EnableRateLimiting("public-ai-bulk")]
+    [RequestSizeLimit(2 * 1024 * 1024)]
+    public async Task<IActionResult> ParseBulkWithAi([FromBody] BulkAiParseRequest? request, CancellationToken ct)
+    {
+        var rawText = request?.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(rawText))
+            return BadRequest(new { message = "Dosyadan çıkarılan metin boş. Lütfen geçerli bir .xlsx, .csv veya .docx dosyası seçin." });
+
+        if (rawText.Length > MaxBulkTextChars)
+            return BadRequest(new { message = $"Dosyadan çıkarılan içerik çok uzun (maks. {MaxBulkTextChars:N0} karakter). Lütfen en fazla {MaxBulkAiShipments} gönderilik daha küçük bir dosya yükleyin." });
+
+        // Katman 1: XSS / HTML / script enjeksiyonunu Gemini öncesinde engelle
+        if (InputSecurityGuard.TryDetectUnsafeInput(rawText, out _))
+        {
+            return UnprocessableEntity(new
+            {
+                code = "SECURITY_VIOLATION",
+                message = InputSecurityGuard.DefaultRejectionMessage
+            });
+        }
+
+        var safeFileName = string.IsNullOrWhiteSpace(request?.FileName)
+            ? "dosya"
+            : InputSecurityGuard.ContainsUnsafeMarkupOrScript(request!.FileName)
+                ? "dosya"
+                : request.FileName!.Trim();
+        if (safeFileName.Length > 120)
+            safeFileName = safeFileName[..120];
+
+        BulkAiParseResult parsed;
+        try
+        {
+            parsed = await _geminiService.AnalyzeBulkShipmentsTextAsync(rawText, safeFileName, ct);
+        }
+        catch (Exception ex)
+        {
+            return StatusCode(502, new
+            {
+                message = "Velo AI toplu dosya ayrıştırma servisine şu an ulaşılamadı.",
+                detail = _env.IsDevelopment() ? ex.Message : null
+            });
+        }
+
+        var rawItems = (parsed.Shipments ?? new List<AiShipmentAnalysisResult>())
+            .Take(MaxBulkAiShipments)
+            .ToList();
+
+        if (rawItems.Count == 0)
+        {
+            return UnprocessableEntity(new
+            {
+                code = "NO_SHIPMENTS_FOUND",
+                message = "Yüklenen dosyada ayrıştırılabilir gönderi satırı bulunamadı. Tabloda gönderici, alıcı, telefon, e-posta, ilçe, adres ve ürün sütunlarının yer aldığından emin olun."
+            });
+        }
+
+        var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+        var districts = await _context.Districts.AsNoTracking().ToListAsync(ct);
+
+        var previewItems = new List<object>(rawItems.Count);
+        int readyCount = 0;
+        int invalidCount = 0;
+        int prohibitedCount = 0;
+        decimal totalEstimatedFee = 0m;
+
+        for (int idx = 0; idx < rawItems.Count; idx++)
+        {
+            var item = rawItems[idx];
+            var issues = new List<string>();
+
+            var rawSenderName = CleanExtractedText(item.SenderName);
+            var rawRecipientName = CleanExtractedText(item.RecipientName);
+            var rawStreetAddress = CleanExtractedText(item.StreetAddress);
+            var rawContent = CleanExtractedText(item.ContentDescription);
+            var rawRecipientEmail = CleanExtractedText(item.RecipientEmail);
+            var rawPickupAddress = CleanExtractedText(item.PickupAddress);
+            var airCargoCode = CleanAirCargoCode(item.AirCargoDestinationCode);
+            var district = MatchDistrict(districts, CleanExtractedText(item.DistrictName), airCargoCode, turkishCulture);
+
+            var hasUnsafeMarkup =
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawSenderName) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawRecipientName) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawStreetAddress) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawContent) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.SenderPhone) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.RecipientPhone) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawRecipientEmail) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(rawPickupAddress);
+
+            var (manualProhibited, manualFirearm, manualComplianceMsg) = EvaluateManualContentCompliance(rawContent, item.AiOperationNote);
+            var isProhibited = hasUnsafeMarkup || item.IsProhibitedContent == true || manualProhibited;
+            var requiresBranchApproval = !isProhibited && (item.RequiresBranchApproval == true || manualFirearm);
+
+            if (hasUnsafeMarkup)
+            {
+                issues.Add("Güvenlik filtresi: HTML/script ifadesi içeriyor.");
+            }
+            else if (item.IsProhibitedContent == true || manualProhibited)
+            {
+                var reason = SanitizeAssistantReply(item.ProhibitedReason);
+                issues.Add(!string.IsNullOrWhiteSpace(reason)
+                    ? reason
+                    : (manualComplianceMsg ?? "Mevzuat gereği taşınması yasaklı içerik."));
+            }
+
+            if (!IsValidPersonOrCompanyName(rawSenderName, out var sNameErr))
+                issues.Add($"Gönderici: {sNameErr ?? "Eksik veya geçersiz"}");
+            if (!TryNormalizeValidTurkishPhone(item.SenderPhone, out var normSenderPhone, out var sPhoneErr))
+                issues.Add($"Gönderici tel: {sPhoneErr ?? "Geçersiz TR numarası"}");
+            if (!IsValidPersonOrCompanyName(rawRecipientName, out var rNameErr))
+                issues.Add($"Alıcı: {rNameErr ?? "Eksik veya geçersiz"}");
+            if (!TryNormalizeValidTurkishPhone(item.RecipientPhone, out var normRecipientPhone, out var rPhoneErr))
+                issues.Add($"Alıcı tel: {rPhoneErr ?? "Geçersiz TR numarası"}");
+            if (!TryNormalizeValidEmail(rawRecipientEmail, out var normRecipientEmail, out var rEmailErr))
+                issues.Add($"Alıcı e-posta: {rEmailErr ?? "Geçerli e-posta gerekli (PIN için)"}");
+            if (district == null)
+                issues.Add("Varış ilçesi / şehir tanınamadı.");
+            if (!IsValidStreetAddress(rawStreetAddress, district, out var addrErr))
+                issues.Add($"Adres: {addrErr ?? "Açık adres eksik"}");
+            if (!IsValidConcreteContent(rawContent, out var contErr))
+                issues.Add($"Ürün: {contErr ?? "Somut ürün adı gerekli"}");
+
+            var pkgType = Enum.TryParse<PackageType>(item.PackageType, true, out var parsedPkg) &&
+                          Enum.IsDefined(typeof(PackageType), parsedPkg)
+                ? parsedPkg
+                : PackageType.Box;
+
+            var weightKg = item.WeightKg is > 0 ? Math.Round(item.WeightKg.Value, 2) : 1.0;
+            var volumetricWeight = item.VolumetricWeight is > 0 ? Math.Round(item.VolumetricWeight.Value, 2) : Math.Max(0.5, weightKg);
+
+            if (!LogisticsEngine.ValidatePackageSpecs(pkgType, weightKg, volumetricWeight, out var weightErr, out var desiErr, out var specSummary))
+            {
+                issues.Add(specSummary ?? weightErr ?? desiErr ?? "Paket tipi ve ağırlık/desi limitleri uyumsuz.");
+            }
+
+            bool isDoorPickup = !requiresBranchApproval && item.IsDoorPickup == true;
+            District? originDistrict = null;
+            if (isDoorPickup)
+            {
+                var rawOriginName = CleanExtractedText(item.OriginDistrictName);
+                originDistrict = MatchDistrict(districts, rawOriginName, null, turkishCulture);
+                if (originDistrict == null || originDistrict.Id == 19)
+                    originDistrict = districts.FirstOrDefault(d => d.Id == 1);
+                if (string.IsNullOrWhiteSpace(rawPickupAddress) || rawPickupAddress.Length < 5)
+                {
+                    // Alım adresi dosyada yoksa güvenli şekilde şube teslimine düşür
+                    isDoorPickup = false;
+                    originDistrict = null;
+                    rawPickupAddress = string.Empty;
+                }
+            }
+
+            var isValid = !isProhibited && issues.Count == 0 && district != null;
+            decimal estimatedFee = 0m;
+            if (district != null && !isProhibited &&
+                LogisticsEngine.ValidatePackageSpecs(pkgType, weightKg, volumetricWeight, out _, out _, out _))
+            {
+                estimatedFee = _logisticsEngine.CalculateFee(
+                    district,
+                    weightKg,
+                    volumetricWeight,
+                    item.IsFragile ?? false,
+                    item.IsExpress ?? false,
+                    item.IsColdChain ?? false,
+                    airCargoCode,
+                    pkgType,
+                    isDoorPickup,
+                    originDistrict);
+            }
+
+            if (isProhibited) prohibitedCount++;
+            else if (isValid)
+            {
+                readyCount++;
+                totalEstimatedFee += estimatedFee;
+            }
+            else invalidCount++;
+
+            previewItems.Add(new
+            {
+                rowIndex = idx + 1,
+                senderName = rawSenderName,
+                senderPhone = !string.IsNullOrWhiteSpace(normSenderPhone) ? normSenderPhone : (item.SenderPhone?.Trim() ?? string.Empty),
+                recipientName = rawRecipientName,
+                recipientPhone = !string.IsNullOrWhiteSpace(normRecipientPhone) ? normRecipientPhone : (item.RecipientPhone?.Trim() ?? string.Empty),
+                recipientEmail = !string.IsNullOrWhiteSpace(normRecipientEmail) ? normRecipientEmail : rawRecipientEmail,
+                districtId = district?.Id,
+                districtName = district?.Name ?? CleanExtractedText(item.DistrictName),
+                corridor = district?.Corridor.ToString(),
+                airCargoDestinationCode = airCargoCode,
+                streetAddress = rawStreetAddress,
+                contentDescription = rawContent,
+                packageType = pkgType.ToString(),
+                weightKg,
+                volumetricWeight,
+                isFragile = item.IsFragile ?? false,
+                isExpress = item.IsExpress ?? false,
+                isColdChain = item.IsColdChain ?? false,
+                isDoorPickup,
+                originDistrictId = originDistrict?.Id,
+                originDistrictName = originDistrict?.Name,
+                pickupAddress = isDoorPickup ? rawPickupAddress : null,
+                aiCustomerWarning = string.IsNullOrWhiteSpace(item.AiCustomerWarning) ? null : item.AiCustomerWarning.Trim(),
+                aiOperationNote = string.IsNullOrWhiteSpace(item.AiOperationNote) ? null : item.AiOperationNote.Trim(),
+                requiresBranchApproval,
+                estimatedFee,
+                isValid,
+                isProhibited,
+                issues
+            });
+        }
+
+        return Ok(new
+        {
+            fileName = safeFileName,
+            summary = string.IsNullOrWhiteSpace(parsed.Summary)
+                ? $"{rawItems.Count} gönderi satırı ayrıştırıldı ({readyCount} hazır)."
+                : parsed.Summary.Trim(),
+            totalDetectedCount = parsed.TotalDetectedCount ?? rawItems.Count,
+            truncatedToLimit = parsed.TruncatedToLimit,
+            maxLimit = MaxBulkAiShipments,
+            readyCount,
+            invalidCount,
+            prohibitedCount,
+            totalEstimatedFee = Math.Round(totalEstimatedFee, 2),
+            items = previewItems
+        });
+    }
+
+    // POST: api/shipments/ai/bulk-confirm (Public — creates confirmed preview items from VeloAI file upload, max 50 items)
+    [HttpPost("ai/bulk-confirm")]
+    [EnableRateLimiting("public-ai-bulk")]
+    [RequestSizeLimit(2 * 1024 * 1024)]
+    public async Task<IActionResult> ConfirmBulkWithAi([FromBody] BulkAiConfirmRequest? request, CancellationToken ct)
+    {
+        if (request?.Items == null || request.Items.Count == 0)
+            return BadRequest(new { message = "Oluşturulacak en az bir gönderi seçilmelidir." });
+
+        if (request.Items.Count > MaxBulkAiShipments)
+            return BadRequest(new { message = $"Tek seferde en fazla {MaxBulkAiShipments} adet toplu gönderi oluşturulabilir." });
+
+        var turkishCulture = CultureInfo.GetCultureInfo("tr-TR");
+        var districts = await _context.Districts.AsNoTracking().ToListAsync(ct);
+        var clientIp = GetClientIpAddress();
+        var safeFileName = string.IsNullOrWhiteSpace(request.FileName) || InputSecurityGuard.ContainsUnsafeMarkupOrScript(request.FileName)
+            ? "belge"
+            : request.FileName.Trim();
+        if (safeFileName.Length > 120)
+            safeFileName = safeFileName[..120];
+
+        var batchCodes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var createdOrders = new List<(ShipmentOrder Order, District District)>();
+        var failedItems = new List<object>();
+
+        for (int idx = 0; idx < request.Items.Count; idx++)
+        {
+            var item = request.Items[idx];
+            var rowNumber = idx + 1;
+
+            if (InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.SenderName) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.SenderPhone) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.RecipientName) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.RecipientPhone) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.RecipientEmail) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.StreetAddress) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.ContentDescription) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.PickupAddress) ||
+                InputSecurityGuard.ContainsUnsafeMarkupOrScript(item.CustomerNote))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = InputSecurityGuard.DefaultRejectionMessage });
+                continue;
+            }
+
+            var trimmedContent = (item.ContentDescription ?? string.Empty).Trim();
+            var (isProhibited, isRegulatedFirearm, complianceMessage) = EvaluateManualContentCompliance(trimmedContent, item.CustomerNote ?? item.AiOperationNote);
+            if (isProhibited)
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = complianceMessage ?? "Mevzuat gereği taşınması yasaklı içerik." });
+                continue;
+            }
+
+            var airCargoCode = CleanAirCargoCode(item.AirCargoDestinationCode);
+            District? district = null;
+            if (airCargoCode != null)
+                district = districts.FirstOrDefault(d => d.Id == 19);
+            else if (item.DistrictId is > 0)
+                district = districts.FirstOrDefault(d => d.Id == item.DistrictId.Value);
+            district ??= MatchDistrict(districts, CleanExtractedText(item.DistrictName), airCargoCode, turkishCulture);
+
+            if (district == null)
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = "Geçerli İzmir ilçesi veya hava kargo varışı bulunamadı." });
+                continue;
+            }
+
+            if (!IsValidPersonOrCompanyName(item.SenderName ?? string.Empty, out var sNameErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Gönderici: {sNameErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!TryNormalizeValidTurkishPhone(item.SenderPhone, out var senderPhone, out var sPhoneErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Gönderici tel: {sPhoneErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!IsValidPersonOrCompanyName(item.RecipientName ?? string.Empty, out var rNameErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Alıcı: {rNameErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!TryNormalizeValidTurkishPhone(item.RecipientPhone, out var recipientPhone, out var rPhoneErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Alıcı tel: {rPhoneErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!TryNormalizeValidEmail(item.RecipientEmail, out var recipientEmail, out var rEmailErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Alıcı e-posta: {rEmailErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!IsValidStreetAddress(item.StreetAddress ?? string.Empty, district, out var addrErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Adres: {addrErr ?? "Geçersiz"}" });
+                continue;
+            }
+            if (!IsValidConcreteContent(trimmedContent, out var contErr))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = $"Ürün: {contErr ?? "Geçersiz"}" });
+                continue;
+            }
+
+            var pkgType = Enum.TryParse<PackageType>(item.PackageType, true, out var parsedPkg) &&
+                          Enum.IsDefined(typeof(PackageType), parsedPkg)
+                ? parsedPkg
+                : PackageType.Box;
+            var weightKg = Math.Round(item.WeightKg, 2);
+            var volumetricWeight = Math.Round(item.VolumetricWeight > 0 ? item.VolumetricWeight : Math.Max(0.5, weightKg), 2);
+            if (!LogisticsEngine.ValidatePackageSpecs(pkgType, weightKg, volumetricWeight, out var weightErr, out var desiErr, out var specSummary))
+            {
+                failedItems.Add(new { rowIndex = rowNumber, recipientName = item.RecipientName, reason = specSummary ?? weightErr ?? desiErr ?? "Paket ölçü/ağırlık limiti aşıldı." });
+                continue;
+            }
+
+            var requiresBranchApproval = item.RequiresBranchApproval || isRegulatedFirearm;
+            bool isDoorPickup = !requiresBranchApproval && item.IsDoorPickup;
+            District? originDistrict = null;
+            string? pickupAddress = null;
+            if (isDoorPickup)
+            {
+                if (item.OriginDistrictId is > 0 and not 19)
+                    originDistrict = districts.FirstOrDefault(d => d.Id == item.OriginDistrictId.Value);
+                originDistrict ??= MatchDistrict(districts, CleanExtractedText(item.OriginDistrictName), null, turkishCulture);
+                if (originDistrict == null || originDistrict.Id == 19)
+                    originDistrict = districts.FirstOrDefault(d => d.Id == 1);
+                pickupAddress = string.IsNullOrWhiteSpace(item.PickupAddress) ? null : item.PickupAddress.Trim();
+                if (string.IsNullOrWhiteSpace(pickupAddress) || pickupAddress.Length < 5)
+                {
+                    isDoorPickup = false;
+                    originDistrict = null;
+                    pickupAddress = null;
+                }
+            }
+
+            string trackingCode;
+            do
+            {
+                trackingCode = _logisticsEngine.GenerateTrackingCode();
+            } while (!batchCodes.Add(trackingCode) || await _context.Shipments.AnyAsync(s => s.TrackingCode == trackingCode, ct));
+
+            var fee = _logisticsEngine.CalculateFee(
+                district,
+                weightKg,
+                volumetricWeight,
+                item.IsFragile,
+                item.IsExpress,
+                item.IsColdChain,
+                airCargoCode,
+                pkgType,
+                isDoorPickup,
+                originDistrict);
+
+            var estimatedDelivery = _logisticsEngine.CalculateEstimatedDelivery(
+                district,
+                item.IsExpress,
+                pkgType,
+                weightKg,
+                volumetricWeight,
+                item.IsColdChain,
+                airCargoCode,
+                isDoorPickup,
+                originDistrict);
+
+            var initialStatus = requiresBranchApproval ? ShipmentStatus.PendingApproval : ShipmentStatus.Received;
+            var customerWarning = requiresBranchApproval
+                ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu şube onayı sonrası yalnızca alıcının e-posta adresine gönderilir."
+                : (!string.IsNullOrWhiteSpace(item.AiCustomerWarning)
+                    ? item.AiCustomerWarning.Trim()
+                    : BuildCustomerWarningForManual(item.IsFragile, item.IsColdChain, trimmedContent));
+
+            var opNote = !string.IsNullOrWhiteSpace(item.AiOperationNote)
+                ? item.AiOperationNote.Trim()
+                : BuildManualOperationNote(item.CustomerNote, item.IsFragile, item.IsExpress, item.IsColdChain, airCargoCode);
+            if (requiresBranchApproval)
+            {
+                opNote = $"MEVZUAT KONTROLÜ (6136/2521): Şube fiziki incelemesi ve ruhsat teyidi zorunludur. {opNote}".Trim();
+            }
+            if (isDoorPickup && originDistrict != null && !string.IsNullOrWhiteSpace(pickupAddress))
+            {
+                var pickupPrefix = $"ADRESTEN ALIM ({originDistrict.Name}): {pickupAddress}";
+                opNote = string.IsNullOrWhiteSpace(opNote) ? pickupPrefix : $"{pickupPrefix} · {opNote}";
+            }
+
+            var pickupEventNote = isDoorPickup && originDistrict != null
+                ? $" Adresten alım ({originDistrict.Name}) için kurye planlandı."
+                : " Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde dağıtım havuzuna alınır.";
+
+            var order = new ShipmentOrder
+            {
+                TrackingCode = trackingCode,
+                DeliveryPin = "----",
+                SenderName = NormalizeWhitespace(item.SenderName!),
+                SenderPhone = senderPhone,
+                RecipientName = NormalizeWhitespace(item.RecipientName!),
+                RecipientPhone = recipientPhone,
+                RecipientEmail = recipientEmail,
+                StreetAddress = item.StreetAddress!.Trim(),
+                ContentDescription = trimmedContent,
+                PackageType = pkgType,
+                WeightKg = weightKg,
+                VolumetricWeight = volumetricWeight,
+                IsFragile = item.IsFragile,
+                IsExpress = item.IsExpress,
+                IsColdChain = item.IsColdChain,
+                AirCargoDestinationCode = airCargoCode,
+                IsDoorPickup = isDoorPickup,
+                OriginDistrictId = originDistrict?.Id,
+                PickupAddress = pickupAddress,
+                IsPickedUp = false,
+                Fee = fee,
+                Status = initialStatus,
+                EstimatedDeliveryAt = estimatedDelivery,
+                RawAiInput = $"[Velo AI Toplu Dosya: {safeFileName}]",
+                AiCustomerWarning = customerWarning,
+                AiOperationNote = opNote,
+                SubmissionSource = requiresBranchApproval ? "AiBranchApproval" : "AI",
+                RequesterIp = clientIp,
+                DistrictId = district.Id,
+                Events = new List<ShipmentEvent>
+                {
+                    new()
+                    {
+                        Status = initialStatus,
+                        Description = requiresBranchApproval
+                            ? $"Toplu dosya ({safeFileName}) ile 6136/2521 şube ön kontrol kaydı oluşturuldu ({district.Name})."
+                            : (airCargoCode == null
+                                ? $"Toplu dosya ({safeFileName}) ile ön kayıt oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru).{pickupEventNote}"
+                                : $"Toplu dosya ({safeFileName}) ile şehir dışı hava kargo ön kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).{pickupEventNote}")
+                    }
+                }
+            };
+
+            _context.Shipments.Add(order);
+            createdOrders.Add((order, district));
+        }
+
+        if (createdOrders.Count > 0)
+        {
+            await _context.SaveChangesAsync(ct);
+
+            if (_emailService.IsConfigured)
+            {
+                using var emailGate = new SemaphoreSlim(4, 4);
+                var emailTasks = createdOrders
+                    .Where(x => x.Order.Status == ShipmentStatus.Received && !string.IsNullOrWhiteSpace(x.Order.RecipientEmail))
+                    .Select(async x =>
+                    {
+                        await emailGate.WaitAsync(ct);
+                        try
+                        {
+                            await _emailService.SendShipmentCreatedEmailAsync(x.Order, x.District.Name, ct);
+                        }
+                        catch
+                        {
+                            // E-posta hatası toplu gönderi kaydını bozmaz
+                        }
+                        finally
+                        {
+                            emailGate.Release();
+                        }
+                    });
+                await Task.WhenAll(emailTasks);
+            }
+        }
+
+        var createdPayload = createdOrders.Select(x => new
+        {
+            x.Order.Id,
+            x.Order.TrackingCode,
+            x.Order.SenderName,
+            x.Order.SenderPhone,
+            x.Order.RecipientName,
+            x.Order.RecipientPhone,
+            x.Order.RecipientEmail,
+            DistrictId = x.District.Id,
+            District = x.District.Name,
+            Corridor = x.District.Corridor.ToString(),
+            x.Order.StreetAddress,
+            x.Order.ContentDescription,
+            PackageType = x.Order.PackageType.ToString(),
+            x.Order.WeightKg,
+            x.Order.VolumetricWeight,
+            x.Order.IsFragile,
+            x.Order.IsExpress,
+            x.Order.IsColdChain,
+            x.Order.AirCargoDestinationCode,
+            x.Order.IsDoorPickup,
+            x.Order.OriginDistrictId,
+            x.Order.PickupAddress,
+            x.Order.Fee,
+            Status = x.Order.Status.ToString(),
+            x.Order.SubmissionSource,
+            RequiresBranchApproval = x.Order.SubmissionSource == "AiBranchApproval",
+            RequiresAdminApproval = x.Order.Status == ShipmentStatus.PendingApproval,
+            x.Order.EstimatedDeliveryAt,
+            x.Order.AiCustomerWarning
+        }).ToList();
+
+        return Ok(new
+        {
+            totalRequested = request.Items.Count,
+            createdCount = createdPayload.Count,
+            failedCount = failedItems.Count,
+            totalFee = Math.Round(createdOrders.Sum(x => x.Order.Fee), 2),
+            created = createdPayload,
+            failed = failedItems
         });
     }
 
@@ -1469,8 +2013,8 @@ public class ShipmentsController : ControllerBase
         });
     }
 
-    // POST: api/shipments/5/approve (Admin — optionally fix address/fields and approve PendingApproval -> Received)
-    [Authorize(Roles = "Admin")]
+    // POST: api/shipments/5/approve (Admin & Staff — optionally fix address/fields and approve PendingApproval -> Received)
+    [Authorize(Roles = "Admin,Staff")]
     [HttpPost("{id}/approve")]
     public async Task<IActionResult> ApproveShipment(int id, [FromBody] UpdateShipmentRequest? request, CancellationToken ct)
     {
@@ -1524,6 +2068,7 @@ public class ShipmentsController : ControllerBase
         }
 
         var userId = ParseCurrentUserId();
+        var isAdmin = User.IsInRole("Admin");
         var isBranchApprovalItem = string.Equals(shipment.SubmissionSource, "AiBranchApproval", StringComparison.OrdinalIgnoreCase);
 
         // Seçenek B: Onay anında gönderi kabul edilir ve alıcıya takip bilgisi gönderilir; teslimat PIN kodu kargo dağıtıma çıktığında üretilip iletilir
@@ -1567,7 +2112,7 @@ public class ShipmentsController : ControllerBase
             message = approvalMessage,
             shipment.Id,
             shipment.TrackingCode,
-            shipment.DeliveryPin,
+            DeliveryPin = isAdmin ? shipment.DeliveryPin : (string?)null,
             shipment.RecipientEmail,
             CreatedEmailSent = createdEmailSent,
             PinEmailSent = false,
@@ -1594,7 +2139,7 @@ public class ShipmentsController : ControllerBase
             return NotFound(new { message = "Kargo bulunamadı." });
 
         if (shipment.Status == ShipmentStatus.PendingApproval)
-            return BadRequest(new { message = "Onay bekleyen bir gönderi için önce yönetici onayını tamamlayın." });
+            return BadRequest(new { message = "Onayınızı bekleyen bir gönderi için önce gönderi onayını tamamlayın." });
 
         if (shipment.Status == ShipmentStatus.Delivered || shipment.Status == ShipmentStatus.Cancelled)
             return BadRequest(new { message = "Teslim edilmiş veya iptal edilmiş gönderiler için teslimat PIN kodu gönderilemez." });
@@ -1675,8 +2220,8 @@ public class ShipmentsController : ControllerBase
         });
     }
 
-    // POST: api/shipments/5/reject (Admin — mark rejected, revoke PIN, retain tracking notice for 48h before auto-purge)
-    [Authorize(Roles = "Admin")]
+    // POST: api/shipments/5/reject (Admin & Staff — mark rejected, revoke PIN, retain tracking notice for 48h before auto-purge)
+    [Authorize(Roles = "Admin,Staff")]
     [HttpPost("{id}/reject")]
     public async Task<IActionResult> RejectPendingShipment(int id, [FromBody] RejectShipmentRequest? request, CancellationToken ct)
     {
@@ -2490,7 +3035,7 @@ public class ShipmentsController : ControllerBase
             return NotFound(new { message = "Kargo bulunamadı." });
 
         if (shipment.Status == ShipmentStatus.PendingApproval)
-            return BadRequest(new { message = "Bu gönderi henüz yönetici onayı bekliyor. Önce yönetici onayı tamamlanmalıdır." });
+            return BadRequest(new { message = "Bu gönderi onayınızı bekliyor. Önce 'İncele & Onayla' işlemiyle onaylayın." });
 
         if (shipment.Status != ShipmentStatus.Received)
             return BadRequest(new { message = "Şube fiziksel kabulü yalnızca 'Alındı / Ön Kayıt' aşamasındaki gönderilerde yapılabilir." });
@@ -2748,7 +3293,7 @@ public class ShipmentsController : ControllerBase
 
         if (shipment.Status == ShipmentStatus.PendingApproval && newStatus != ShipmentStatus.Cancelled)
         {
-            return BadRequest(new { message = "Bu gönderi henüz admin onayı bekliyor. Önce 'İncele & Onayla' işlemiyle onaylayın." });
+            return BadRequest(new { message = "Bu gönderi onayınızı bekliyor. Önce 'İncele & Onayla' işlemiyle onaylayın." });
         }
 
         if (newStatus == ShipmentStatus.PendingApproval && shipment.Status != ShipmentStatus.PendingApproval)
@@ -2991,7 +3536,7 @@ public class ShipmentsController : ControllerBase
             return BadRequest(new { message = "İptal edilmiş veya teslim edilmiş gönderide alım teyidi yapılamaz." });
 
         if (shipment.Status == ShipmentStatus.PendingApproval)
-            return BadRequest(new { message = "Bu gönderi henüz yönetici onayı bekliyor; onaylandıktan sonra alım teyidi yapılabilir." });
+            return BadRequest(new { message = "Bu gönderi onayınızı bekliyor; onaylandıktan sonra alım teyidi yapılabilir." });
 
         if (shipment.IsPickedUp)
             return Ok(new { message = $"{shipment.TrackingCode} için kapıdan alım zaten teyit edilmiş.", shipment.TrackingCode, IsPickedUp = true });
