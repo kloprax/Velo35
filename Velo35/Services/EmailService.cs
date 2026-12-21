@@ -8,8 +8,8 @@ namespace Velo35.Services;
 
 /// <summary>
 /// Sends Velo35 transactional emails via Brevo REST API v3 over HTTPS:
-/// 1) Shipment Accepted / Tracking Info email (Option B, no PIN) on creation/approval.
-/// 2) Out-for-Delivery PIN email (dark obsidian 4-tile card + Ford Transit Custom banner) on dispatch or Admin resend.
+/// 1) Shipment Accepted / Tracking Info email (Option B, no PIN, motion Ford Transit Custom banner) on creation/approval.
+/// 2) Out-for-Delivery PIN email (dark obsidian 4-tile card + parked Ford Transit Custom & courier banner) on dispatch or Admin resend.
 /// </summary>
 public class EmailService
 {
@@ -268,33 +268,76 @@ public class EmailService
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <meta name="color-scheme" content="dark" />
-          <meta name="supported-color-schemes" content="dark" />
+          <meta name="color-scheme" content="light only" />
+          <meta name="supported-color-schemes" content="light only" />
           <title>Velo35 Teslimat PIN Kodunuz</title>
+          <style type="text/css">
+            :root { color-scheme: light only; supported-color-schemes: light only; }
+            u + .body .gmail-blend-screen { background: #000000; mix-blend-mode: screen; }
+            u + .body .gmail-blend-difference { background: #000000; mix-blend-mode: difference; }
+            @media only screen and (max-width: 480px) {
+              .v-card-pad { padding-left: 14px !important; padding-right: 14px !important; }
+              .v-brand-text { font-size: 16px !important; }
+              .v-pill { padding: 5px 8px !important; }
+              .v-pill-txt { font-size: 10px !important; }
+              .v-title { font-size: 24px !important; }
+            }
+          </style>
         </head>
-        <body style="margin:0;padding:0;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;-webkit-font-smoothing:antialiased;">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#050507" style="background-color:#050507;padding:24px 12px;">
+        <body class="body" bgcolor="#050507" style="margin:0;padding:0;background-color:#050507;background-image:linear-gradient(#050507,#050507);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;-webkit-font-smoothing:antialiased;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#050507" style="width:100%;table-layout:fixed;background-color:#050507;background-image:linear-gradient(#050507,#050507);padding:20px 10px;">
             <tr>
               <td align="center">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;background-color:#090A0C;border-radius:24px;overflow:hidden;border:1px solid #1C1F26;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;width:100%;table-layout:fixed;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);border-radius:24px;overflow:hidden;border:1px solid #22262E;">
                   <!-- Top 3-column header: Brand | Tracking Code | Status Pill -->
                   <tr>
-                    <td style="padding:26px 24px 8px 24px;">
+                    <td class="v-card-pad" style="padding:22px 22px 8px 22px;">
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                         <tr>
                           <td align="left" valign="middle" style="white-space:nowrap;">
-                            <img src="{{logoUrl}}" alt="velo35" width="28" height="28" style="display:inline-block;vertical-align:middle;border:0;margin-right:8px;" />
-                            <span style="display:inline-block;vertical-align:middle;font-size:19px;font-weight:700;letter-spacing:-0.03em;color:#FFFFFF;">velo35</span>
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                              <tr>
+                                <td valign="middle" style="padding-right:6px;">
+                                  <img src="{{logoUrl}}" alt="velo35" width="22" height="22" style="display:block;width:22px;height:22px;border:0;" />
+                                </td>
+                                <td valign="middle">
+                                  <div class="gmail-blend-screen">
+                                    <div class="gmail-blend-difference v-brand-text" style="font-size:18px;line-height:1;font-weight:700;letter-spacing:-0.03em;color:#FFFFFF;white-space:nowrap;">velo35</div>
+                                  </div>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
-                          <td align="center" valign="middle" style="padding:0 6px;">
-                            <span style="display:inline-block;padding:6px 12px;background-color:#14161A;border:1px solid #2A2E36;border-radius:999px;font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11.5px;letter-spacing:0.06em;color:#CDD2DA;white-space:nowrap;">
-                              {{safeCode}}
-                            </span>
+                          <td align="center" valign="middle" style="padding:0 4px;">
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" bgcolor="#14161A" style="background-color:#14161A;background-image:linear-gradient(#14161A,#14161A);border:1px solid #2C303A;border-radius:999px;">
+                              <tr>
+                                <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
+                                  <div class="gmail-blend-screen">
+                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11px;line-height:1.2;letter-spacing:0.04em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
+                                  </div>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
                           <td align="right" valign="middle" style="white-space:nowrap;">
-                            <span style="display:inline-block;padding:6px 12px;background-color:#14161A;border:1px solid #2A2E36;border-radius:999px;font-size:12px;font-weight:500;color:#E5E7EB;white-space:nowrap;">
-                              <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background-color:#34D399;vertical-align:middle;margin-right:6px;"></span>{{safeStatus}}
-                            </span>
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="right" bgcolor="#14161A" style="background-color:#14161A;background-image:linear-gradient(#14161A,#14161A);border:1px solid #2C303A;border-radius:999px;">
+                              <tr>
+                                <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
+                                  <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                                    <tr>
+                                      <td valign="middle" style="padding-right:5px;">
+                                        <span style="display:block;width:7px;height:7px;border-radius:50%;background-color:#34D399;background-image:linear-gradient(#34D399,#34D399);font-size:0;line-height:0;">&nbsp;</span>
+                                      </td>
+                                      <td valign="middle">
+                                        <div class="gmail-blend-screen">
+                                          <div class="gmail-blend-difference v-pill-txt" style="font-size:11px;line-height:1.2;font-weight:500;color:#F3F4F6;white-space:nowrap;">{{safeStatus}}</div>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  </table>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
                         </tr>
                       </table>
@@ -303,51 +346,77 @@ public class EmailService
 
                   <!-- Main Heading & 4-Digit PIN Tiles -->
                   <tr>
-                    <td align="center" style="padding:36px 24px 20px 24px;">
-                      <h1 style="margin:0 0 26px 0;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.025em;color:#FFFFFF;">
-                        {{headingText}}
-                      </h1>
+                    <td align="center" style="padding:34px 16px 20px 16px;">
+                      <div style="margin:0 0 26px 0;">
+                        <div class="gmail-blend-screen">
+                          <div class="gmail-blend-difference">
+                            <h1 class="v-title" style="margin:0;font-size:27px;line-height:1.22;font-weight:700;letter-spacing:-0.025em;color:#FFFFFF;text-align:center;">
+                              {{headingText}}
+                            </h1>
+                          </div>
+                        </div>
+                      </div>
 
-                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center">
+                      <!-- Fixed-spacing 4 rounded matte digit tiles (never collapse on Gmail Mobile) -->
+                      <table role="presentation" width="296" cellspacing="0" cellpadding="0" border="0" align="center" style="width:296px;max-width:100%;margin:0 auto;border-collapse:separate;border-spacing:10px 0;">
                         <tr>
-                          <td align="center" valign="middle" width="66" height="76" bgcolor="#181A1F" style="width:66px;height:76px;background-color:#181A1F;background-image:linear-gradient(180deg,#1F2229 0%,#14161A 100%);border:1px solid #30343E;border-radius:14px;font-size:36px;font-weight:700;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-                            {{d0}}
+                          <td align="center" valign="middle" width="62" height="72" bgcolor="#181A1F" style="width:62px;min-width:54px;height:72px;padding:0;background-color:#181A1F;background-image:linear-gradient(180deg,#21242C 0%,#14161A 100%);border:1px solid #343944;border-radius:14px;text-align:center;vertical-align:middle;">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:34px;line-height:72px;font-weight:700;color:#FFFFFF;text-align:center;">{{d0}}</div>
+                            </div>
                           </td>
-                          <td width="12" style="width:12px;font-size:0;line-height:0;">&nbsp;</td>
-                          <td align="center" valign="middle" width="66" height="76" bgcolor="#181A1F" style="width:66px;height:76px;background-color:#181A1F;background-image:linear-gradient(180deg,#1F2229 0%,#14161A 100%);border:1px solid #30343E;border-radius:14px;font-size:36px;font-weight:700;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-                            {{d1}}
+                          <td align="center" valign="middle" width="62" height="72" bgcolor="#181A1F" style="width:62px;min-width:54px;height:72px;padding:0;background-color:#181A1F;background-image:linear-gradient(180deg,#21242C 0%,#14161A 100%);border:1px solid #343944;border-radius:14px;text-align:center;vertical-align:middle;">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:34px;line-height:72px;font-weight:700;color:#FFFFFF;text-align:center;">{{d1}}</div>
+                            </div>
                           </td>
-                          <td width="12" style="width:12px;font-size:0;line-height:0;">&nbsp;</td>
-                          <td align="center" valign="middle" width="66" height="76" bgcolor="#181A1F" style="width:66px;height:76px;background-color:#181A1F;background-image:linear-gradient(180deg,#1F2229 0%,#14161A 100%);border:1px solid #30343E;border-radius:14px;font-size:36px;font-weight:700;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-                            {{d2}}
+                          <td align="center" valign="middle" width="62" height="72" bgcolor="#181A1F" style="width:62px;min-width:54px;height:72px;padding:0;background-color:#181A1F;background-image:linear-gradient(180deg,#21242C 0%,#14161A 100%);border:1px solid #343944;border-radius:14px;text-align:center;vertical-align:middle;">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:34px;line-height:72px;font-weight:700;color:#FFFFFF;text-align:center;">{{d2}}</div>
+                            </div>
                           </td>
-                          <td width="12" style="width:12px;font-size:0;line-height:0;">&nbsp;</td>
-                          <td align="center" valign="middle" width="66" height="76" bgcolor="#181A1F" style="width:66px;height:76px;background-color:#181A1F;background-image:linear-gradient(180deg,#1F2229 0%,#14161A 100%);border:1px solid #30343E;border-radius:14px;font-size:36px;font-weight:700;color:#FFFFFF;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-                            {{d3}}
+                          <td align="center" valign="middle" width="62" height="72" bgcolor="#181A1F" style="width:62px;min-width:54px;height:72px;padding:0;background-color:#181A1F;background-image:linear-gradient(180deg,#21242C 0%,#14161A 100%);border:1px solid #343944;border-radius:14px;text-align:center;vertical-align:middle;">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:34px;line-height:72px;font-weight:700;color:#FFFFFF;text-align:center;">{{d3}}</div>
+                            </div>
                           </td>
                         </tr>
                       </table>
 
-                      <p style="margin:26px 0 0 0;font-size:14px;line-height:1.6;color:#A1A6B2;text-align:center;">
-                        {{subNoteHtml}}
-                      </p>
+                      <div style="margin:24px 0 0 0;">
+                        <div class="gmail-blend-screen">
+                          <div class="gmail-blend-difference">
+                            <p style="margin:0;font-size:13.5px;line-height:1.6;color:#C4C8D2;text-align:center;">
+                              {{subNoteHtml}}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
                     </td>
                   </tr>
 
                   <!-- Monochrome Ford Transit Custom + Courier Hero Visual -->
                   <tr>
-                    <td align="center" style="padding:8px 0 0 0;background-color:#090A0C;">
-                      <img src="{{vanUrl}}" alt="Velo35 Dağıtım Aracı — 35 VLO 004" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;" />
+                    <td align="center" style="padding:8px 0 0 0;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);">
+                      <img src="{{vanUrl}}" alt="Velo35 Dağıtım Aracı — 35 VLO 004" style="display:block;width:100%;max-width:560px;height:auto;border:0;" />
                     </td>
                   </tr>
 
                   <!-- Security Footer -->
                   <tr>
-                    <td align="center" style="padding:18px 24px 26px 24px;background-color:#090A0C;">
-                      <img src="{{lockUrl}}" alt="" width="14" height="14" style="display:inline-block;vertical-align:middle;border:0;margin-right:6px;" />
-                      <span style="display:inline-block;vertical-align:middle;font-size:12.5px;color:#8E94A0;">
-                        Bu kod yalnızca bu teslimat için geçerlidir.
-                      </span>
+                    <td align="center" style="padding:18px 20px 26px 20px;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);">
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center">
+                        <tr>
+                          <td valign="middle" style="padding-right:6px;">
+                            <img src="{{lockUrl}}" alt="" width="14" height="14" style="display:block;width:14px;height:14px;border:0;" />
+                          </td>
+                          <td valign="middle">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:12px;line-height:1.4;color:#B4B9C4;">Bu kod yalnızca bu teslimat için geçerlidir.</div>
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
                   </tr>
                 </table>
@@ -384,33 +453,77 @@ public class EmailService
         <head>
           <meta charset="utf-8" />
           <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-          <meta name="color-scheme" content="dark" />
-          <meta name="supported-color-schemes" content="dark" />
+          <meta name="color-scheme" content="light only" />
+          <meta name="supported-color-schemes" content="light only" />
           <title>Velo35 Gönderiniz Kargoya Verildi</title>
+          <style type="text/css">
+            :root { color-scheme: light only; supported-color-schemes: light only; }
+            u + .body .gmail-blend-screen { background: #000000; mix-blend-mode: screen; }
+            u + .body .gmail-blend-difference { background: #000000; mix-blend-mode: difference; }
+            @media only screen and (max-width: 480px) {
+              .v-card-pad { padding-left: 14px !important; padding-right: 14px !important; }
+              .v-brand-text { font-size: 16px !important; }
+              .v-pill { padding: 5px 8px !important; }
+              .v-pill-txt { font-size: 10px !important; }
+              .v-title { font-size: 24px !important; }
+              .v-code { font-size: 22px !important; }
+            }
+          </style>
         </head>
-        <body style="margin:0;padding:0;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;-webkit-font-smoothing:antialiased;">
-          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#050507" style="background-color:#050507;padding:24px 12px;">
+        <body class="body" bgcolor="#050507" style="margin:0;padding:0;background-color:#050507;background-image:linear-gradient(#050507,#050507);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;-webkit-font-smoothing:antialiased;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#050507" style="width:100%;table-layout:fixed;background-color:#050507;background-image:linear-gradient(#050507,#050507);padding:20px 10px;">
             <tr>
               <td align="center">
-                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;background-color:#090A0C;border-radius:24px;overflow:hidden;border:1px solid #1C1F26;">
+                <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;width:100%;table-layout:fixed;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);border-radius:24px;overflow:hidden;border:1px solid #22262E;">
                   <!-- Top 3-column header: Brand | Tracking Code | Status Pill -->
                   <tr>
-                    <td style="padding:26px 24px 8px 24px;">
+                    <td class="v-card-pad" style="padding:22px 22px 8px 22px;">
                       <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                         <tr>
                           <td align="left" valign="middle" style="white-space:nowrap;">
-                            <img src="{{logoUrl}}" alt="velo35" width="28" height="28" style="display:inline-block;vertical-align:middle;border:0;margin-right:8px;" />
-                            <span style="display:inline-block;vertical-align:middle;font-size:19px;font-weight:700;letter-spacing:-0.03em;color:#FFFFFF;">velo35</span>
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                              <tr>
+                                <td valign="middle" style="padding-right:6px;">
+                                  <img src="{{logoUrl}}" alt="velo35" width="22" height="22" style="display:block;width:22px;height:22px;border:0;" />
+                                </td>
+                                <td valign="middle">
+                                  <div class="gmail-blend-screen">
+                                    <div class="gmail-blend-difference v-brand-text" style="font-size:18px;line-height:1;font-weight:700;letter-spacing:-0.03em;color:#FFFFFF;white-space:nowrap;">velo35</div>
+                                  </div>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
-                          <td align="center" valign="middle" style="padding:0 6px;">
-                            <span style="display:inline-block;padding:6px 12px;background-color:#14161A;border:1px solid #2A2E36;border-radius:999px;font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11.5px;letter-spacing:0.06em;color:#CDD2DA;white-space:nowrap;">
-                              {{safeCode}}
-                            </span>
+                          <td align="center" valign="middle" style="padding:0 4px;">
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" bgcolor="#14161A" style="background-color:#14161A;background-image:linear-gradient(#14161A,#14161A);border:1px solid #2C303A;border-radius:999px;">
+                              <tr>
+                                <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
+                                  <div class="gmail-blend-screen">
+                                    <div class="gmail-blend-difference v-pill-txt" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:11px;line-height:1.2;letter-spacing:0.04em;color:#E2E6EE;white-space:nowrap;">{{safeCode}}</div>
+                                  </div>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
                           <td align="right" valign="middle" style="white-space:nowrap;">
-                            <span style="display:inline-block;padding:6px 12px;background-color:#14161A;border:1px solid #2A2E36;border-radius:999px;font-size:12px;font-weight:500;color:#E5E7EB;white-space:nowrap;">
-                              <span style="display:inline-block;width:7px;height:7px;border-radius:50%;background-color:#60A5FA;vertical-align:middle;margin-right:6px;"></span>Kargoya Verildi
-                            </span>
+                            <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="right" bgcolor="#14161A" style="background-color:#14161A;background-image:linear-gradient(#14161A,#14161A);border:1px solid #2C303A;border-radius:999px;">
+                              <tr>
+                                <td class="v-pill" style="padding:5px 10px;white-space:nowrap;">
+                                  <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                                    <tr>
+                                      <td valign="middle" style="padding-right:5px;">
+                                        <span style="display:block;width:7px;height:7px;border-radius:50%;background-color:#60A5FA;background-image:linear-gradient(#60A5FA,#60A5FA);font-size:0;line-height:0;">&nbsp;</span>
+                                      </td>
+                                      <td valign="middle">
+                                        <div class="gmail-blend-screen">
+                                          <div class="gmail-blend-difference v-pill-txt" style="font-size:11px;line-height:1.2;font-weight:500;color:#F3F4F6;white-space:nowrap;">Kargoya Verildi</div>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  </table>
+                                </td>
+                              </tr>
+                            </table>
                           </td>
                         </tr>
                       </table>
@@ -419,53 +532,93 @@ public class EmailService
 
                   <!-- Minimalist Centered Tracking Block (Matches PIN Email Aesthetic) -->
                   <tr>
-                    <td align="center" style="padding:36px 24px 20px 24px;">
-                      <h1 style="margin:0 0 24px 0;font-size:28px;line-height:1.2;font-weight:700;letter-spacing:-0.025em;color:#FFFFFF;">
-                        Gönderiniz kargoya verildi
-                      </h1>
+                    <td align="center" style="padding:34px 20px 20px 20px;">
+                      <div style="margin:0 0 24px 0;">
+                        <div class="gmail-blend-screen">
+                          <div class="gmail-blend-difference">
+                            <h1 class="v-title" style="margin:0;font-size:27px;line-height:1.22;font-weight:700;letter-spacing:-0.025em;color:#FFFFFF;text-align:center;">
+                              Gönderiniz kargoya verildi
+                            </h1>
+                          </div>
+                        </div>
+                      </div>
 
-                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" bgcolor="#181A1F" style="background-color:#181A1F;background-image:linear-gradient(180deg,#1F2229 0%,#14161A 100%);border:1px solid #30343E;border-radius:16px;">
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" bgcolor="#181A1F" style="background-color:#181A1F;background-image:linear-gradient(180deg,#21242C 0%,#14161A 100%);border:1px solid #343944;border-radius:16px;">
                         <tr>
-                          <td align="center" style="padding:18px 34px;">
-                            <div style="font-size:10.5px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#8E94A0;margin-bottom:8px;">
-                              TAKİP KODUNUZ
+                          <td align="center" style="padding:18px 32px;">
+                            <div style="margin:0 0 8px 0;">
+                              <div class="gmail-blend-screen">
+                                <div class="gmail-blend-difference" style="font-size:10.5px;font-weight:600;letter-spacing:0.14em;text-transform:uppercase;color:#B8BDC8;text-align:center;">
+                                  TAKİP KODUNUZ
+                                </div>
+                              </div>
                             </div>
-                            <div style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:26px;font-weight:700;letter-spacing:0.09em;color:#FFFFFF;">
-                              {{safeCode}}
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference v-code" style="font-family:'SFMono-Regular',Consolas,'Liberation Mono','Courier New',monospace;font-size:26px;font-weight:700;letter-spacing:0.09em;color:#FFFFFF;text-align:center;">
+                                {{safeCode}}
+                              </div>
                             </div>
                           </td>
                         </tr>
                       </table>
 
-                      <p style="margin:22px 0 0 0;font-size:13.5px;line-height:1.65;color:#A1A6B2;text-align:center;">
-                        <strong style="color:#E5E7EB;">{{safeSender}}</strong> → <strong style="color:#E5E7EB;">{{safeRecipient}}</strong><br />
-                        {{safeDestination}} · Tahmini: {{safeEta}}
-                      </p>
+                      <div style="margin:22px 0 0 0;">
+                        <div class="gmail-blend-screen">
+                          <div class="gmail-blend-difference">
+                            <p style="margin:0;font-size:13.5px;line-height:1.65;color:#C8CCD6;text-align:center;">
+                              <strong style="color:#FFFFFF;">{{safeSender}}</strong> → <strong style="color:#FFFFFF;">{{safeRecipient}}</strong><br />
+                              {{safeDestination}} · Tahmini: {{safeEta}}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
 
-                      <p style="margin:14px 0 22px 0;font-size:13.5px;line-height:1.6;color:#949AA6;text-align:center;">
-                        Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz<br />ayrıca bu e-posta adresine gönderilecektir.
-                      </p>
+                      <div style="margin:14px 0 22px 0;">
+                        <div class="gmail-blend-screen">
+                          <div class="gmail-blend-difference">
+                            <p style="margin:0;font-size:13px;line-height:1.6;color:#B4B9C4;text-align:center;">
+                              Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz<br />ayrıca bu e-posta adresine gönderilecektir.
+                            </p>
+                          </div>
+                        </div>
+                      </div>
 
-                      <a href="{{trackUrl}}" style="display:inline-block;padding:10px 22px;background-color:#181A1F;border:1px solid #30343E;color:#FFFFFF;text-decoration:none;border-radius:999px;font-size:13px;font-weight:600;">
-                        Kargoyu takip et
-                      </a>
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" bgcolor="#181A1F" style="background-color:#181A1F;background-image:linear-gradient(#181A1F,#181A1F);border:1px solid #383E4A;border-radius:999px;">
+                        <tr>
+                          <td align="center" style="padding:10px 24px;">
+                            <a href="{{trackUrl}}" style="text-decoration:none;color:#FFFFFF;">
+                              <span class="gmail-blend-screen" style="display:inline-block;">
+                                <span class="gmail-blend-difference" style="display:inline-block;font-size:13px;font-weight:600;color:#FFFFFF;text-decoration:none;">Kargoyu takip et</span>
+                              </span>
+                            </a>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
                   </tr>
 
                   <!-- Monochrome Motion-Blur Ford Transit Custom Visual (No Courier) -->
                   <tr>
-                    <td align="center" style="padding:6px 0 0 0;background-color:#090A0C;">
-                      <img src="{{vanUrl}}" alt="Velo35 Dağıtım Aracı — 35 VLO 004" width="560" style="display:block;width:100%;max-width:560px;height:auto;border:0;" />
+                    <td align="center" style="padding:6px 0 0 0;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);">
+                      <img src="{{vanUrl}}" alt="Velo35 Dağıtım Aracı — 35 VLO 004" style="display:block;width:100%;max-width:560px;height:auto;border:0;" />
                     </td>
                   </tr>
 
                   <!-- Security Footer -->
                   <tr>
-                    <td align="center" style="padding:18px 24px 26px 24px;background-color:#090A0C;">
-                      <img src="{{lockUrl}}" alt="" width="14" height="14" style="display:inline-block;vertical-align:middle;border:0;margin-right:6px;" />
-                      <span style="display:inline-block;vertical-align:middle;font-size:12.5px;color:#8E94A0;">
-                        Teslimat PIN kodunuz güvenlik gereği yalnızca dağıtım anında iletilir.
-                      </span>
+                    <td align="center" style="padding:18px 20px 26px 20px;background-color:#090A0C;background-image:linear-gradient(#090A0C,#090A0C);">
+                      <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center">
+                        <tr>
+                          <td valign="middle" style="padding-right:6px;">
+                            <img src="{{lockUrl}}" alt="" width="14" height="14" style="display:block;width:14px;height:14px;border:0;" />
+                          </td>
+                          <td valign="middle">
+                            <div class="gmail-blend-screen">
+                              <div class="gmail-blend-difference" style="font-size:12px;line-height:1.4;color:#B4B9C4;">Teslimat PIN kodunuz güvenlik gereği yalnızca dağıtım anında iletilir.</div>
+                            </div>
+                          </td>
+                        </tr>
+                      </table>
                     </td>
                   </tr>
                 </table>
@@ -488,7 +641,7 @@ public class EmailService
         return $"""
         Merhaba {name},
 
-        {senderName} tarafından adınıza oluşturulan gönderiniz Velo35 tarafından kabul edildi.
+        {senderName} tarafından adınıza oluşturulan gönderiniz Velo35 tarafından kargoya verildi.
 
         Takip Kodu: {trackingCode}
         Gönderici: {senderName}
