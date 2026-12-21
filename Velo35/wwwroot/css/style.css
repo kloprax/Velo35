@@ -350,75 +350,85 @@ button {
 .section-eyebrow {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 10px;
   font-family: var(--font-mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  letter-spacing: 0.06em;
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.14em;
   text-transform: uppercase;
-  color: #f8fafc;
-  background: linear-gradient(180deg, #161b22 0%, #111827 100%);
-  border: 1px solid #223047;
-  padding: 5px 10px;
-  border-radius: 6px;
+  color: var(--text-muted);
+  background: transparent;
+  border: none;
+  padding: 0;
   margin-bottom: 14px;
   line-height: 1.2;
-  box-shadow: inset 0 1px 0 rgba(248, 250, 252, 0.06), 0 2px 6px rgba(2, 6, 23, 0.22);
-  transition:
-    color 0.25s ease,
-    background-color 0.25s ease,
-    border-color 0.25s ease,
-    box-shadow 0.25s ease,
-    transform 0.25s ease;
+  transition: color 0.25s ease;
 }
 
-.section-eyebrow::before {
-  content: "⚡";
-  font-size: 0.78rem;
-  line-height: 1;
-  color: #38bdf8;
-  text-shadow: 0 0 8px rgba(56, 189, 248, 0.45);
+.section-eyebrow:not(:has(.eyebrow-num))::before {
+  content: "";
+  display: inline-block;
+  width: 14px;
+  height: 1.5px;
+  background: var(--text-main);
+  opacity: 0.45;
   flex-shrink: 0;
-}
-
-.section-eyebrow[data-kicker]::after {
-  content: attr(data-kicker);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.09em;
-  color: rgba(56, 189, 248, 0.72);
-  padding-left: 8px;
-  margin-left: 2px;
-  border-left: 1px solid #1e293b;
-  line-height: 1;
-  white-space: nowrap;
+  transition: width 0.3s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.25s ease;
 }
 
 .section-eyebrow .eyebrow-num {
-  color: #38bdf8;
-  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 24px;
+  height: 20px;
+  padding: 0 5px;
+  font-size: 0.68rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-main);
+  background: transparent;
+  border: 1px solid var(--border-mid);
+  border-radius: 3px;
+  line-height: 1;
+  transition:
+    background-color 0.25s ease,
+    color 0.25s ease,
+    border-color 0.25s ease;
 }
 
 .section-eyebrow .eyebrow-sep {
-  color: rgba(148, 163, 184, 0.55);
-  margin: 0 -2px;
+  display: inline-block;
+  width: 16px;
+  height: 1px;
+  background: var(--border-mid);
+  flex-shrink: 0;
+  transition:
+    width 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    background-color 0.25s ease,
+    opacity 0.25s ease;
 }
 
-.section.is-in-view .section-eyebrow,
-[data-theme="dark"] .section.is-in-view .section-eyebrow {
-  color: #f8fafc;
-  background: linear-gradient(180deg, #161b22 0%, #111827 100%);
-  border-color: rgba(56, 189, 248, 0.55);
-  box-shadow:
-    inset 0 1px 0 rgba(56, 189, 248, 0.16),
-    0 0 0 1px rgba(56, 189, 248, 0.18),
-    0 4px 16px rgba(56, 189, 248, 0.14);
+.section.is-in-view .section-eyebrow {
+  color: var(--text-body);
 }
 
-.section.is-in-view .section-eyebrow::before,
-[data-theme="dark"] .section.is-in-view .section-eyebrow::before {
-  color: #38bdf8;
-  text-shadow: 0 0 10px rgba(56, 189, 248, 0.7);
+.section.is-in-view .section-eyebrow:not(:has(.eyebrow-num))::before {
+  width: 20px;
+  opacity: 0.85;
+}
+
+.section.is-in-view .section-eyebrow .eyebrow-num {
+  background: var(--text-main);
+  color: var(--bg-main);
+  border-color: var(--text-main);
+}
+
+.section.is-in-view .section-eyebrow .eyebrow-sep {
+  width: 22px;
+  background: var(--text-main);
+  opacity: 0.32;
 }
 
 .section-title {

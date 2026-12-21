@@ -12,7 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
   <!-- Ortak tasarım sistemi -->
-  <link rel="stylesheet" href="css/style.css?v=20261221u">
+  <link rel="stylesheet" href="css/style.css?v=20261221v">
 
   <!-- Leaflet Harita Kütüphanesi (OpenStreetMap + OpenRouteService Rota Çizimi) -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
@@ -72,7 +72,7 @@
            ================================================================== -->
       <section class="login-wrap" id="login-section" aria-label="Personel ve Yönetici Girişi">
         <article class="login-card">
-          <span class="section-eyebrow" data-kicker="VELO OPS" style="margin-bottom:12px;">Operasyon Erişimi</span>
+          <span class="section-eyebrow" style="margin-bottom:12px;">Operasyon Erişimi</span>
           <h1 style="font-size:1.55rem; letter-spacing:-0.02em; margin-bottom:6px;">Velo35 Panel Girişi</h1>
           <p style="font-size:0.9rem; color:var(--text-body); margin-bottom:24px;">Yönetici, personel veya dağıtıcı hesabınla giriş yap; yetkine göre ilgili panele otomatik yönlendirilirsin.</p>
 
@@ -174,7 +174,7 @@
           <!-- Şube Bankosu — Hızlı Barkod / VL Kodu Kabul ve Teslim Barı -->
           <section class="card counter-scan-bar" id="counter-scan-bar" aria-label="Şube Bankosu Hızlı Barkod ve Kod Kabulü">
             <div class="counter-scan-copy">
-              <span class="section-eyebrow" data-kicker="VELO BRANCH" style="margin-bottom:4px;">Şube Bankosu · Hızlı Barkod / VL Kabul</span>
+              <span class="section-eyebrow" style="margin-bottom:4px;">Şube Bankosu · Hızlı Barkod / VL Kabul</span>
               <p style="font-size:0.84rem; color:var(--text-body); margin:0;">
                 Müşterinin barkodunu okutun veya <strong>VL</strong> kodunu yazıp Enter'a basın; fiziksel kabul, kantar tartımı, etiket yazdırma ve 2/2 şubeden teslim tek ekranda açılır.
               </p>
@@ -300,7 +300,7 @@
           <div class="card route-planner-card hidden" id="route-planner-card">
             <div class="route-planner-head">
               <div>
-                <span class="section-eyebrow" data-kicker="VELO DISPATCH" style="margin-bottom:8px;">OpenRouteService + Velo AI · Otomatik Atama</span>
+                <span class="section-eyebrow" style="margin-bottom:8px;">OpenRouteService + Velo AI · Otomatik Atama</span>
                 <h2 style="font-size:1.18rem; margin-bottom:4px;">Dağıtım &amp; Rota Başlatma Konsolu</h2>
                 <p style="font-size:0.88rem; color:var(--text-body);">
                   Şubede kabul edilmiş (<span class="mono">Alındı</span>) kargoları koridor bazında optimize eder, en uygun filo aracına yükler, boşta olan aktif dağıtıcıya otomatik atar ve alıcılara 4 haneli teslimat PIN e-postasını gönderir.
@@ -559,7 +559,7 @@
         <div class="tab-panel hidden" id="tab-ai-test" role="tabpanel">
           <div class="card admin-ai-banner">
             <div>
-              <span class="section-eyebrow" data-kicker="VELO AI" style="margin-bottom:6px;">Admin Test Modu · Kısıtlamalar Kapalı</span>
+              <span class="section-eyebrow" style="margin-bottom:6px;">Admin Test Modu · Kısıtlamalar Kapalı</span>
               <h2 style="font-size:1.18rem; margin-bottom:4px;">Yapay Zeka Test Paneli</h2>
               <p style="font-size:0.86rem; color:var(--text-body);">
                 Bu alan yalnızca <strong>Admin</strong> yetkisine açıktır ve ayrı bir esnek sistem talimatıyla çalışır. Telefon, soyad, açık adres veya somut içerik doğrulamasına takılmadan hızlı test kargoları (metin, görsel veya ses ile) üretebilir, istersen yalnızca analiz önizlemesi alabilirsin.
@@ -770,7 +770,7 @@
     <div class="modal-dialog card">
       <div class="modal-header">
         <div>
-          <span class="section-eyebrow" id="shipment-modal-eyebrow" data-kicker="VELO OPS" style="margin-bottom:4px;">Onay İncelemesi</span>
+          <span class="section-eyebrow" id="shipment-modal-eyebrow" style="margin-bottom:4px;">Onay İncelemesi</span>
           <h2 id="shipment-modal-title" style="font-size:1.22rem;">Gönderiyi İncele &amp; Onayla</h2>
         </div>
         <button type="button" class="icon-btn" id="shipment-modal-close" aria-label="Pencereyi kapat">×</button>
@@ -944,7 +944,7 @@
     <div class="modal-dialog card" style="max-width:520px;">
       <div class="modal-header">
         <div>
-          <span class="section-eyebrow" data-kicker="VELO BRANCH" style="margin-bottom:4px;">Şube Kabul Kantar Ölçümü</span>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Şube Kabul Kantar Ölçümü</span>
           <h2 id="weigh-in-modal-title" style="font-size:1.18rem;">Tartım &amp; Ücret Güncelle</h2>
         </div>
         <button type="button" class="icon-btn" id="weigh-in-modal-close" aria-label="Pencereyi kapat">×</button>
@@ -997,7 +997,7 @@
     <div class="modal-dialog card" style="max-width:680px;">
       <div class="modal-header">
         <div>
-          <span class="section-eyebrow" id="ci-eyebrow" data-kicker="VELO BRANCH" style="margin-bottom:4px;">Şube Banko İşlemi</span>
+          <span class="section-eyebrow" id="ci-eyebrow" style="margin-bottom:4px;">Şube Banko İşlemi</span>
           <div style="display:flex; flex-wrap:wrap; align-items:center; gap:8px;">
             <h2 id="ci-title" class="mono" style="font-size:1.28rem;">VL-00000</h2>
             <span class="badge" id="ci-status-badge">—</span>
@@ -1103,7 +1103,7 @@
     <div class="modal-dialog card" style="max-width:620px;">
       <div class="modal-header">
         <div>
-          <span class="section-eyebrow" data-kicker="VELO DISPATCH" style="margin-bottom:4px;">Sefer &amp; Araç Ataması</span>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Sefer &amp; Araç Ataması</span>
           <h2 id="qd-modal-title" style="font-size:1.18rem;">Dağıtıma Çıkar</h2>
         </div>
         <button type="button" class="icon-btn" id="qd-close-btn" aria-label="Pencereyi kapat">×</button>
@@ -1165,7 +1165,7 @@
     <div class="modal-dialog card" style="max-width:460px;">
       <div class="modal-header">
         <div>
-          <span class="section-eyebrow" data-kicker="VELO SCAN" style="margin-bottom:4px;">Kamera QR &amp; Barkod Okuyucu</span>
+          <span class="section-eyebrow" style="margin-bottom:4px;">Kamera QR &amp; Barkod Okuyucu</span>
           <h2 id="camera-scan-title" style="font-size:1.12rem;">Karekod veya Barkodu Çerçeveye Tutun</h2>
         </div>
         <button type="button" class="icon-btn" id="camera-scan-close" aria-label="Kamerayı kapat">×</button>
