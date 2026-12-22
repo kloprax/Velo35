@@ -915,7 +915,7 @@ public class RoutesController : ControllerBase
                 {
                     // Hava kargo gönderileri müşteriye dağıtım değil ADB Havalimanı Kargo Terminaline aktarmadır; PIN üretilmez/e-posta atılmaz
                     shipment.DeliveryPin = "----";
-                    ShipmentsController.ClearPinLockout(shipment.Id);
+                    ShipmentsController.ClearPinLockout(shipment);
 
                     shipment.DeliveryRouteId = route.Id;
                     shipment.Status = ShipmentStatus.InTransit;
@@ -936,7 +936,7 @@ public class RoutesController : ControllerBase
                     // Seçenek B: Teslimat PIN kodu güvenlik gereği kargo dağıtıma çıktığı anda üretilir (tekrar dağıtıma çıkıyorsa yenilenir)
                     var wasPreviouslyDispatched = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
                     shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
-                    ShipmentsController.ClearPinLockout(shipment.Id);
+                    ShipmentsController.ClearPinLockout(shipment);
 
                     shipment.DeliveryRouteId = route.Id;
                     shipment.Status = ShipmentStatus.OutForDelivery;

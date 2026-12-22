@@ -12,6 +12,8 @@ public class ShipmentOrder
     public string? RecipientPhone { get; set; }
     public string? RecipientEmail { get; set; }
     public DateTime? PinEmailSentAt { get; set; }
+    public int FailedPinAttempts { get; set; }
+    public DateTime? PinLockedUntilUtc { get; set; }
     public string StreetAddress { get; set; } = string.Empty;
 
     public string ContentDescription { get; set; } = string.Empty;

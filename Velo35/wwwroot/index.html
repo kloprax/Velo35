@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261222a">
+    <link rel="stylesheet" href="css/style.css?v=20261222b">
 </head>
 <body>
 
@@ -141,8 +141,8 @@
                     <div class="hero-content">
                         <!-- Görsele göre değişen başlıklar -->
                         <div class="hero-titles" aria-live="polite">
-                            <h1 class="hero-title-item is-active" data-title="0">Gönderini sesle anlat, Velo&nbsp;AI kaydını açsın.</h1>
-                            <p class="hero-title-item" data-title="1">Fotoğrafını çek, Velo&nbsp;AI etikete dönüştürsün.</p>
+                            <h1 class="hero-title-item is-active" data-title="0">Gönderinizi sesle anlatın, Velo&nbsp;AI kaydınızı açsın.</h1>
+                            <p class="hero-title-item" data-title="1">Fotoğrafını çekin, Velo&nbsp;AI etikete dönüştürsün.</p>
                             <p class="hero-title-item" data-title="2">İzmir'den tüm Türkiye'ye hava kargo hızı.</p>
                             <p class="hero-title-item" data-title="3">30 ilçenin tamamına planlı, güvenli teslimat.</p>
                         </div>
@@ -269,7 +269,7 @@
                 <div class="section-header section-header-split">
                     <div>
                         <span class="section-eyebrow"><span class="eyebrow-num">01</span><span class="eyebrow-sep" aria-hidden="true"></span><span>Gönderi Oluştur</span></span>
-                        <h2 class="section-title">Tek cümleyle yaz, söyle ya da fotoğraf bırak.</h2>
+                        <h2 class="section-title">Tek cümleyle yazın, söyleyin ya da fotoğraf bırakın.</h2>
                         <p class="section-desc">Doğal Türkçe yazarak, sesli kaydederek veya paket fotoğrafı yükleyerek Velo AI Asistan ile kargo etiketini saniyeler içinde hazırla.</p>
                     </div>
                     <a href="#quote" class="price-shortcut-pill">
@@ -285,11 +285,11 @@
                         <div id="composer-panel-ai">
                             <form id="ai-shipment-form" novalidate>
                                 <div class="form-group">
-                                    <label for="ai-prompt-input" class="form-label">Gönderi Talimatın</label>
+                                    <label for="ai-prompt-input" class="form-label">Gönderi Talimatınız</label>
                                     <div class="ai-composer-box" id="ai-composer-box">
                                         <textarea id="ai-prompt-input"
                                                   class="ai-textarea"
-                                                  placeholder="Gönderini yaz, sesle kaydet ya da paket/adres fotoğrafı bırak... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52, alıcı mail: ahmet@gmail.com, acil 1 adet laptop göndereceğim.)"></textarea>
+                                                  placeholder="Gönderinizi yazın, sesle kaydedin ya da paket/adres fotoğrafı bırakın... (Örn: Ben Mert Aydın 0532 486 71 29, Karşıyaka Bostanlı Cemal Gürsel Cd. no 42'deki Ahmet Yılmaz'a 0544 619 38 52, alıcı mail: ahmet@gmail.com, acil 1 adet laptop göndereceğim.)"></textarea>
 
                                         <!-- Aktif ses kaydı çubuğu -->
                                         <div class="ai-status-bar ai-recording-bar hidden" id="ai-recording-bar" role="status" aria-live="polite">
@@ -399,8 +399,8 @@
                                                 </span>
                                                 <div class="ai-missing-copy">
                                                     <span class="ai-missing-eyebrow mono" id="ai-missing-eyebrow">Velo AI Asistan</span>
-                                                    <p class="ai-missing-title" id="ai-missing-title">Gönderini tamamlamadan önce birkaç küçük detay</p>
-                                                    <p class="ai-missing-desc" id="ai-missing-desc">Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.</p>
+                                                    <p class="ai-missing-title" id="ai-missing-title">Gönderinizi tamamlamadan önce birkaç küçük detay</p>
+                                                    <p class="ai-missing-desc" id="ai-missing-desc">Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsiniz.</p>
                                                 </div>
                                                 <button type="button" class="ai-missing-close" id="ai-missing-close-btn" aria-label="Uyarıyı kapat">×</button>
                                             </div>
@@ -409,12 +409,20 @@
                                             <div class="ai-fallback-row hidden" id="ai-fallback-manual-row">
                                                 <span class="ai-fallback-hint" id="ai-fallback-hint">Gönderi oluşturmakta sorun mu yaşıyorsun?</span>
                                                 <div class="ai-fallback-actions">
-                                                    <button type="button" class="btn btn-ghost btn-sm hidden" id="ai-retry-btn">Tekrar dene</button>
+                                                    <button type="button" class="btn btn-ghost btn-sm hidden" id="ai-retry-btn">Tekrar deneyin</button>
                                                     <button type="button" class="btn btn-secondary btn-sm" id="ai-switch-manual-btn">Manuel formu dene →</button>
                                                 </div>
                                             </div>
                                         </div>
                                     </div>
+                                </div>
+
+                                <div class="kvkk-consent-row">
+                                    <label class="kvkk-consent-label" for="ai-kvkk-consent">
+                                        <input type="checkbox" id="ai-kvkk-consent">
+                                        <span><button type="button" class="link-inline-btn" data-open-kvkk>KVKK Aydınlatma Metni</button>'ni ve gönderi işleme için yurtdışı teknik alt işleyici aktarımını okudum, onaylıyorum.</span>
+                                    </label>
+                                    <span class="field-error" id="err-ai-kvkk"></span>
                                 </div>
 
                                 <div class="ai-actions">
@@ -539,7 +547,7 @@
                                 İzmir içi 30 ilçe teslimatları doğrudan koridor rotasına, şehir dışı gönderiler ise Adnan Menderes Havalimanı kargo terminali aktarmasına yönlendirilir.
                             </p>
                             <p class="ai-manual-subtle">
-                                Dilersen bilgileri tek tek girebileceğin <button type="button" class="link-inline-btn" id="open-manual-subtle-btn">manuel formu kullanabilirsin</button>.
+                                Dilerseniz bilgileri tek tek girebileceğiniz <button type="button" class="link-inline-btn" id="open-manual-subtle-btn">manuel formu kullanabilirsiniz</button>.
                             </p>
                         </div>
 
@@ -770,6 +778,14 @@
                                     <span class="field-error" id="err-man-customerNote"></span>
                                 </div>
 
+                                <div class="kvkk-consent-row">
+                                    <label class="kvkk-consent-label" for="man-kvkk-consent">
+                                        <input type="checkbox" id="man-kvkk-consent">
+                                        <span><button type="button" class="link-inline-btn" data-open-kvkk>KVKK Aydınlatma Metni</button>'ni ve gönderi işleme için yurtdışı teknik alt işleyici aktarımını okudum, onaylıyorum.</span>
+                                    </label>
+                                    <span class="field-error" id="err-man-kvkk"></span>
+                                </div>
+
                                 <div class="manual-submit-bar">
                                     <div class="manual-fee-pill">
                                         <span class="manual-fee-label">Tahmini Tutar</span>
@@ -959,7 +975,7 @@
             <div class="container">
                 <div class="section-header">
                     <span class="section-eyebrow"><span class="eyebrow-num">02</span><span class="eyebrow-sep" aria-hidden="true"></span><span>Hızlı Fiyat Teklifi</span></span>
-                    <h2 class="section-title">Gönderi açmadan önce ücretini saniyeler içinde öğren.</h2>
+                    <h2 class="section-title">Gönderi açmadan önce ücretinizi saniyeler içinde öğrenin.</h2>
                     <p class="section-desc">İzmir'in 30 ilçesi veya şehir dışı hava kargo aktarması için ağırlık, desi ve özel taşıma seçeneklerini belirle; şeffaf fiyat dökümünü ve tahmini teslimat bilgisini anında gör.</p>
                 </div>
 
@@ -1147,7 +1163,7 @@
                 <div class="section-header">
                     <span class="section-eyebrow"><span class="eyebrow-num">03</span><span class="eyebrow-sep" aria-hidden="true"></span><span>İzmir Koridor Ağı</span></span>
                     <h2 class="section-title">30 ilçe ve hava kargo terminali tek dağıtım ağında.</h2>
-                    <p class="section-desc">Merkez şubemizden 5 ana lojistik koridora ayrılan tüm İzmir ilçelerini (30 ilçe + Adnan Menderes Havalimanı Kargo Terminali = 31 nokta) koridor bazında inceleyebilir, şubeye mesafe bilgilerini görebilirsin.</p>
+                    <p class="section-desc">Merkez şubemizden 5 ana lojistik koridora ayrılan tüm İzmir ilçelerini (30 ilçe + Adnan Menderes Havalimanı Kargo Terminali = 31 nokta) koridor bazında inceleyebilir, şubeye mesafe bilgilerini görebilirsiniz.</p>
                 </div>
 
                 <div class="corridor-toolbar">
@@ -1216,7 +1232,7 @@
                         <div class="feature-card-content">
                             <span class="feature-num">03</span>
                             <h3 class="feature-title">Göndermeden Önce Net Fiyat</h3>
-                            <p class="feature-desc">Paketinin ağırlık ve ölçüsüne göre ödeyeceğin tutarı daha göndermeden şeffafça gör; yola çıktığı andan teslimata kadar her adımı canlı takip et.</p>
+                            <p class="feature-desc">Paketinizin ağırlık ve ölçüsüne göre ödeyeceğiniz tutarı daha göndermeden şeffafça görün; yola çıktığı andan teslimata kadar her adımı canlı takip edin.</p>
                             <p class="feature-footnote">* Fiyatlar beyan edilen ağırlık ve ölçüye göre hesaplanır; kabul tartımında farklılık tespit edilirse güncellenir.</p>
                         </div>
                     </article>
@@ -1280,6 +1296,14 @@
                                 </div>
                             </div>
 
+                            <div class="kvkk-consent-row">
+                                <label class="kvkk-consent-label" for="contact-kvkk-consent">
+                                    <input type="checkbox" id="contact-kvkk-consent">
+                                    <span><button type="button" class="link-inline-btn" data-open-kvkk>KVKK Aydınlatma Metni</button>'ni ve talep değerlendirmesi için yurtdışı teknik alt işleyici aktarımını okudum, onaylıyorum.</span>
+                                </label>
+                                <span class="field-error" id="err-contact-kvkk"></span>
+                            </div>
+
                             <button type="submit" class="btn btn-primary" id="contact-submit-btn" style="width:100%;">
                                 Talebi gönder
                             </button>
@@ -1305,7 +1329,7 @@
                         </button>
                         <div class="faq-body">
                             <div class="faq-body-inner">
-                                Hiçbir üyelik gerekmeden "Gönderi oluştur" bölümündeki metin alanına alıcı, adres ve paket bilgisini günlük bir cümleyle yazabilir, mikrofon düğmesine basıp sesli söyleyebilir ya da fotoğraf bırakabilirsin. İstersen manuel gönderi formunu da kullanabilirsin.
+                                Hiçbir üyelik gerekmeden "Gönderi oluştur" bölümündeki metin alanına alıcı, adres ve paket bilgisini günlük bir cümleyle yazabilir, mikrofon düğmesine basıp sesli söyleyebilir ya da fotoğraf bırakabilirsiniz. İsterseniz manuel gönderi formunu da kullanabilirsiniz.
                             </div>
                         </div>
                     </div>
@@ -1317,7 +1341,7 @@
                         </button>
                         <div class="faq-body">
                             <div class="faq-body-inner">
-                                Evet. Talimatında İstanbul, Ankara, Antalya gibi şehir dışı bir varış noktası belirttiğinde Velo AI bunu otomatik algılar ve gönderini Adnan Menderes Havalimanı Kargo Terminali üzerinden hava kargo aktarmasına yönlendirir.
+                                Evet. Talimatınızda İstanbul, Ankara, Antalya gibi şehir dışı bir varış noktası belirttiğinizde Velo AI bunu otomatik algılar ve gönderinizi Adnan Menderes Havalimanı Kargo Terminali üzerinden hava kargo aktarmasına yönlendirir.
                             </div>
                         </div>
                     </div>
@@ -1378,6 +1402,7 @@
                         <li><a href="#features">Neden Velo35?</a></li>
                         <li><a href="#faq">Sıkça Sorulan Sorular</a></li>
                         <li><a href="panel.html">Panel Girişi</a></li>
+                        <li><button type="button" class="link-inline-btn footer-kvkk-btn" data-open-kvkk>KVKK &amp; Veri Politikası</button></li>
                     </ul>
                 </div>
 
@@ -1386,7 +1411,7 @@
                     <address class="footer-address">
                         <span>Cumhuriyet Bulvarı, Konak Meydanı No: 35</span>
                         <span>Konak / İzmir, Türkiye</span>
-                        <span class="mono">operasyon@velo35.com.tr</span>
+                        <span class="mono">velo35lojistik@outlook.com</span>
                     </address>
                 </div>
             </div>
@@ -1397,6 +1422,47 @@
             </div>
         </div>
     </footer>
+
+    <!-- KVKK Aydınlatma Metni & Yurtdışı Aktarım Bilgilendirme Modalı -->
+    <div class="kvkk-modal-backdrop hidden" id="kvkk-modal" role="dialog" aria-modal="true" aria-labelledby="kvkk-modal-title">
+        <div class="kvkk-modal-card">
+            <div class="kvkk-modal-head">
+                <div>
+                    <p class="meta-box-label" style="margin-bottom:4px;">6698 Sayılı Kanun · Veri Politikası</p>
+                    <h2 id="kvkk-modal-title" style="font-size:1.18rem; margin:0;">KVKK Aydınlatma Metni ve Yurtdışı Veri Aktarımı</h2>
+                </div>
+                <button type="button" class="btn btn-secondary btn-sm" id="kvkk-modal-close" aria-label="Kapat">Kapat</button>
+            </div>
+            <div class="kvkk-modal-body">
+                <section class="kvkk-modal-section">
+                    <h3>1. Veri Sorumlusu ve Public Beta Bilgilendirmesi</h3>
+                    <p>Bu platform <strong>Velo35 Lojistik</strong> (Konak / İzmir, <span class="mono">velo35lojistik@outlook.com</span>) tarafından <strong>Public Beta</strong> kapsamında sunulmaktadır. Test ortamında zorunlu olmadıkça gerçek hassas kişisel veri paylaşılmaması önerilir.</p>
+                </section>
+                <section class="kvkk-modal-section">
+                    <h3>2. İşlenen Veriler ve İşleme Amaçları</h3>
+                    <p>Gönderici ve alıcı ad-soyad, telefon numarası, alıcı e-posta adresi, adres bilgileri, paket içeriği ve iletişim mesajları; yalnızca gönderi kaydı oluşturma, fiyatlandırma, rota planlama, teslimat PIN / takip OTP doğrulaması ve 6136 / 2521 sayılı mevzuat kontrolleri amacıyla işlenir.</p>
+                </section>
+                <section class="kvkk-modal-section">
+                    <h3>3. Yurtdışı Veri Aktarımı ve Teknik Alt İşleyiciler</h3>
+                    <p>Hizmetin teknik olarak sunulabilmesi için gönderi ve iletişim verileri yalnızca gerekli kapsamda aşağıdaki yurtdışı bulut/API sağlayıcılarından geçebilir:</p>
+                    <ul class="kvkk-subprocessors-list">
+                        <li><strong>Google Gemini API:</strong> Doğal dil, görsel/sesli gönderi çözümleme ve iletişim talebi sınıflandırma.</li>
+                        <li><strong>Brevo REST API:</strong> Takip bildirimi, teslimat PIN ve OTP doğrulama e-postalarının gönderimi.</li>
+                        <li><strong>OpenRouteService:</strong> Adres coğrafi kodlama ve rota optimizasyonu.</li>
+                        <li><strong>Microsoft Azure App Service:</strong> Uygulama barındırma ve veritabanı çalıştırma altyapısı.</li>
+                    </ul>
+                </section>
+                <section class="kvkk-modal-section">
+                    <h3>4. Saklama Süresi ve Otomatik Silme Politikası</h3>
+                    <p>Onaylanmayan veya reddedilen ön kayıt talepleri <strong>48 saat</strong> içinde sistemden otomatik olarak silinir. Tamamlanan gönderi ve iletişim kayıtları yalnızca operasyonel/yasal saklama süresi boyunca muhafaza edilir; veri sahibi talebi üzerine silinir veya anonimleştirilir. Herkese açık takip ekranında isimler maskelenir, araç plakası yalnızca standart dağıtım aşamasında görünür.</p>
+                </section>
+                <section class="kvkk-modal-section">
+                    <h3>5. KVKK Madde 11 Kapsamındaki Haklarınız</h3>
+                    <p>Kişisel verilerinizin işlenip işlenmediğini öğrenme, düzeltilmesini veya silinmesini talep etme ve yurtdışı aktarımına ilişkin bilgi alma başvurularınızı <span class="mono">velo35lojistik@outlook.com</span> adresine iletebilirsiniz.</p>
+                </section>
+            </div>
+        </div>
+    </div>
 
     <!-- Dikey bölüm göstergesi (Masaüstü) -->
     <nav class="section-rail" id="section-rail" aria-label="Bölüm geçişleri">
@@ -1436,6 +1502,6 @@
     <!-- Gerçek QR (ECC-H) & Code 128 barkod üreteci + Sayfa JS -->
     <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
     <script src="js/barcode.js?v=20261221q" defer></script>
-    <script src="js/app.js?v=20261222f" defer></script>
+    <script src="js/app.js?v=20261222g" defer></script>
 </body>
 </html>

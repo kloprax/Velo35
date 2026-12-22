@@ -1226,10 +1226,10 @@ function initAiShipment() {
     const {
       eyebrow = isError ? "Bağlantı / Analiz Uyarısı" : "Velo AI Asistan",
       desc = isError
-        ? "Girdiğin metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya aşağıdaki manuel gönderi formuyla devam edebilirsin."
+        ? "Girdiğiniz metin ve ekli dosyalar korundu. Birkaç saniye sonra tekrar deneyebilir veya aşağıdaki manuel gönderi formuyla devam edebilirsiniz."
         : "",
       showManualFallback = isError,
-      fallbackHint = "Gönderi oluşturmakta sorun mu yaşıyorsun?",
+      fallbackHint = "Gönderi oluşturmakta sorun mu yaşıyorsunuz?",
       manualBtnText = "Manuel formu dene →",
       showRetry = false
     } = options;
@@ -1259,16 +1259,16 @@ function initAiShipment() {
     if (!missingCard || !missingChips) return;
 
     missingCard.classList.remove("is-error");
-    if (fallbackHintEl) fallbackHintEl.textContent = "Gönderi oluşturmakta sorun mu yaşıyorsun?";
+    if (fallbackHintEl) fallbackHintEl.textContent = "Gönderi oluşturmakta sorun mu yaşıyorsunuz?";
     if (aiSwitchManualBtnRef) aiSwitchManualBtnRef.textContent = "Manuel formu dene →";
     aiRetryBtn?.classList.add("hidden");
     fallbackManualRow?.classList.toggle("hidden", !showManualFallback);
     if (missingEyebrow) missingEyebrow.textContent = "Velo AI Asistan";
     if (missingTitle) {
-      missingTitle.textContent = payload?.message || "Gönderini hazırlayabilmem için birkaç bilgiyi daha paylaşır mısın?";
+      missingTitle.textContent = payload?.message || "Gönderinizi hazırlayabilmemiz için birkaç bilgiyi daha paylaşabilir misiniz?";
     }
     if (missingDesc) {
-      missingDesc.textContent = "Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsin.";
+      missingDesc.textContent = "Eksik alanları sağdaki etikette işaretledik. Aşağıdaki başlıklardan veya etikette yanıp sönen alanlardan birine tıklayarak hemen ekleyebilirsiniz.";
       missingDesc.classList.remove("hidden");
     }
 
@@ -1418,7 +1418,7 @@ function initAiShipment() {
     let added = 0;
     for (const file of files) {
       if (selectedImages.length >= MAX_AI_IMAGES) {
-        showToast(`En fazla ${MAX_AI_IMAGES} görsel ekleyebilirsin.`, "error");
+        showToast(`En fazla ${MAX_AI_IMAGES} görsel ekleyebilirsiniz.`, "error");
         break;
       }
       if (!isSupportedImageFile(file)) {
@@ -1558,7 +1558,7 @@ function initAiShipment() {
         return;
       }
       if (imgs.length === 0 && !audio && files.length > 0) {
-        showToast("Görsel, ses veya toplu gönderi (.xlsx/.csv/.docx) dosyası bırakabilirsin.", "error");
+        showToast("Görsel, ses veya toplu gönderi (.xlsx/.csv/.docx) dosyası bırakabilirsiniz.", "error");
       }
     });
   }
@@ -1659,7 +1659,7 @@ function initAiShipment() {
 
       if (waitTextEl) {
         if (elapsedSec >= 45) {
-          waitTextEl.textContent = "Yanıt hâlâ bekleniyor — dilersen beklemeden manuel forma geçebilirsin.";
+          waitTextEl.textContent = "Yanıt hâlâ bekleniyor — dilerseniz beklemeden manuel forma geçebilirsiniz.";
         } else if (elapsedSec >= 22) {
           waitTextEl.textContent = "Velo AI yüksek yoğunlukta, üst analiz hattına aktarılıyor...";
         } else {
@@ -1713,12 +1713,14 @@ function initAiShipment() {
       return;
     }
 
+    if (!validateKvkkConsent("ai-kvkk-consent", "err-ai-kvkk")) return;
+
     const text = textarea.value.trim();
     const hasMedia = selectedImages.length > 0 || selectedAudio !== null;
 
     if (!hasMedia && text.length === 0) {
       showMissingCard({
-        message: "Gönderini hazırlayabilmem için gönderici ve alıcının ad-soyad ile telefon numaralarını, teslimat PIN kodunun gönderileceği alıcı e-postasını, varış ilçesini, açık adresi ve paketin içindeki ürünü paylaşır mısın?",
+        message: "Gönderinizi hazırlayabilmemiz için gönderici ve alıcının ad-soyad ile telefon numaralarını, teslimat PIN kodunun gönderileceği alıcı e-postasını, varış ilçesini, açık adresi ve paketin içindeki ürünü paylaşır mısınız?",
         missingFields: [
           { key: "senderName", label: "Gönderici ad soyad", hint: "Örn: Mert Aydın", snippet: "gönderici: " },
           { key: "senderPhone", label: "Gönderici telefonu", hint: "Örn: 0532 486 71 29", snippet: "gönderici tel: " },
@@ -1859,17 +1861,17 @@ function initAiShipment() {
           true,
           {
             eyebrow: "Velo AI · Yoğunluk Bildirimi",
-            desc: "İstersen biraz sonra tekrar deneyebilir ya da yazdığın bilgileri kaybetmeden manuel forma aktarabilirsin.",
+            desc: "İsterseniz biraz sonra tekrar deneyebilir ya da yazdığınız bilgileri kaybetmeden manuel forma aktarabilirsiniz.",
             showManualFallback: true,
-            fallbackHint: "Bilgilerin kaybolmaz — tek tıkla manuel forma aktarılır.",
+            fallbackHint: "Bilgileriniz kaybolmaz — tek tıkla manuel forma aktarılır.",
             manualBtnText: "Bilgileri manuel forma aktar →",
             showRetry: true
           }
         );
       } else {
-        showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar dene.", true, {
+        showInlineNotice(err.message || "Gönderi şu an analiz edilemedi, lütfen tekrar deneyin.", true, {
           showManualFallback: true,
-          fallbackHint: "Dilersen yazdığın bilgileri kaybetmeden manuel forma aktarabilirsin.",
+          fallbackHint: "Dilerseniz yazdığınız bilgileri kaybetmeden manuel forma aktarabilirsiniz.",
           manualBtnText: "Bilgileri manuel forma aktar →",
           showRetry: true
         });
@@ -1952,14 +1954,14 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 
       if (data && data.text) {
         onTranscript(data.text);
-        showToast("Ses kaydı metne çevrildi. Kontrol edip gönderi oluşturabilirsin.", "success");
+        showToast("Ses kaydı metne çevrildi. Kontrol edip gönderi oluşturabilirsiniz.", "success");
       } else {
         onFallbackAttach(file);
-        showToast("Metin boş döndü; ses kaydı gönderiye eklendi, doğrudan analiz edebilirsin.");
+        showToast("Metin boş döndü; ses kaydı gönderiye eklendi, doğrudan analiz edebilirsiniz.");
       }
     } catch (err) {
       onFallbackAttach(file);
-      showToast(`${err.message} Ses kaydı eklendi, 'Gönderi oluştur' ile doğrudan gönderebilirsin.`, "error");
+      showToast(`${err.message} Ses kaydı eklendi, 'Gönderi oluştur' ile doğrudan gönderebilirsiniz.`, "error");
     } finally {
       if (transcribingTextEl) transcribingTextEl.textContent = defaultStatusText;
       transcribingBar?.classList.add("hidden");
@@ -1974,7 +1976,7 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
       return;
     }
     if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== "function" || typeof MediaRecorder === "undefined") {
-      showToast("Tarayıcın canlı ses kaydını desteklemiyor. Gönderini yazarak veya görsel ekleyerek oluşturabilirsin.", "error");
+      showToast("Tarayıcınız canlı ses kaydını desteklemiyor. Gönderinizi yazarak veya görsel ekleyerek oluşturabilirsiniz.", "error");
       return;
     }
 
@@ -1985,7 +1987,7 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
       if (name === "NotAllowedError" || name === "PermissionDeniedError") {
         showToast("Mikrofon izni reddedildi. Tarayıcı adres çubuğundan mikrofon izni verin.", "error");
       } else if (name === "NotFoundError" || name === "DevicesNotFoundError") {
-        showToast("Bağlı mikrofon bulunamadı. Gönderini yazarak veya görsel ekleyerek oluşturabilirsin.", "error");
+        showToast("Bağlı mikrofon bulunamadı. Gönderinizi yazarak veya görsel ekleyerek oluşturabilirsiniz.", "error");
       } else if (name === "NotReadableError" || name === "TrackStartError") {
         showToast("Mikrofon başka bir uygulama tarafından kullanılıyor.", "error");
       } else {
@@ -3259,7 +3261,7 @@ function initQuickQuote() {
       aiTextarea.setSelectionRange(starterSentence.length, starterSentence.length);
     }
     document.getElementById("how-it-works")?.scrollIntoView({ behavior: "smooth", block: "start" });
-    showToast("Teklif bilgileri Velo AI kutusuna eklendi; gönderici, alıcı, adres ve ürünü devamına yazabilirsin.", "success");
+    showToast("Teklif bilgileri Velo AI kutusuna eklendi; gönderici, alıcı, adres ve ürünü devamına yazabilirsiniz.", "success");
   });
 
   // Teklif bilgilerini Klasik Forma aktar
@@ -3779,6 +3781,7 @@ function initComposerModeAndManualForm() {
     manualEntryMode = nextMode === "bulk" ? "bulk" : "single";
     const isBulk = manualEntryMode === "bulk";
     clearManualFieldErrors();
+    if (!validateKvkkConsent("man-kvkk-consent", "err-man-kvkk")) return;
     entryModeSwitch?.setAttribute("data-active-index", isBulk ? "1" : "0");
     modeSingleBtn?.classList.toggle("is-active", !isBulk);
     modeBulkBtn?.classList.toggle("is-active", isBulk);
@@ -3851,6 +3854,7 @@ function initComposerModeAndManualForm() {
 
   function validateAndBuildManualQueueItem() {
     clearManualFieldErrors();
+    if (!validateKvkkConsent("man-kvkk-consent", "err-man-kvkk")) return;
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
     const measureCheck = validateManualMeasureInline(true);
@@ -4123,6 +4127,7 @@ function initComposerModeAndManualForm() {
       return;
     }
     clearManualFieldErrors();
+    if (!validateKvkkConsent("man-kvkk-consent", "err-man-kvkk")) return;
 
     const measureCheck = validateManualMeasureInline(true);
     if (measureCheck.summary) {
@@ -4522,6 +4527,8 @@ function initContactForm() {
       msgInput.classList.add("is-invalid");
       isValid = false;
     }
+
+    if (!validateKvkkConsent("contact-kvkk-consent", "err-contact-kvkk")) isValid = false;
 
     if (!isValid) return;
 
@@ -5409,8 +5416,63 @@ function initBulkAiFileUpload() {
 /* --------------------------------------------------------------------------
    11. SAYFA BAŞLATICI
    -------------------------------------------------------------------------- */
+function validateKvkkConsent(checkboxId, errorId) {
+  const chk = document.getElementById(checkboxId);
+  const errEl = document.getElementById(errorId);
+  if (!chk) return true;
+  if (chk.checked) {
+    if (errEl) errEl.textContent = "";
+    return true;
+  }
+  const msg = "Devam etmek için KVKK Aydınlatma Metni ve yurtdışı aktarım onayını işaretleyin.";
+  if (errEl) errEl.textContent = msg;
+  showToast(msg, "error");
+  chk.focus();
+  return false;
+}
+
+function initKvkkModal() {
+  const modal = document.getElementById("kvkk-modal");
+  const closeBtn = document.getElementById("kvkk-modal-close");
+  if (!modal) return;
+
+  const open = () => {
+    modal.classList.remove("hidden");
+    document.body.style.overflow = "hidden";
+    closeBtn?.focus();
+  };
+  const close = () => {
+    modal.classList.add("hidden");
+    document.body.style.overflow = "";
+  };
+
+  document.querySelectorAll("[data-open-kvkk]").forEach((btn) => {
+    btn.addEventListener("click", open);
+  });
+  closeBtn?.addEventListener("click", close);
+  modal.addEventListener("click", (e) => {
+    if (e.target === modal) close();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !modal.classList.contains("hidden")) close();
+  });
+
+  [
+    ["ai-kvkk-consent", "err-ai-kvkk"],
+    ["man-kvkk-consent", "err-man-kvkk"],
+    ["contact-kvkk-consent", "err-contact-kvkk"]
+  ].forEach(([chkId, errId]) => {
+    const chk = document.getElementById(chkId);
+    const errEl = document.getElementById(errId);
+    chk?.addEventListener("change", () => {
+      if (chk.checked && errEl) errEl.textContent = "";
+    });
+  });
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   initTheme();
+  initKvkkModal();
   initNavbar();
   initHeroSlider();
   initTracking();

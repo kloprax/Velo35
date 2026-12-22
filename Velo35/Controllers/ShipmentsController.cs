@@ -36,19 +36,62 @@ public class ShipmentsController : ControllerBase
     private const int MaxBulkAiShipments = 50;
     private const int MaxBulkTextChars = 150_000;
 
-    // 4-digit delivery PIN brute-force protection
+    // 4-digit delivery PIN brute-force protection (persisted in SQLite via ShipmentOrder)
     private const int MaxFailedPinAttempts = 5;
     private const int PinLockoutMinutes = 15;
-    private static readonly ConcurrentDictionary<int, (int Failures, DateTime LockedUntilUtc)> PinFailureTracker = new();
 
     // 6-digit tracking OTP protection for high-security shipments (firearms / jewelry / valuables)
     private const int TrackingOtpValidMinutes = 10;
     private const int TrackingOtpCooldownSeconds = 45;
     private const int TrackingOtpMaxFailedAttempts = 5;
     private const int TrackingOtpLockoutMinutes = 15;
-    private static readonly ConcurrentDictionary<string, (string Code, DateTime ExpiresAtUtc, DateTime LastSentAtUtc, int FailedAttempts, DateTime LockedUntilUtc)> TrackingOtpStore = new();
+    internal static readonly ConcurrentDictionary<string, (string Code, DateTime ExpiresAtUtc, DateTime LastSentAtUtc, int FailedAttempts, DateTime LockedUntilUtc)> TrackingOtpStore = new();
 
-    public static void ClearPinLockout(int shipmentId) => PinFailureTracker.TryRemove(shipmentId, out _);
+    public static void ClearPinLockout(ShipmentOrder shipment)
+    {
+        shipment.FailedPinAttempts = 0;
+        shipment.PinLockedUntilUtc = null;
+    }
+
+    private async Task<IActionResult?> VerifyDeliveryPinAsync(ShipmentOrder shipment, string suppliedPin, CancellationToken ct)
+    {
+        var now = DateTime.UtcNow;
+        if (shipment.PinLockedUntilUtc.HasValue && shipment.PinLockedUntilUtc.Value > now)
+        {
+            var remainingMinutes = Math.Max(1, (int)Math.Ceiling((shipment.PinLockedUntilUtc.Value - now).TotalMinutes));
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                message = $"Bu kargo için çok fazla hatalı PIN denemesi yapıldı. Güvenlik nedeniyle {remainingMinutes} dakika sonra tekrar deneyin."
+            });
+        }
+
+        if (suppliedPin != shipment.DeliveryPin)
+        {
+            var lockExpired = shipment.PinLockedUntilUtc.HasValue &&
+                              shipment.PinLockedUntilUtc.Value <= now &&
+                              shipment.FailedPinAttempts >= MaxFailedPinAttempts;
+
+            shipment.FailedPinAttempts = lockExpired ? 1 : shipment.FailedPinAttempts + 1;
+            shipment.PinLockedUntilUtc = shipment.FailedPinAttempts >= MaxFailedPinAttempts
+                ? now.AddMinutes(PinLockoutMinutes)
+                : null;
+
+            await _context.SaveChangesAsync(ct);
+
+            if (shipment.FailedPinAttempts >= MaxFailedPinAttempts)
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Art arda {MaxFailedPinAttempts} kez hatalı PIN girildi. Bu kargonun teslimat PIN doğrulaması {PinLockoutMinutes} dakika kilitlendi."
+                });
+            }
+
+            return BadRequest(new { message = $"Teslimat PIN kodu hatalı. (Kalan deneme: {MaxFailedPinAttempts - shipment.FailedPinAttempts})" });
+        }
+
+        ClearPinLockout(shipment);
+        return null;
+    }
 
     private static readonly JsonSerializerOptions RequestJsonOptions = new()
     {
@@ -2025,6 +2068,11 @@ public class ShipmentsController : ControllerBase
         if (shipment.Status != ShipmentStatus.PendingApproval)
             return BadRequest(new { message = "Yalnızca 'Onay Bekliyor' durumundaki gönderiler onaylanabilir." });
 
+        var isBranchComplianceApproval = string.Equals(shipment.SubmissionSource, "AiBranchApproval", StringComparison.OrdinalIgnoreCase)
+            || EvaluateManualContentCompliance(shipment.ContentDescription, shipment.AiOperationNote).IsRegulatedFirearm;
+        if (isBranchComplianceApproval && !User.IsInRole("Admin"))
+            return StatusCode(StatusCodes.Status403Forbidden, new { message = "6136 / 2521 sayılı mevzuat kapsamındaki ruhsatlı silah gönderilerinin son onayı yalnızca Yönetici (Admin) tarafından verilebilir." });
+
         District targetDistrict = shipment.District;
         var originalCustomerWarning = shipment.AiCustomerWarning;
         var originalOperationNote = shipment.AiOperationNote;
@@ -2188,7 +2236,7 @@ public class ShipmentsController : ControllerBase
         if (regenerated)
         {
             shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
-            PinFailureTracker.TryRemove(shipment.Id, out _);
+            ClearPinLockout(shipment);
         }
 
         var (sent, sendError) = await _emailService.SendDeliveryPinEmailAsync(
@@ -3516,43 +3564,9 @@ public class ShipmentsController : ControllerBase
         var usedAdminOverride = false;
         if (!string.IsNullOrWhiteSpace(trimmedPin) && hasValidPin)
         {
-            if (PinFailureTracker.TryGetValue(shipment.Id, out var lockState) && lockState.LockedUntilUtc > DateTime.UtcNow)
-            {
-                var remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockState.LockedUntilUtc - DateTime.UtcNow).TotalMinutes));
-                return StatusCode(StatusCodes.Status429TooManyRequests, new
-                {
-                    message = $"Bu kargo için çok fazla hatalı PIN denemesi yapıldı. Güvenlik nedeniyle {remainingMinutes} dakika sonra tekrar deneyin."
-                });
-            }
-
-            if (trimmedPin != shipment.DeliveryPin)
-            {
-                var updated = PinFailureTracker.AddOrUpdate(
-                    shipment.Id,
-                    _ => (1, DateTime.MinValue),
-                    (_, prev) =>
-                    {
-                        var count = prev.LockedUntilUtc <= DateTime.UtcNow && prev.Failures >= MaxFailedPinAttempts
-                            ? 1
-                            : prev.Failures + 1;
-                        var lockUntil = count >= MaxFailedPinAttempts
-                            ? DateTime.UtcNow.AddMinutes(PinLockoutMinutes)
-                            : DateTime.MinValue;
-                        return (count, lockUntil);
-                    });
-
-                if (updated.Failures >= MaxFailedPinAttempts)
-                {
-                    return StatusCode(StatusCodes.Status429TooManyRequests, new
-                    {
-                        message = $"Art arda {MaxFailedPinAttempts} kez hatalı PIN girildi. Bu kargonun teslimat PIN doğrulaması {PinLockoutMinutes} dakika kilitlendi."
-                    });
-                }
-
-                return BadRequest(new { message = $"Teslimat PIN kodu hatalı. (Kalan deneme: {MaxFailedPinAttempts - updated.Failures})" });
-            }
-
-            PinFailureTracker.TryRemove(shipment.Id, out _);
+            var pinError = await VerifyDeliveryPinAsync(shipment, trimmedPin, ct);
+            if (pinError != null)
+                return pinError;
         }
         else if (isAdmin)
         {
@@ -3674,7 +3688,7 @@ public class ShipmentsController : ControllerBase
             // Seçenek B: Kargo dağıtıma geçtiği her seferde taze 4 haneli PIN üretilip alıcıya gönderilir
             var hadPin = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
             shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
-            PinFailureTracker.TryRemove(shipment.Id, out _);
+            ClearPinLockout(shipment);
             regeneratedPinOnDispatch = hadPin;
             shouldSendDispatchPinEmail = true;
         }
@@ -3693,44 +3707,9 @@ public class ShipmentsController : ControllerBase
 
             if (!string.IsNullOrWhiteSpace(trimmedPin) && hasValidPin)
             {
-                // Kargo bazlı hatalı PIN kilidi (brute-force koruması)
-                if (PinFailureTracker.TryGetValue(shipment.Id, out var lockState) && lockState.LockedUntilUtc > DateTime.UtcNow)
-                {
-                    var remainingMinutes = Math.Max(1, (int)Math.Ceiling((lockState.LockedUntilUtc - DateTime.UtcNow).TotalMinutes));
-                    return StatusCode(StatusCodes.Status429TooManyRequests, new
-                    {
-                        message = $"Bu kargo için çok fazla hatalı PIN denemesi yapıldı. Güvenlik nedeniyle {remainingMinutes} dakika sonra tekrar deneyin."
-                    });
-                }
-
-                if (trimmedPin != shipment.DeliveryPin)
-                {
-                    var updated = PinFailureTracker.AddOrUpdate(
-                        shipment.Id,
-                        _ => (1, DateTime.MinValue),
-                        (_, prev) =>
-                        {
-                            var count = prev.LockedUntilUtc <= DateTime.UtcNow && prev.Failures >= MaxFailedPinAttempts
-                                ? 1
-                                : prev.Failures + 1;
-                            var lockUntil = count >= MaxFailedPinAttempts
-                                ? DateTime.UtcNow.AddMinutes(PinLockoutMinutes)
-                                : DateTime.MinValue;
-                            return (count, lockUntil);
-                        });
-
-                    if (updated.Failures >= MaxFailedPinAttempts)
-                    {
-                        return StatusCode(StatusCodes.Status429TooManyRequests, new
-                        {
-                            message = $"Art arda {MaxFailedPinAttempts} kez hatalı PIN girildi. Bu kargonun teslimat PIN doğrulaması {PinLockoutMinutes} dakika kilitlendi."
-                        });
-                    }
-
-                    return BadRequest(new { message = $"Teslimat PIN kodu hatalı. (Kalan deneme: {MaxFailedPinAttempts - updated.Failures})" });
-                }
-
-                PinFailureTracker.TryRemove(shipment.Id, out _);
+                var pinError = await VerifyDeliveryPinAsync(shipment, trimmedPin, ct);
+                if (pinError != null)
+                    return pinError;
             }
             else if (isAdmin)
             {
@@ -4783,7 +4762,7 @@ public class ShipmentsController : ControllerBase
         return $"Gönderini eksiksiz oluşturabilmem için {formattedList} de paylaşır mısın?";
     }
 
-    private static (bool IsProhibited, bool IsRegulatedFirearm, string? Message) EvaluateManualContentCompliance(
+    internal static (bool IsProhibited, bool IsRegulatedFirearm, string? Message) EvaluateManualContentCompliance(
         string? contentDescription,
         string? extraNote)
     {

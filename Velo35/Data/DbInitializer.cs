@@ -109,6 +109,8 @@ public static class DbInitializer
                 ["ApprovedByUserId"] = "INTEGER NULL",
                 ["AliciEposta"] = "TEXT NULL",
                 ["PinEmailSentAt"] = "TEXT NULL",
+                ["HataliPinDenemeSayisi"] = "INTEGER NOT NULL DEFAULT 0",
+                ["PinKilitBitisTarihi"] = "TEXT NULL",
                 ["AdrestenAlimMi"] = "INTEGER NOT NULL DEFAULT 0",
                 ["CikisIlceId"] = "INTEGER NULL",
                 ["AlimAdresi"] = "TEXT NULL",

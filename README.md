@@ -309,7 +309,8 @@ Eşik değer **50 kg/desi**'dir.
 - **6136 ve 2521 Mevzuat Uyumu:** Tam otomatik silahlar, mühimmat, patlayıcılar ve uyuşturucu maddeler anında engellenir (`PROHIBITED_CONTENT`). Ruhsatlı ve mühimmatsız ateşli silahlar `AiBranchApproval` kuyruğuna alınır (kapıdan alım engellenir, Admin şube onayı zorunludur). Yasal gıda/eşya ürünleri (haşhaş ezmesi, kenevir tohumu yağı, zeytinyağı, mutfak bıçağı, oyuncak tabanca) yanlış pozitiften korunur.
 - **Toplu Dosya Güvenliği:** Dosyalar sunucuya ham yüklenmeden tarayıcıda okunur; makrolu uzantılar (`.xlsm`, `.docm` vb.) reddedilir, ZIP magic bytes doğrulanır ve ikili içerikte `vbaProject.bin` taraması yapılır.
 - **Manuel Form Anti-Spam:** Honeypot `website` alanı, minimum 2.500 ms form doldurma süresi, 45 sn mükerrer gönderi engeli, bekleyen kayıt limitleri (`10 / IP`, `10 / telefon`, `100 / genel`) ve 48 saat üzeri onaysız/reddedilmiş kayıtların otomatik temizlenmesi.
-- **PIN Brute-Force Kilidi, Plaka Gizliliği & OTP Takip:** 5 hatalı PIN denemesinde 15 dakika kilit (bellek içi `ConcurrentDictionary`). Herkese açık takip ekranında isimler maskelenir, içerik ve PIN gizlenir; araç plakası yalnızca standart İzmir içi gönderilerde `Dağıtımda` aşamasında gösterilir. Yüksek güvenlikli gönderilerde (ruhsatlı silah, mücevher/değerli eşya) plaka hiçbir aşamada paylaşılmaz ve detaylar alıcı e-postasına gönderilen **6 haneli OTP** koduyla açılır.
+- **PIN Brute-Force Kilidi, Plaka Gizliliği & OTP Takip:** 5 hatalı PIN denemesinde 15 dakika kilit (**SQLite'ta kalıcı** — `FailedPinAttempts` / `PinLockedUntilUtc`, uygulama yeniden başlatılsa da sıfırlanmaz). IP rate limit ise tek-instance Public Beta için bellek içidir. Herkese açık takip ekranında isimler maskelenir, içerik ve PIN gizlenir; araç plakası yalnızca standart İzmir içi gönderilerde `Dağıtımda` aşamasında gösterilir. Yüksek güvenlikli gönderilerde (ruhsatlı silah, mücevher/değerli eşya) plaka hiçbir aşamada paylaşılmaz ve detaylar alıcı e-postasına gönderilen **6 haneli OTP** koduyla açılır.
+- **KVKK Aydınlatma, Saklama/Silme & Yurtdışı Aktarım:** Müşteri portalındaki Velo AI, Manuel Gönderi ve İletişim formlarında **6698 sayılı KVKK Aydınlatma Metni** modalı ve açık onay kutusu bulunur. Onaylanmayan/reddedilen ön kayıtlar **48 saat** içinde otomatik silinir. Teknik işleme için kullanılan yurtdışı alt işleyiciler: **Google Gemini API** (AI çözümleme & triage), **Brevo REST API** (e-posta / PIN / OTP), **OpenRouteService** (geocoding & rota) ve **Microsoft Azure App Service** (barındırma). Public Beta'da gerçek hassas kişisel veri paylaşılmaması önerilir.
 - **AI Dayanıklılık ve Triage:** Gemini varsayılan olarak `gemini-3.5-flash-lite` (3 deneme, 12 sn timeout) kullanır; gerektiğinde yalnızca yukarı yönlü yükseltme zincirine (`gemini-4-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash`, 22 sn timeout) geçer. İletişim triage'ı (`HIGH` thinking) 6 fizik/mantık/prompt-injection kontrolü çalıştırır. Sefer brifinginde 6 sn timeout + deterministik yedek metin vardır.
 - **OpenRouteService Yedekleri:** Pelias geocoding İzmir sınır/25 km kontrolü + DB önbellek, VROOM optimizasyonu için nearest-neighbor yedeği, yol ağı için Haversine yedeği (+5 dk/durak, +15 dk/palet).
 
@@ -474,7 +475,14 @@ Velo35/
 ├── .github/workflows/
 │   └── azure-deploy.yml          # Azure App Service OIDC CI/CD akışı
 ├── docs/screenshots/             # 18 adet canlı arayüz ekran görüntüsü
-├── Velo35.slnx                   # Çözüm dosyası (Velo35/Velo35.csproj'u hedefler)
+├── Velo35.slnx                   # Çözüm dosyası (Velo35 + Velo35.Tests)
+├── Velo35.Tests/                 # xUnit birim ve WebApplicationFactory entegrasyon testleri
+│   ├── LogisticsEngineTests.cs
+│   ├── SecurityAndComplianceTests.cs
+│   ├── ApiIntegrationTests.cs
+│   ├── OtpAndDeliveryLifecycleTests.cs
+│   ├── AirCargoAndIntakeTests.cs
+│   └── FleetAndDispatchTests.cs
 ├── Velo35/                       # Ana ASP.NET Core 10 projesi
 │   ├── Controllers/              # Auth, Contacts, Districts, Routes, Shipments, Vehicles
 │   ├── DTOs/                     # AuthDtos, OperationDtos, ShipmentDtos
@@ -505,12 +513,13 @@ Velo35/
 
 ## CI/CD ve Azure Dağıtımı
 
-[`.github/workflows/azure-deploy.yml`](.github/workflows/azure-deploy.yml) iş akışı, `master` dalında `Velo35/**` veya iş akışı dosyası değiştiğinde ya da manuel `workflow_dispatch` tetiklemesinde çalışır:
+[`.github/workflows/azure-deploy.yml`](.github/workflows/azure-deploy.yml) iş akışı, `master` dalında `Velo35/**`, `Velo35.Tests/**` veya iş akışı dosyası değiştiğinde ya da manuel `workflow_dispatch` tetiklemesinde çalışır:
 
-1. .NET 10 SDK ile `Velo35/Velo35.csproj` için `Release` derleme ve `publish` alınır.
-2. `appsettings.Development.json` ve yerel SQLite dosyaları (`*.db*`) paketten temizlenir.
-3. Paket `velo35-release.zip` olarak sıkıştırılır.
-4. **Azure OIDC** (`azure/login@v2`) ile kimlik doğrulanır ve `az webapp deploy` ile `velo35-rg` kaynak grubundaki `velo35-beta` Azure App Service uygulamasına `--clean true` parametresiyle dağıtılır.
+1. `node --check` ile frontend JS sözdizimi (`app.js`, `panel.js`, `courier.js`, `barcode.js`) ve `dotnet test Velo35.Tests/Velo35.Tests.csproj -c Release` ile otomatik test kapısı doğrulanır.
+2. `Velo35/Velo35.csproj` için `Release` derleme ve `publish` alınır.
+3. `appsettings.Development.json` ve yerel SQLite dosyaları (`*.db*`) paketten temizlenir.
+4. Paket `velo35-release.zip` olarak sıkıştırılır.
+5. **Azure OIDC** (`azure/login@v2`) ile kimlik doğrulanır ve `az webapp deploy` ile `velo35-rg` kaynak grubundaki `velo35-beta` Azure App Service uygulamasına `--clean true` parametresiyle dağıtılır.
 
 ---
 

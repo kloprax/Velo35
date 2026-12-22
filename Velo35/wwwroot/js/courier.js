@@ -1051,9 +1051,9 @@ function renderActiveWorkspace(myActive, readyCount = 0, availVehicleCount = 0, 
     workspace?.classList.add("hidden");
     if (emptySummary) {
       if (readyCount > 0 || openRouteCount > 0) {
-        emptySummary.textContent = `Şu an Konak Merkez Şube'de dağıtıma hazır ${readyCount} kargo${openRouteCount > 0 ? ` ve ${openRouteCount} hazır açık sefer` : ""} bekliyor (${availVehicleCount} müsait filo aracı kullanıma açık). 'Araç Seç & Dağıtıma Çık' ile hemen sefere başlayabilirsin.`;
+        emptySummary.textContent = `Şu an Konak Merkez Şube'de dağıtıma hazır ${readyCount} kargo${openRouteCount > 0 ? ` ve ${openRouteCount} hazır açık sefer` : ""} bekliyor (${availVehicleCount} müsait filo aracı kullanıma açık). 'Araç Seç & Dağıtıma Çık' ile hemen sefere başlayabilirsiniz.`;
       } else {
-        emptySummary.textContent = "Şu an şube havuzunda dağıtım bekleyen kargo bulunmuyor. Yeni kargolar şubede kabul edildiğinde veya kapıdan alındığında Dağıtıma Çık sekmesinden sefere başlayabilirsin.";
+        emptySummary.textContent = "Şu an şube havuzunda dağıtım bekleyen kargo bulunmuyor. Yeni kargolar şubede kabul edildiğinde veya kapıdan alındığında Dağıtıma Çık sekmesinden sefere başlayabilirsiniz.";
       }
     }
     emptyBox?.classList.remove("hidden");
@@ -1224,7 +1224,7 @@ function renderDispatchTab(openRoutes, myActive) {
   if (lockBanner && lockText) {
     if (hasActiveRoute) {
       const activeSummary = myActive.map((r) => `${r.dispatchCode} (${r.vehiclePlate})`).join(", ");
-      lockText.innerHTML = `<strong>Devam Eden Sefer:</strong> Şu an üzerinde <span class="mono">${escapeHtml(activeSummary)}</span> seferi aktif. Yeni bir araçla ikinci kez çıkış yapmadan önce mevcut seferini tamamlamalısın.`;
+      lockText.innerHTML = `<strong>Devam Eden Sefer:</strong> Şu an üzerinde <span class="mono">${escapeHtml(activeSummary)}</span> seferi aktif. Yeni bir araçla ikinci kez çıkış yapmadan önce mevcut seferinizi tamamlamalısınız.`;
       lockBanner.classList.remove("hidden");
     } else {
       lockBanner.classList.add("hidden");
