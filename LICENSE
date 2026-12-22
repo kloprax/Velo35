@@ -1,0 +1,71 @@
+Copyright (c) 2026 Alperen Çakır & Emirhan Tulumoğlu (Velo35).
+Tüm Hakları Saklıdır / All Rights Reserved.
+
+================================================================================
+TÜRKÇE — ÖZEL (PROPRIETARY) TELİF VE KULLANIM BİLDİRİMİ
+================================================================================
+
+Bu depoda ("Velo35") yer alan tüm kaynak kodlar, yazılım mimarisi, veri
+modelleri, algoritmalar, kullanıcı arayüzü/deneyimi (UI/UX) tasarımları, görsel
+varlıklar, e-posta şablonları ve dokümantasyon; 5846 sayılı Fikir ve Sanat
+Eserleri Kanunu (FSEK) ile uluslararası telif hakkı sözleşmeleri kapsamında
+korunmaktadır.
+
+Bu depo açık kaynak lisanslı DEĞİLDİR ve geçici olarak yalnızca inceleme ve
+değerlendirme amacıyla herkese açık (public) olarak erişime sunulmuştur.
+
+Telif hakkı sahipleri Alperen Çakır ve Emirhan Tulumoğlu'nun önceden verilmiş
+açık ve yazılı izni olmaksızın, bu projenin tamamının veya herhangi bir
+bölümünün:
+  - kopyalanması, çoğaltılması veya depolanarak yeniden dağıtılması,
+  - değiştirilmesi, uyarlanması veya türev eser oluşturulması,
+  - yayınlanması, dağıtıma çıkarılması, alt lisanslanması veya satılması,
+  - ticari ya da ticari olmayan herhangi bir amaçla çalıştırılması, kurulması
+    veya kullanılması
+kesinlikle yasaktır.
+
+Bu yazılım ve içeriği "OLDUĞU GİBİ" (AS IS) sunulmakta olup, herhangi bir açık
+veya zımni garanti verilmemektedir. Telif hakkı sahipleri, bu yazılımın veya
+içeriğinin görüntülenmesinden ya da izinsiz kullanımından doğabilecek hiçbir
+doğrudan veya dolaylı zarardan sorumlu tutulamaz.
+
+İzin ve iletişim talepleri için telif hakkı sahipleri ile iletişime geçiniz.
+
+================================================================================
+ENGLISH — PROPRIETARY COPYRIGHT & LICENSE NOTICE
+================================================================================
+
+All source code, software architecture, data models, algorithms, UI/UX designs,
+visual assets, email templates, and documentation in this repository ("Velo35")
+are the exclusive intellectual property of Alperen Çakır and Emirhan Tulumoğlu
+and are protected under Turkish Law No. 5846 on Intellectual and Artistic Works
+(FSEK) and international copyright treaties.
+
+This repository is NOT open source. It is made temporarily public solely for
+viewing and evaluation purposes.
+
+No license or permission is granted, expressly or by implication, to copy,
+reproduce, modify, fork for redistribution, publish, distribute, sublicense,
+deploy, sell, or otherwise use any portion of this software for commercial or
+non-commercial purposes without the prior written consent of the copyright
+holders (Alperen Çakır and Emirhan Tulumoğlu).
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE, AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES, OR OTHER LIABILITY ARISING
+FROM, OUT OF, OR IN CONNECTION WITH THE SOFTWARE OR ITS VIEWING OR USE.
+
+================================================================================
+ÜÇÜNCÜ PARTİ AÇIK KAYNAK BİLEŞENLER / THIRD-PARTY NOTICES
+================================================================================
+
+Bu proje bünyesinde kullanılan veya `Velo35/wwwroot/lib/` altında barındırılan
+üçüncü parti açık kaynak kütüphaneler kendi lisans koşullarına tabidir:
+  - zxing-wasm (ZXing-C++ WebAssembly): Apache-2.0 License
+  - qrcode-generator: MIT License
+  - Harici/NuGet bileşenler (ASP.NET Core, EF Core, Leaflet, SheetJS,
+    Mammoth.js vb.): ilgili sahiplerinin kendi lisansları geçerlidir.
+
+Bu `LICENSE` bildirimi yalnızca Velo35'e özgü kod, tasarım, içerik ve
+dokümantasyonu kapsar.

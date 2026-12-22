@@ -6,6 +6,7 @@
 [![OpenRouteService](https://img.shields.io/badge/Rota-OpenRouteService%20%2B%20VROOM-FF6B00)](https://openrouteservice.org/)
 [![Azure App Service](https://img.shields.io/badge/Deploy-Azure%20App%20Service-0078D4?logo=microsoftazure&logoColor=white)](https://velo35-beta.azurewebsites.net)
 [![Public Beta](https://img.shields.io/badge/S%C3%BCr%C3%BCm-Public%20Beta-10B981)](https://velo35-beta.azurewebsites.net)
+[![Lisans](https://img.shields.io/badge/Lisans-T%C3%BCm%20Haklar%C4%B1%20Sakl%C4%B1d%C4%B1r-18181B)](LICENSE)
 
 **Velo35**, gönderi kabulünden şube tartımına, koridor bazlı araç optimizasyonundan saha kurye teslimatına kadar tüm kargo operasyonunu tek bir çatı altında birleştiren **B2B SaaS** tabanlı uçtan uca lojistik platformudur.
 
@@ -38,6 +39,7 @@ Platform şu anda **Velo35** markasıyla **Public Beta** olarak yayındadır ve 
 - [Veritabanı Şeması ve Proje Yapısı](#veritabanı-şeması-ve-proje-yapısı)
 - [CI/CD ve Azure Dağıtımı](#cicd-ve-azure-dağıtımı)
 - [Yol Haritası: Public Beta → B2B SaaS](#yol-haritası-public-beta--b2b-saas)
+- [Telif Hakkı ve Lisans](#telif-hakkı-ve-lisans)
 
 ---
 
@@ -488,6 +490,7 @@ Velo35/
 │   ├── Velo35.csproj             # NuGet bağımlılıkları (net10.0)
 │   ├── Velo35.http               # Örnek HTTP istekleri
 │   └── appsettings.json          # Temel yapılandırma (gizli anahtarları prod env'de verin)
+├── LICENSE                       # Tüm Hakları Saklıdır telif bildirimi
 └── README.md
 ```
 
@@ -512,3 +515,13 @@ Velo35/
 - **Veritabanı Ölçekleme:** SQLite'tan PostgreSQL / SQL Server geçişi ve dağıtık rate-limit / PIN kilidi için Redis entegrasyonu.
 - **Kurumsal Entegrasyonlar:** E-ticaret/ERP webhook ve REST API anahtarları, faturalandırma & sözleşmeli cari hesap modülü.
 - **Gelişmiş Saha Deneyimi:** Gerçek zamanlı kurye GPS konumu takibi, teslimat fotoğrafı kanıtı (POD) ve offline-first PWA desteği.
+
+---
+
+## Telif Hakkı ve Lisans
+
+**Copyright © 2026 Alperen Çakır & Emirhan Tulumoğlu (Velo35). Tüm Hakları Saklıdır.**
+
+Bu depo geçici olarak yalnızca **inceleme ve değerlendirme** amacıyla herkese açık (`public`) olarak erişime sunulmuştur; açık kaynak lisanslı değildir. Telif hakkı sahiplerinin önceden yazılı izni olmaksızın kaynak kodun, arayüz tasarımlarının veya görsel varlıkların kopyalanması, değiştirilmesi, dağıtılması, yayınlanması veya ticari/ticari olmayan amaçla kullanılması yasaktır.
+
+Detaylı telif koşulları ve üçüncü parti açık kaynak bileşen bildirimleri için [`LICENSE`](LICENSE) dosyasına bakınız.
