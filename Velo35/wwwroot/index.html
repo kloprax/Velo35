@@ -12,7 +12,7 @@
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
 
     <!-- Genel stiller -->
-    <link rel="stylesheet" href="css/style.css?v=20261221v">
+    <link rel="stylesheet" href="css/style.css?v=20261222a">
 </head>
 <body>
 
@@ -194,23 +194,7 @@
                     <!-- Onaylanmayan ön gönderi talebi bilgilendirmesi (48 saat görüntülenir) -->
                     <div class="rejected-track-notice hidden" id="tr-rejected-notice" role="alert">
                         <span class="badge badge-error">Talep Onaylanmadı</span>
-                        <span id="tr-rejected-text">Ön gönderi talebiniz onaylanmadı. Bu bilgilendirme kaydı 48 saat sonra otomatik olarak kaldırılır.</span>
-                    </div>
-
-                    <!-- Yüksek güvenlikli gönderi OTP doğrulama kapısı (silah / mücevher / kıymetli eşya) -->
-                    <div class="pending-track-notice hidden" id="tr-otp-gate" role="region" aria-label="Güvenlik doğrulaması" style="flex-direction:column; align-items:flex-start; gap:10px;">
-                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                            <span class="badge badge-dark">Yüksek Güvenlikli Gönderi · OTP</span>
-                            <span id="tr-otp-desc" style="font-size:0.86rem;">Bu gönderinin detayları koruma altındadır. Araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz.</span>
-                        </div>
-                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;">
-                            <button type="button" class="btn btn-primary btn-sm" id="tr-otp-send-btn">Doğrulama Kodu Gönder</button>
-                            <form id="tr-otp-form" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-                                <input type="text" id="tr-otp-input" class="form-input mono" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" aria-label="6 haneli doğrulama kodu" style="width:140px; padding:6px 10px;">
-                                <button type="submit" class="btn btn-primary btn-sm" id="tr-otp-verify-btn">Doğrula</button>
-                            </form>
-                            <span id="tr-otp-status" class="mono" style="font-size:0.78rem; color:var(--text-muted);"></span>
-                        </div>
+                        <span id="tr-rejected-text">Ön gönderi talebiniz onaylanamadı. Detaylı bilgi için şubemizle iletişime geçebilirsiniz.</span>
                     </div>
 
                     <!-- Gönderi durumu -->
@@ -233,8 +217,21 @@
                         </div>
                     </div>
 
+                    <!-- Gönderi detayları doğrulama alanı -->
+                    <div class="meta-box hidden" id="tr-otp-gate" role="region" aria-label="Takip doğrulaması" style="padding:16px 18px; display:flex; flex-direction:column; gap:12px; margin-top:4px;">
+                        <p id="tr-otp-desc" style="margin:0; font-size:0.88rem; line-height:1.5; color:var(--text-body);">Gönderi detaylarını görmek için alıcı e-postası üzerinden doğrulama yapabilirsiniz.</p>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;">
+                            <button type="button" class="btn btn-secondary btn-sm" id="tr-otp-send-btn">Doğrulama Kodu Gönder</button>
+                            <form id="tr-otp-form" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <input type="text" id="tr-otp-input" class="form-input mono" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" aria-label="6 haneli doğrulama kodu" style="width:140px; padding:6px 10px;">
+                                <button type="submit" class="btn btn-primary btn-sm" id="tr-otp-verify-btn">Doğrula</button>
+                            </form>
+                            <span id="tr-otp-status" class="mono" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                        </div>
+                    </div>
+
                     <!-- Gönderi bilgileri -->
-                    <div class="track-meta-grid">
+                    <div class="track-meta-grid" id="tr-meta-grid">
                         <div class="meta-box">
                             <p class="meta-box-label">Gönderici → Alıcı</p>
                             <p class="meta-box-val" id="tr-parties">—</p>
@@ -255,7 +252,7 @@
 
                     <!-- Müşteri uyarısı -->
                     <div class="ai-alert-box hidden" id="tr-ai-warning" role="alert">
-                        <strong class="warn-prefix"><span class="warn-dot" aria-hidden="true"></span>Uyarı:</strong>
+                        <strong class="warn-prefix" id="tr-ai-warning-prefix"><span class="warn-dot" aria-hidden="true"></span>Bilgilendirme:</strong>
                         <span id="tr-ai-warning-text"></span>
                     </div>
 
@@ -882,7 +879,7 @@
 
                         <!-- Operasyon teyidi bekleyen gönderi rozeti -->
                         <div class="label-pending-banner hidden" id="lbl-pending-banner">
-                            ÖN KAYIT ALINDI · OPERASYON TEYİDİNDEN SONRA AKTİF OLUR
+                            Ön kayıt alındı · Operasyon teyidi sonrasında aktif olur.
                         </div>
 
                         <!-- Gerçek taranabilir Code 128 barkod -->
@@ -1439,6 +1436,6 @@
     <!-- Gerçek QR (ECC-H) & Code 128 barkod üreteci + Sayfa JS -->
     <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
     <script src="js/barcode.js?v=20261221q" defer></script>
-    <script src="js/app.js?v=20261222c" defer></script>
+    <script src="js/app.js?v=20261222e" defer></script>
 </body>
 </html>

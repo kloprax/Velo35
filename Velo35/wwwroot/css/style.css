@@ -1470,10 +1470,10 @@ button {
 }
 
 .ai-alert-box {
-  background: #FFFBEB;
-  border: 1px solid rgba(217, 119, 6, 0.34);
-  border-left: 3px solid #D97706;
-  color: #78350F;
+  background: var(--bg-soft, #F8F9FA);
+  border: 1px solid var(--border-mid);
+  border-left: 3px solid var(--text-muted);
+  color: var(--text-body);
   border-radius: 10px;
   padding: 13px 16px;
   font-size: 0.88rem;
@@ -1485,18 +1485,24 @@ button {
 }
 
 [data-theme="dark"] .ai-alert-box {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: var(--border-mid);
+  border-left-color: #9CA3AF;
+  color: var(--text-body);
+}
+
+.ai-alert-box.is-critical {
+  background: #FFFBEB;
+  border-color: rgba(217, 119, 6, 0.34);
+  border-left-color: #D97706;
+  color: #78350F;
+}
+
+[data-theme="dark"] .ai-alert-box.is-critical {
   background: rgba(180, 83, 9, 0.14);
   border-color: rgba(245, 158, 11, 0.32);
   border-left-color: #F59E0B;
   color: #FDE68A;
-}
-
-.ai-alert-box.is-critical {
-  animation: label-warn-pulse 2.4s ease-in-out infinite;
-}
-
-[data-theme="dark"] .ai-alert-box.is-critical {
-  animation: track-warn-pulse-dark 2.4s ease-in-out infinite;
 }
 
 .warn-prefix {
@@ -1505,10 +1511,14 @@ button {
   gap: 6px;
   flex-shrink: 0;
   font-weight: 700;
+  color: var(--text-strong);
+}
+
+.is-critical .warn-prefix {
   color: #92400E;
 }
 
-[data-theme="dark"] .ai-alert-box .warn-prefix {
+[data-theme="dark"] .ai-alert-box.is-critical .warn-prefix {
   color: #FCD34D;
 }
 
@@ -1516,16 +1526,16 @@ button {
   width: 7px;
   height: 7px;
   border-radius: 50%;
-  background: #D97706;
+  background: var(--text-muted);
   flex-shrink: 0;
 }
 
-[data-theme="dark"] .ai-alert-box .warn-dot {
-  background: #F59E0B;
+.is-critical .warn-dot {
+  background: #D97706;
 }
 
-.is-critical .warn-dot {
-  animation: warn-dot-pulse 2.4s ease-in-out infinite;
+[data-theme="dark"] .ai-alert-box.is-critical .warn-dot {
+  background: #F59E0B;
 }
 
 /* Kronolojik Hareket Geçmişi (Timeline) */
@@ -2630,10 +2640,10 @@ button {
 .label-ai-warn {
   margin-top: 12px;
   padding: 11px 13px;
-  background: #FFFBEB;
-  border: 1px solid rgba(217, 119, 6, 0.34);
-  border-left: 3px solid #D97706;
-  color: #78350F;
+  background: #F7F7F8;
+  border: 1px solid #D4D4D8;
+  border-left: 3px solid #52525B;
+  color: #27272A;
   border-radius: 10px;
   font-size: 0.81rem;
   line-height: 1.5;
@@ -2644,9 +2654,10 @@ button {
 }
 
 .label-ai-warn.is-critical {
-  animation:
-    label-warn-enter 0.36s cubic-bezier(0.22, 1, 0.36, 1) both,
-    label-warn-pulse 2.4s ease-in-out 0.36s infinite;
+  background: #FFFBEB;
+  border-color: rgba(217, 119, 6, 0.34);
+  border-left-color: #D97706;
+  color: #78350F;
 }
 
 @keyframes label-warn-enter {
@@ -4368,15 +4379,21 @@ button {
 .label-pending-banner {
   margin: 4px 0 12px;
   padding: 8px 10px;
-  background: #FFFBEB;
-  color: #92400E;
-  border: 1px solid #F59E0B;
+  background: #F4F4F5;
+  color: #27272A;
+  border: 1px solid #D4D4D8;
   border-radius: 6px;
-  font-family: var(--font-mono);
-  font-size: 0.71rem;
+  font-family: var(--font-sans, inherit);
+  font-size: 0.74rem;
   font-weight: 600;
   text-align: center;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.01em;
+}
+
+.label-pending-banner.is-branch-check {
+  background: #FFFBEB;
+  color: #92400E;
+  border-color: rgba(217, 119, 6, 0.45);
 }
 
 .pending-track-notice {
@@ -4391,6 +4408,30 @@ button {
   border-radius: var(--radius-sm);
   color: var(--warn-text);
   font-size: 0.86rem;
+}
+
+.pending-track-notice.is-info {
+  background: var(--bg-soft, #F8F9FA);
+  border-color: var(--border-mid);
+  color: var(--text-body);
+}
+
+[data-theme="dark"] .pending-track-notice.is-info {
+  background: rgba(255, 255, 255, 0.035);
+  border-color: var(--border-mid);
+  color: var(--text-body);
+}
+
+.pending-track-notice.is-info .badge {
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid var(--border-mid);
+  color: var(--text-strong);
+}
+
+[data-theme="dark"] .pending-track-notice.is-info .badge {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-mid);
+  color: var(--text-strong);
 }
 
 .rejected-track-notice {

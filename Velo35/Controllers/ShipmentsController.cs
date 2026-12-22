@@ -154,7 +154,7 @@ public class ShipmentsController : ControllerBase
                 prohibitedMessage = SanitizeAssistantReply(analysis.AssistantReply);
             if (string.IsNullOrWhiteSpace(prohibitedMessage))
             {
-                prohibitedMessage = "Talep edilen ürün Türk mevzuatı (6136 sayılı Kanun ve tehlikeli/yasaklı madde düzenlemeleri) kapsamında taşınması kesinlikle yasak içerikler arasında yer aldığı için gönderi kaydı oluşturulamamaktadır.";
+                prohibitedMessage = "Talep edilen içerik, ilgili mevzuat düzenlemeleri kapsamında taşınamadığı için gönderi kaydı oluşturulamamaktadır.";
             }
 
             return UnprocessableEntity(new
@@ -945,7 +945,7 @@ public class ShipmentsController : ControllerBase
                 : BuildManualOperationNote(item.CustomerNote, item.IsFragile, item.IsExpress, item.IsColdChain, airCargoCode);
             if (requiresBranchApproval)
             {
-                opNote = $"MEVZUAT KONTROLÜ (6136/2521): Şube fiziki incelemesi ve ruhsat teyidi zorunludur. {opNote}".Trim();
+                opNote = $"Şube Ön Kontrolü (6136/2521): Fiziki inceleme ve ruhsat teyidi sonrası onaylanır. {opNote}".Trim();
             }
             if (isDoorPickup && originDistrict != null && !string.IsNullOrWhiteSpace(pickupAddress))
             {
@@ -1241,7 +1241,7 @@ public class ShipmentsController : ControllerBase
         if (requiresBranchApproval)
         {
             const string defaultBranchOpNote =
-                "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu fiziki olarak doğrulayıp ardından talebi onaylayın; teslimat PIN kodu dağıtıma çıkıldığında üretilir.";
+                "Şube Ön Kontrolü (6136/2521): Bu gönderi yalnızca şubeden kabul edilir. Kimlik, ruhsat/nakil belgesi aslı ve fiziki kontrol tamamlandıktan sonra onaylanmalıdır.";
             if (string.IsNullOrWhiteSpace(operationNote))
                 operationNote = defaultBranchOpNote;
             else if (!operationNote.Contains("6136", StringComparison.OrdinalIgnoreCase) && !operationNote.Contains("ŞUBE", StringComparison.OrdinalIgnoreCase))
@@ -1669,7 +1669,7 @@ public class ShipmentsController : ControllerBase
             : BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent);
 
         var operationNote = isRegulatedFirearm
-            ? $"MEVZUAT KONTROLÜ (6136/2521): Şube fiziki incelemesi ve taşıma/bulundurma ruhsatı teyidi zorunludur. {BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode)}"
+            ? $"Şube Ön Kontrolü (6136/2521): Fiziki inceleme ve taşıma/bulundurma ruhsatı teyidi sonrası onaylanır. {BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode)}"
             : BuildManualOperationNote(request.CustomerNote, request.IsFragile, request.IsExpress, request.IsColdChain, airCargoCode);
         if (isDoorPickup && originDistrict != null)
         {
@@ -1888,7 +1888,7 @@ public class ShipmentsController : ControllerBase
                 ? "6136 / 2521 sayılı Kanun kapsamında ruhsatlı ateşli silah prosedürü uygulanır; kimlik ve ruhsat ibrazı zorunludur."
                 : BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent),
             AiOperationNote = isRegulatedFirearm
-                ? $"MEVZUAT KONTROLÜ (6136/2521): Fiziki ruhsat kontrolü zorunludur. {(string.IsNullOrWhiteSpace(request.CustomerNote) ? string.Empty : request.CustomerNote.Trim())}".Trim()
+                ? $"Şube Ön Kontrolü (6136/2521): Fiziki ruhsat kontrolü sonrası onaylanır. {(string.IsNullOrWhiteSpace(request.CustomerNote) ? string.Empty : request.CustomerNote.Trim())}".Trim()
                 : (string.IsNullOrWhiteSpace(request.CustomerNote) ? null : request.CustomerNote.Trim()),
             SubmissionSource = requiresAdminBranchApproval ? "AiBranchApproval" : "ManualAdmin",
             ApprovedAt = requiresAdminBranchApproval ? null : DateTime.UtcNow,
@@ -2849,7 +2849,7 @@ public class ShipmentsController : ControllerBase
                 EstimatedDeliveryAt = (DateTime?)null,
                 AiCustomerWarning = effectiveCustomerWarning,
                 AssignedVehicle = (string?)null,
-                VehicleStatusLabel = "Özel Güvenlikli Sevk · Gizli",
+                VehicleStatusLabel = "Velo35 Özel Sevk",
                 IsHighSecurity = true,
                 RequiresOtpVerification = true,
                 HasRecipientEmail = !string.IsNullOrWhiteSpace(shipment.RecipientEmail),
@@ -3101,7 +3101,7 @@ public class ShipmentsController : ControllerBase
             EstimatedDeliveryAt = effectiveStatus == ShipmentStatus.Cancelled ? (DateTime?)null : shipment.EstimatedDeliveryAt,
             AiCustomerWarning = effectiveCustomerWarning,
             AssignedVehicle = (string?)null,
-            VehicleStatusLabel = "Özel Güvenlikli Sevk · Gizli",
+            VehicleStatusLabel = "Velo35 Özel Sevk",
             IsHighSecurity = true,
             RequiresOtpVerification = false,
             HasRecipientEmail = true,
@@ -4794,7 +4794,7 @@ public class ShipmentsController : ControllerBase
             return (
                 true,
                 false,
-                "Talep edilen ürün Türk mevzuatı (6136 sayılı Kanun ve tehlikeli/yasaklı madde düzenlemeleri) kapsamında taşınması kesinlikle yasak içerikler arasında yer aldığı için gönderi kaydı oluşturulamamaktadır.");
+                "Talep edilen içerik, ilgili mevzuat düzenlemeleri kapsamında taşınamadığı için gönderi kaydı oluşturulamamaktadır.");
         }
 
         // Oyuncak / su tabancası gibi yasal ürünleri ruhsatlı silah filtresine takmadan temiz geçir
@@ -4838,6 +4838,8 @@ public class ShipmentsController : ControllerBase
         var lowered = note.ToLower(CultureInfo.GetCultureInfo("tr-TR"));
         return lowered.Contains("mevzuat / şube ön kontrolü") ||
                lowered.Contains("mevzuat kontrolü (6136/2521)") ||
+               lowered.Contains("şube ön kontrolü (6136/2521)") ||
+               lowered.Contains("yalnızca şubeden kabul edilir") ||
                lowered.Contains("kapıdan alım yapmayın") ||
                lowered.Contains("talebi onaylayın") ||
                lowered.Contains("fiziki ruhsat kontrolü zorunludur");

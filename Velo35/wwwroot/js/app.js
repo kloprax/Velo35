@@ -158,11 +158,11 @@ function formatCurrency(amount) {
   })} ₺`;
 }
 
-// Müşteri uyarısının yüksek önemde olup olmadığını belirler (önemliyse sakin sarı yanıp sönme uygulanır)
+// Müşteri bilgilendirmesinin mevzuat / şube ön kontrolü gerektirip gerektirmediğini belirler (yalnızca bu durumda amber vurgu uygulanır)
 function isCriticalCustomerWarning(data) {
   if (!data || !data.aiCustomerWarning) return false;
-  if (data.isFragile || data.isColdChain || data.requiresBranchApproval || data.submissionSource === "AiBranchApproval") return true;
-  return /sigortasız|elektronik|laptop|bilgisayar|telefon|monitör|tablet|kırıl|cam|porselen|seramik|ilaç|aşı|medikal|soğuk zincir|bozulabilir|sıvı|hasar|sorumluluğu|ruhsat|silah|mevzuat|şube|6136|2521/i.test(data.aiCustomerWarning);
+  if (data.requiresBranchApproval || data.submissionSource === "AiBranchApproval") return true;
+  return /ruhsat|şube ön kontrol|6136|2521/i.test(data.aiCustomerWarning);
 }
 
 // HTML enjeksiyonunu (XSS) ve attribute kırılmalarını önlemek için 5 özel karakteri (&, <, >, ", ') güvenli hale getirir
@@ -603,7 +603,11 @@ function resetTrackingResultCard() {
     statusBadge.className = "badge";
   }
 
-  document.getElementById("tr-pending-notice")?.classList.add("hidden");
+  const pendingNoticeEl = document.getElementById("tr-pending-notice");
+  if (pendingNoticeEl) {
+    pendingNoticeEl.classList.remove("is-info");
+    pendingNoticeEl.classList.add("hidden");
+  }
   document.getElementById("tr-rejected-notice")?.classList.add("hidden");
   document.getElementById("tr-otp-gate")?.classList.add("hidden");
   document.getElementById("tr-otp-form")?.classList.add("hidden");
@@ -623,6 +627,7 @@ function resetTrackingResultCard() {
 
   resetTrackingStepperLabels();
 
+  document.getElementById("tr-meta-grid")?.classList.remove("hidden");
   document.getElementById("tr-timeline-heading")?.classList.remove("hidden");
   const timeline = document.getElementById("tr-timeline");
   if (timeline) {
@@ -680,8 +685,8 @@ function renderTrackingPayload(shipment) {
     if (isOtpLocked) {
       if (otpDesc) {
         otpDesc.textContent = shipment.hasRecipientEmail
-          ? `Bu gönderi koruma altındadır. Araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz. Aşama detaylarını görmek için ${shipment.maskedRecipientEmail || "alıcı e-postasına"} tek kullanımlık kod gönderebilirsiniz.`
-          : "Bu gönderi koruma altındadır. Alıcı e-postası tanımlı olmadığı için yalnızca genel aşama bilgisi gösterilmektedir.";
+          ? `Gönderi detaylarını ve hareket geçmişini görmek için alıcı e-postası (${shipment.maskedRecipientEmail}) üzerinden doğrulama yapabilirsiniz.`
+          : "Gönderi detayları gizlilik kapsamında sınırlı gösterilmektedir.";
       }
       if (otpSendBtn) otpSendBtn.classList.toggle("hidden", !shipment.hasRecipientEmail);
       if (otpForm && !shipment.hasRecipientEmail) otpForm.classList.add("hidden");
@@ -755,7 +760,9 @@ function renderTrackingPayload(shipment) {
   const isAirTransferEnRoute = !isPendingApproval && !isAdbHanded && isAirCargo && shipment.status === "InTransit" && !isBranchHold;
 
   const showNotice = isPendingApproval || isAwaitingBranchDropoff || isAwaitingDoorPickup || isBranchHold || isAdbHanded || isAirTransferEnRoute;
+  const isInfoNotice = isAwaitingBranchDropoff || isAwaitingDoorPickup || isAdbHanded || isAirTransferEnRoute;
   pendingNotice?.classList.toggle("hidden", !showNotice);
+  pendingNotice?.classList.toggle("is-info", showNotice && isInfoNotice);
   if (!showNotice) {
     if (pendingBadgeEl) pendingBadgeEl.textContent = "";
     if (pendingTextEl) pendingTextEl.textContent = "";
@@ -798,7 +805,7 @@ function renderTrackingPayload(shipment) {
     rejectedNotice.classList.toggle("hidden", !isRejected);
     if (isRejected && rejectedTextEl) {
       rejectedTextEl.textContent = shipment.rejectionNote ||
-        "Ön gönderi talebiniz onaylanmadı. Bu bilgilendirme kaydı 48 saat sonra otomatik olarak kaldırılır.";
+        "Ön gönderi talebiniz onaylanamadı. Detaylı bilgi için şubemizle iletişime geçebilirsiniz.";
     } else if (rejectedTextEl) {
       rejectedTextEl.textContent = "";
     }
@@ -839,7 +846,9 @@ function renderTrackingPayload(shipment) {
     });
   }
 
-  // Özet bilgiler
+  // Özet bilgiler (OTP kilitliyse gizle)
+  const metaGridEl = document.getElementById("tr-meta-grid");
+  metaGridEl?.classList.toggle("hidden", isOtpLocked);
   document.getElementById("tr-parties").textContent = `${shipment.senderName} → ${shipment.recipientName}`;
   const destinationText = isOtpLocked
     ? (isAirCargo ? `Hava Kargo → ${airCity}` : "Doğrulama sonrası görünür")
@@ -850,7 +859,7 @@ function renderTrackingPayload(shipment) {
 
   const vehicleLabelEl = document.getElementById("tr-vehicle-label");
   if (vehicleLabelEl) {
-    vehicleLabelEl.textContent = isHighSecurity ? "Sevk Güvenliği" : (isAirCargo ? "Taşıma Aşaması" : "Atanan Araç");
+    vehicleLabelEl.textContent = isHighSecurity ? "Taşıma Bilgisi" : (isAirCargo ? "Taşıma Aşaması" : "Atanan Araç");
   }
   document.getElementById("tr-vehicle").textContent = shipment.vehicleStatusLabel ||
     (shipment.status === "Cancelled" ? "—" : (shipment.assignedVehicle || "Atama bekleniyor"));
@@ -859,12 +868,17 @@ function renderTrackingPayload(shipment) {
     ? (isOtpLocked ? "Doğrulama gerekir" : "—")
     : formatDate(shipment.estimatedDeliveryAt);
 
-  // Müşteri uyarısı varsa önem derecesine göre göster
+  // Müşteri bilgilendirmesi varsa önem derecesine göre göster
   const aiWarnBox = document.getElementById("tr-ai-warning");
+  const aiWarnPrefix = document.getElementById("tr-ai-warning-prefix");
   const aiWarnText = document.getElementById("tr-ai-warning-text");
   if (shipment.aiCustomerWarning) {
+    const isCritical = isCriticalCustomerWarning(shipment);
+    if (aiWarnPrefix) {
+      aiWarnPrefix.innerHTML = `<span class="warn-dot" aria-hidden="true"></span>${isCritical ? "Önemli Bilgi:" : "Bilgilendirme:"}`;
+    }
     if (aiWarnText) aiWarnText.textContent = shipment.aiCustomerWarning;
-    aiWarnBox.classList.toggle("is-critical", isCriticalCustomerWarning(shipment));
+    aiWarnBox.classList.toggle("is-critical", isCritical);
     aiWarnBox.classList.remove("hidden");
   } else {
     if (aiWarnText) aiWarnText.textContent = "";
@@ -1819,11 +1833,11 @@ function initAiShipment() {
 
       if (err?.status === 422 && err?.payload?.code === "SECURITY_VIOLATION") {
         showInlineNotice(
-          err.message || "Girdiğiniz bilgilerde HTML etiketi veya zararlı kod parçacığı (XSS/script) tespit edildiği için güvenlik politikamız gereği işlem engellendi.",
+          err.message || "Girdiğiniz metinde desteklenmeyen özel karakterler veya biçimlendirme etiketleri bulunuyor. Lütfen yalnızca düz metin kullanın.",
           true,
           {
-            eyebrow: "Güvenlik Filtresi · XSS / Kod Koruması",
-            desc: "Gönderi talebi veritabanına kaydedilmedi. HTML etiketi veya script ifadelerini temizleyip yalnızca düz metin olarak tekrar deneyebilirsin.",
+            eyebrow: "Geçersiz Karakterler",
+            desc: "Gönderi kaydı oluşturulmadı. Özel işaret veya biçimlendirme etiketlerini temizleyip düz metin olarak tekrar deneyebilirsiniz.",
             showManualFallback: false
           }
         );
@@ -2119,29 +2133,35 @@ function updateShippingLabel(data) {
     const isOnlineBranchDropoff = !isPending && !data.isDoorPickup && data.trackingCode && data.trackingCode !== "VL-00000";
     if (isBranchApproval) {
       pendingBanner.textContent = isAirCargo
-        ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · ONAY SONRASI ADB ÇÖZÜM ORTAĞINA DEVREDİLİR"
-        : "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN DAĞITIMA ÇIKINCA ALICI MAİLİNE GİDER";
+        ? "Şube ön kontrolü · Kimlik ve ruhsat teyidi sonrası ADB çözüm ortağımıza devredilir."
+        : "Şube ön kontrolü · Gönderi kimlik ve ruhsat teyidi ile şubeden kabul edilir.";
+      pendingBanner.classList.add("is-branch-check");
       pendingBanner.classList.remove("hidden");
     } else if (isPendingApproval) {
       pendingBanner.textContent = isAirCargo
-        ? "ÖN KAYIT ALINDI · ONAY SONRASI ADB HAVA KARGO ÇÖZÜM ORTAĞINA DEVREDİLİR"
-        : "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU DAĞITIMA ÇIKINCA GÖNDERİLİR";
+        ? "Ön kayıt alındı · Onay sonrası ADB hava kargo çözüm ortağımıza devredilir."
+        : "Ön kayıt alındı · Onay ve dağıtım aşamasında teslimat PIN kodu alıcıya iletilir.";
+      pendingBanner.classList.remove("is-branch-check");
       pendingBanner.classList.remove("hidden");
     } else if (isOnlineBranchDropoff) {
-      pendingBanner.textContent = "ÖN KAYIT HAZIR · PAKETİ BU BARKODLA KONAK ŞUBESİNE TESLİM EDİN";
+      pendingBanner.textContent = "Şube ön kaydı · Paketinizi bu barkodla Konak şubesine teslim edebilirsiniz.";
+      pendingBanner.classList.remove("is-branch-check");
       pendingBanner.classList.remove("hidden");
     } else {
       pendingBanner.textContent = "";
+      pendingBanner.classList.remove("is-branch-check");
       pendingBanner.classList.add("hidden");
     }
   }
 
-  // Müşteri uyarısı (operasyonel taşıma rozetleri yalnızca personel/admin panelinde gösterilir)
+  // Müşteri bilgilendirmesi (operasyonel taşıma rozetleri yalnızca personel/admin panelinde gösterilir)
   const warnBox = document.getElementById("lbl-ai-warn");
   if (warnBox) {
     if (data.aiCustomerWarning) {
-      warnBox.innerHTML = `<strong class="warn-prefix"><span class="warn-dot" aria-hidden="true"></span>Uyarı:</strong><span>${escapeHtml(data.aiCustomerWarning)}</span>`;
-      warnBox.classList.toggle("is-critical", isCriticalCustomerWarning(data));
+      const isCritical = isCriticalCustomerWarning(data);
+      const prefixLabel = isCritical ? "Önemli Bilgi:" : "Bilgilendirme:";
+      warnBox.innerHTML = `<strong class="warn-prefix"><span class="warn-dot" aria-hidden="true"></span>${prefixLabel}</strong><span>${escapeHtml(data.aiCustomerWarning)}</span>`;
+      warnBox.classList.toggle("is-critical", isCritical);
       warnBox.classList.remove("hidden");
     } else {
       warnBox.innerHTML = "";
@@ -4895,7 +4915,7 @@ async function extractPlainTextFromBulkFile(file) {
     }
     // Adı değiştirilmiş makro dosyalarına (vbaProject.bin) karşı ikincil güvenlik kontrolü
     if (containsBinaryAsciiToken(bytes, "vbaProject.bin")) {
-      throw new Error("Güvenlik gereği makro (VBA) içeren dosyalar kabul edilmez. Lütfen dosyanızı makrosuz olarak kaydedip tekrar deneyin.");
+      throw new Error("Makro içeren dosyalar işlenememektedir. Lütfen dosyanızı standart .xlsx, .csv veya .docx formatında kaydedip tekrar yükleyin.");
     }
   }
 
@@ -5125,8 +5145,8 @@ function initBulkAiFileUpload() {
     // 1) Makro içeren Office dosyalarını frontend'de kesin reddet (.xlsm / .docm vb.)
     if (BULK_MACRO_EXTENSIONS.has(ext)) {
       showBulkError(
-        "Güvenlik Uyarısı · Makro İçeren Dosya Reddedildi",
-        `Güvenlik politikamız gereği makro içeren "${ext}" dosyaları kabul edilmez. Lütfen dosyanızı makrosuz .xlsx, .csv veya .docx formatında kaydedip tekrar yükleyin.`
+        "Desteklenmeyen Dosya Türü",
+        "Makro içeren dosyalar işlenememektedir. Lütfen dosyanızı standart .xlsx, .csv veya .docx formatında kaydedip tekrar yükleyin."
       );
       return;
     }

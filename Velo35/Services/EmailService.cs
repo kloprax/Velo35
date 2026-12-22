@@ -254,7 +254,7 @@ public class EmailService
         var htmlContent = $$"""
         <!DOCTYPE html>
         <html lang="tr">
-        <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Velo35 Güvenlik Doğrulaması</title></head>
+        <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Velo35 Takip Doğrulaması</title></head>
         <body bgcolor="#050507" style="margin:0;padding:20px 10px;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;">
           <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
             <tr><td align="center">
@@ -263,7 +263,7 @@ public class EmailService
                   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
                     <tr>
                       <td align="left" valign="middle"><img src="{{logoUrl}}" alt="velo35" width="22" height="22" style="vertical-align:middle;margin-right:6px;" /><strong style="font-size:18px;color:#FFFFFF;">velo35</strong></td>
-                      <td align="right" valign="middle"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#181A1F;border:1px solid #383E4A;color:#E5E7EB;font-size:11px;font-weight:600;">Güvenlik Doğrulaması</span></td>
+                      <td align="right" valign="middle"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#181A1F;border:1px solid #383E4A;color:#E5E7EB;font-size:11px;font-weight:600;">Takip Doğrulaması</span></td>
                     </tr>
                   </table>
                 </td></tr>
@@ -273,10 +273,10 @@ public class EmailService
                   <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin-bottom:20px;">
                     <tr>{{tilesHtml}}</tr>
                   </table>
-                  <p style="margin:0;font-size:13px;line-height:1.6;color:#B4B9C4;">Yüksek güvenlikli gönderinizin takip detaylarını görüntülemek için<br />bu kodu takip ekranına girin. Kod <strong>{{validMinutes}} dakika</strong> geçerlidir.</p>
+                  <p style="margin:0;font-size:13px;line-height:1.6;color:#B4B9C4;">Gönderi detaylarınızı görüntülemek için bu kodu takip ekranına girin.<br />Kod <strong>{{validMinutes}} dakika</strong> geçerlidir.</p>
                 </td></tr>
                 <tr><td align="center" style="padding:14px 20px 22px 20px;border-top:1px solid #1C1F26;">
-                  <img src="{{lockUrl}}" alt="" width="13" height="13" style="vertical-align:middle;margin-right:6px;" /><span style="font-size:12px;color:#8E94A0;">Güvenlik nedeniyle araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz.</span>
+                  <img src="{{lockUrl}}" alt="" width="13" height="13" style="vertical-align:middle;margin-right:6px;" /><span style="font-size:12px;color:#8E94A0;">Bu kod yalnızca bu sorgulama için tek kullanımlıktır.</span>
                 </td></tr>
               </table>
             </td></tr>
@@ -288,11 +288,11 @@ public class EmailService
         var textContent = $"""
         Merhaba {(string.IsNullOrWhiteSpace(shipment.RecipientName) ? "Sayın Alıcı" : shipment.RecipientName.Trim())},
 
-        {shipment.TrackingCode} takip kodlu yüksek güvenlikli gönderinizin takip detaylarını görüntülemek için tek kullanımlık doğrulama kodunuz:
+        {shipment.TrackingCode} takip kodlu gönderinizin detaylarını görüntülemek için tek kullanımlık doğrulama kodunuz:
 
         DOĞRULAMA KODU: {otpCode}
 
-        Bu kod {validMinutes} dakika geçerlidir. Güvenliğiniz için kimseyle paylaşmayın.
+        Bu kod {validMinutes} dakika geçerlidir.
 
         Velo35 Lojistik
         """;

@@ -10,10 +10,10 @@ namespace Velo35.Services;
 public static class InputSecurityGuard
 {
     public const string DefaultRejectionMessage =
-        "Girdiğiniz bilgilerde HTML etiketi veya zararlı kod parçacığı (XSS/script) tespit edildiği için güvenlik politikamız gereği işlem engellendi. Lütfen yalnızca düz metin olarak gerçek gönderi bilgilerinizi girin.";
+        "Girdiğiniz bilgilerde desteklenmeyen özel karakterler veya biçimlendirme etiketleri bulunuyor. Lütfen yalnızca düz metin olarak tekrar deneyin.";
 
     public const string FieldRejectionHint =
-        "HTML etiketi, script veya kod parçacığı içeremez.";
+        "Yalnızca düz metin kullanın; özel etiket veya kod ifadeleri içeremez.";
 
     // Explicitly dangerous HTML/SVG/script tags (even unclosed, e.g. "<img src=x onerror=..." or "<svg/onload=...")
     private static readonly Regex DangerousTagRegex = new(

@@ -1224,7 +1224,7 @@ function renderDispatchTab(openRoutes, myActive) {
   if (lockBanner && lockText) {
     if (hasActiveRoute) {
       const activeSummary = myActive.map((r) => `${r.dispatchCode} (${r.vehiclePlate})`).join(", ");
-      lockText.innerHTML = `<strong>Aktif Sefer Kilidi:</strong> Şu an üzerinde <span class="mono">${escapeHtml(activeSummary)}</span> seferi aktif. Yeni bir araçla ikinci kez çıkış yapmadan önce mevcut seferini tamamlamalısın.`;
+      lockText.innerHTML = `<strong>Devam Eden Sefer:</strong> Şu an üzerinde <span class="mono">${escapeHtml(activeSummary)}</span> seferi aktif. Yeni bir araçla ikinci kez çıkış yapmadan önce mevcut seferini tamamlamalısın.`;
       lockBanner.classList.remove("hidden");
     } else {
       lockBanner.classList.add("hidden");

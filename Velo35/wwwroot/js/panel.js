@@ -114,6 +114,8 @@ function isPreApprovalOperationNoteText(note) {
   const lowered = String(note).toLocaleLowerCase("tr-TR");
   return lowered.includes("mevzuat / şube ön kontrolü") ||
     lowered.includes("mevzuat kontrolü (6136/2521)") ||
+    lowered.includes("şube ön kontrolü (6136/2521)") ||
+    lowered.includes("yalnızca şubeden kabul edilir") ||
     lowered.includes("kapıdan alım yapmayın") ||
     lowered.includes("talebi onaylayın") ||
     lowered.includes("fiziki ruhsat kontrolü zorunludur");
@@ -1175,7 +1177,7 @@ async function loadShipments() {
               <option value="Delivered" ${shipment.status === "Delivered" ? "selected" : ""}>Teslim Edildi</option>
               <option value="Cancelled" ${shipment.status === "Cancelled" ? "selected" : ""}>İptal Edildi</option>
             </select>
-            <input type="text" class="form-input mono row-pin-input hidden" placeholder="PIN (boş = admin override)" maxlength="6">
+            <input type="text" class="form-input mono row-pin-input hidden" placeholder="PIN (isteğe bağlı)" maxlength="6">
             <div class="row-control-btns">
               <button type="button" class="btn btn-primary btn-sm row-update-btn">Güncelle</button>
               ${isEditable ? `<button type="button" class="btn btn-secondary btn-sm row-edit-btn">Düzenle</button>` : ""}
@@ -1193,9 +1195,9 @@ async function loadShipments() {
           shipment.status === "Cancelled";
         if (staffLocked) {
           const lockLabel = shipment.status === "OutForDelivery"
-            ? "Dağıtıcı sahada (salt okunur)"
+            ? "Dağıtıcı üzerinde"
             : (isAirInTransitToAdb
-              ? "ADB aktarma aracında (salt okunur)"
+              ? "ADB aktarmasında"
               : (shipment.isAirportHandedOver
                 ? "ADB uçuşa verildi"
                 : (shipment.status === "Delivered" ? "Teslim tamamlandı" : "İptal edildi")));
@@ -2130,7 +2132,7 @@ function printPanelThermalLabel(shipment) {
         <div>${escapeHtml(formatDate(shipment.createdAt))}</div>
       </div>
     </div>
-    <div class="pin-note">Güvenlik: 4 haneli teslimat PIN kodu etiket üzerinde basılmaz; yalnızca alıcı e-postasına gönderilir.</div>
+    <div class="pin-note">Teslimat PIN kodu gönderiniz dağıtıma çıktığında alıcıya e-posta ile iletilir.</div>
   </article>
   <script>window.onload = function () { window.focus(); window.print(); };</script>
 </body>
@@ -2422,7 +2424,7 @@ function initCounterDesk() {
     } else if (isBranchShelf) {
       if (deliverPinInput) {
         deliverPinInput.value = "";
-        deliverPinInput.placeholder = isAdmin ? "PIN (boş = override)" : "PIN (4 hane)";
+        deliverPinInput.placeholder = isAdmin ? "PIN (isteğe bağlı)" : "PIN (4 hane)";
       }
       if (deliverNoteInput) deliverNoteInput.value = "";
       deliverForm?.classList.remove("hidden");
@@ -3124,7 +3126,7 @@ function renderCurrentMapView() {
       : "";
     const pinSummary = stop.airCargoDestinationCode
       ? `ADB → ${stop.airCargoDestinationCode} (Terminal Devri)`
-      : (isAdminMap ? "Alıcı mailinde (Admin Override)" : "Alıcıdan alınacak");
+      : (isAdminMap ? "Alıcı e-postasında (Yetkili işlem)" : "Alıcıdan alınacak");
     const marker = window.L.marker(pt, {
       icon: createStopIcon(stop.sequence, color, isStopDone)
     }).bindPopup(`
@@ -3247,7 +3249,7 @@ function renderCourierManifest(route) {
         }
         <div style="display:flex; gap:6px; align-items:center;">
           <button type="button" class="btn btn-ghost btn-sm focus-stop-btn">Haritada gör</button>
-          ${!isDelivered && isAdminManifest ? `<button type="button" class="btn btn-primary btn-sm deliver-stop-btn">${stop.airCargoDestinationCode ? "ADB Devri (Override)" : "Teslim (Override)"}</button>` : ""}
+          ${!isDelivered && isAdminManifest ? `<button type="button" class="btn btn-primary btn-sm deliver-stop-btn">${stop.airCargoDestinationCode ? "ADB Devrini Tamamla" : "Yönetici Teslimi"}</button>` : ""}
         </div>
       </div>
     `;
@@ -3311,7 +3313,7 @@ function renderCourierManifest(route) {
       } catch (err) {
         showToast(err.message, "error");
         deliverBtn.disabled = false;
-        deliverBtn.textContent = isAirStop ? "ADB Devri (Override)" : "Teslim (Override)";
+        deliverBtn.textContent = isAirStop ? "ADB Devrini Tamamla" : "Yönetici Teslimi";
       }
     });
 
