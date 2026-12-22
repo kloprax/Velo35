@@ -163,7 +163,7 @@ public class OpenRouteService
             {
                 id = s.ShipmentId,
                 location = new[] { s.Longitude, s.Latitude },
-                amount = new[] { Math.Max(1, (int)Math.Ceiling(s.WeightKg)) },
+                amount = new[] { Math.Max(1, (int)Math.Round(s.WeightKg * 10.0, MidpointRounding.AwayFromZero)) },
                 skills = skills.Count > 0 ? skills.ToArray() : null,
                 service = 300,
                 priority = s.IsExpress ? 100 : 40
@@ -181,7 +181,7 @@ public class OpenRouteService
                 id = v.VehicleId,
                 profile = "driving-car",
                 start = new[] { HubLongitude, HubLatitude },
-                capacity = new[] { Math.Max(1, (int)Math.Floor(v.CapacityKg)) },
+                capacity = new[] { Math.Max(1, (int)Math.Floor(v.CapacityKg * 10.0)) },
                 skills = skills.Count > 0 ? skills.ToArray() : null
             };
         }).ToList();
@@ -238,6 +238,16 @@ public class OpenRouteService
 
                 if (orderedIds.Count > 0)
                     plans.Add(new OptimizedVehiclePlan(vehicleId, orderedIds));
+            }
+
+            var assignedCount = plans.Sum(p => p.OrderedShipmentIds.Count);
+            var hasUnassigned = doc.RootElement.TryGetProperty("unassigned", out var unassignedEl) &&
+                                unassignedEl.ValueKind == JsonValueKind.Array &&
+                                unassignedEl.GetArrayLength() > 0;
+            if (hasUnassigned || assignedCount < stops.Count)
+            {
+                _logger.LogWarning("ORS Optimization left {Missing} stop(s) unassigned; using local fallback.", stops.Count - assignedCount);
+                return (BuildFallbackPlans(stops, vehicles), false);
             }
 
             return plans.Count > 0 ? (plans, true) : (BuildFallbackPlans(stops, vehicles), false);
@@ -379,39 +389,95 @@ public class OpenRouteService
         IReadOnlyList<OptimizationStopInput> stops,
         IReadOnlyList<OptimizationVehicleInput> vehicles)
     {
-        // Order stops greedily from Konak Hub (nearest neighbor, Express gets 25% distance advantage)
+        // Two-pass greedy assignment to prevent specialized (cold-chain / pallet) starvation
         var remaining = stops.ToList();
-        var plans = new List<OptimizedVehiclePlan>();
+        var assignments = vehicles.ToDictionary(v => v.VehicleId, _ => new List<OptimizationStopInput>());
+        var usedWeights = vehicles.ToDictionary(v => v.VehicleId, _ => 0.0);
 
-        foreach (var vehicle in vehicles)
+        bool CanFit(OptimizationVehicleInput v, OptimizationStopInput s) =>
+            (!s.IsColdChain || v.HasColdChain) &&
+            (!s.IsPallet || v.CanCarryPallet) &&
+            (usedWeights[v.VehicleId] + s.WeightKg <= v.CapacityKg);
+
+        // Pass 1: Assign specialized stops (ColdChain first, then Pallet) to matching vehicles
+        var specializedStops = remaining
+            .Where(s => s.IsColdChain || s.IsPallet)
+            .OrderByDescending(s => s.IsColdChain)
+            .ThenByDescending(s => s.IsPallet)
+            .ThenByDescending(s => s.WeightKg)
+            .ToList();
+
+        foreach (var stop in specializedStops)
+        {
+            var chosenVehicle = vehicles
+                .Where(v => CanFit(v, stop))
+                .OrderByDescending(v => stop.IsColdChain && v.HasColdChain)
+                .ThenBy(v => v.CapacityKg - usedWeights[v.VehicleId])
+                .FirstOrDefault();
+
+            if (chosenVehicle != null)
+            {
+                assignments[chosenVehicle.VehicleId].Add(stop);
+                usedWeights[chosenVehicle.VehicleId] += stop.WeightKg;
+                remaining.Remove(stop);
+            }
+        }
+
+        // Pass 2: Assign remaining general stops preferring non-cold-chain vehicles first
+        var orderedVehicles = vehicles
+            .OrderBy(v => v.HasColdChain)
+            .ThenByDescending(v => v.CapacityKg)
+            .ToList();
+
+        foreach (var vehicle in orderedVehicles)
         {
             if (remaining.Count == 0) break;
 
-            var assigned = new List<int>();
-            double usedWeight = 0;
-            double curLat = HubLatitude;
-            double curLon = HubLongitude;
+            var list = assignments[vehicle.VehicleId];
+            double curLat = list.Count > 0 ? list[^1].Latitude : HubLatitude;
+            double curLon = list.Count > 0 ? list[^1].Longitude : HubLongitude;
 
             while (true)
             {
                 var candidate = remaining
-                    .Where(s => (!s.IsColdChain || vehicle.HasColdChain)
-                                && (!s.IsPallet || vehicle.CanCarryPallet)
-                                && (usedWeight + s.WeightKg <= vehicle.CapacityKg))
+                    .Where(s => CanFit(vehicle, s))
                     .OrderBy(s => HaversineKm(curLat, curLon, s.Latitude, s.Longitude) * (s.IsExpress ? 0.75 : 1.0))
                     .FirstOrDefault();
 
                 if (candidate == null) break;
 
-                assigned.Add(candidate.ShipmentId);
-                usedWeight += candidate.WeightKg;
+                list.Add(candidate);
+                usedWeights[vehicle.VehicleId] += candidate.WeightKg;
                 curLat = candidate.Latitude;
                 curLon = candidate.Longitude;
                 remaining.Remove(candidate);
             }
+        }
 
-            if (assigned.Count > 0)
-                plans.Add(new OptimizedVehiclePlan(vehicle.VehicleId, assigned));
+        // Order each vehicle's stops by nearest-neighbor from Konak Hub (Express favored)
+        var plans = new List<OptimizedVehiclePlan>();
+        foreach (var vehicle in vehicles)
+        {
+            var pool = assignments[vehicle.VehicleId];
+            if (pool.Count == 0) continue;
+
+            var orderedIds = new List<int>(pool.Count);
+            var localRemaining = pool.ToList();
+            double curLat = HubLatitude;
+            double curLon = HubLongitude;
+
+            while (localRemaining.Count > 0)
+            {
+                var next = localRemaining
+                    .OrderBy(s => HaversineKm(curLat, curLon, s.Latitude, s.Longitude) * (s.IsExpress ? 0.75 : 1.0))
+                    .First();
+                orderedIds.Add(next.ShipmentId);
+                curLat = next.Latitude;
+                curLon = next.Longitude;
+                localRemaining.Remove(next);
+            }
+
+            plans.Add(new OptimizedVehiclePlan(vehicle.VehicleId, orderedIds));
         }
 
         return plans;

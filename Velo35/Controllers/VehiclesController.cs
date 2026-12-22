@@ -52,12 +52,18 @@ public class VehiclesController : ControllerBase
             return BadRequest(new { message = InputSecurityGuard.DefaultRejectionMessage });
         }
 
+        if (string.IsNullOrWhiteSpace(request.LicensePlate) || string.IsNullOrWhiteSpace(request.MakeModel))
+            return BadRequest(new { message = "Plaka ve marka/model bilgisi zorunludur." });
+
+        if (request.CapacityKg <= 0)
+            return BadRequest(new { message = "Araç kapasitesi 0 kg'dan büyük olmalıdır." });
+
         var normalizedPlate = request.LicensePlate.Trim().ToUpper();
         if (await _context.Vehicles.AnyAsync(v => v.LicensePlate == normalizedPlate))
             return BadRequest(new { message = "Bu plaka zaten kayıtlı." });
 
-        if (!Enum.TryParse<VehicleType>(request.Type, true, out var vehicleType))
-            return BadRequest(new { message = "Geçersiz araç tipi. (Motokurye, Panelvan, Kamyonet, Frigorifik)" });
+        if (!Enum.TryParse<VehicleType>(request.Type, true, out var vehicleType) || !Enum.IsDefined(typeof(VehicleType), vehicleType))
+            return BadRequest(new { message = "Geçersiz araç tipi. (Motorcycle, Van, Truck, Refrigerated)" });
 
         var vehicle = new Vehicle
         {
@@ -65,7 +71,7 @@ public class VehiclesController : ControllerBase
             MakeModel = request.MakeModel.Trim(),
             Type = vehicleType,
             CapacityKg = request.CapacityKg,
-            HasColdChain = request.HasColdChain,
+            HasColdChain = vehicleType == VehicleType.Refrigerated || request.HasColdChain,
             IsAvailable = true
         };
 
@@ -83,6 +89,9 @@ public class VehiclesController : ControllerBase
         var vehicle = await _context.Vehicles.FindAsync(id);
         if (vehicle == null)
             return NotFound(new { message = "Araç bulunamadı." });
+
+        if (isAvailable && await _context.DeliveryRoutes.AnyAsync(r => !r.IsCompleted && r.VehicleId == id))
+            return Conflict(new { message = $"{vehicle.LicensePlate} aktif bir seferde görevli; önce ilgili seferi tamamlayın." });
 
         vehicle.IsAvailable = isAvailable;
         await _context.SaveChangesAsync();

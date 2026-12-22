@@ -204,7 +204,7 @@
           <div class="pending-approval-banner hidden" id="pending-approval-banner" role="status">
             <div class="pending-approval-copy">
               <span class="badge badge-warn">Onayınızı Bekliyor</span>
-              <span>Manuel formdan gelen <strong class="mono" id="pending-approval-count">0</strong> gönderi talebi adres ve içerik kontrolü bekliyor. Onaylanmadan sabah dağıtımına dahil edilmezler.</span>
+              <span>Onay bekleyen <strong class="mono" id="pending-approval-count">0</strong> gönderi talebi (manuel / mevzuat) kontrol bekliyor. Onaylanmadan sabah dağıtımına dahil edilmezler.</span>
             </div>
             <div class="toolbar-group">
               <button type="button" class="btn btn-primary btn-sm" id="filter-pending-approval-btn">Onay bekleyenleri filtrele</button>
@@ -227,6 +227,9 @@
               </button>
               <button type="button" class="filter-pill hidden" data-quick-filter="held-branch" id="qf-held-btn">
                 Şubede Bekleyen (2/2) <strong class="mono" id="qf-held-count">0</strong>
+              </button>
+              <button type="button" class="filter-pill hidden" data-quick-filter="air-partner" id="qf-air-partner-btn">
+                Hava Kargo / Partner Devri <strong class="mono" id="qf-air-partner-count">0</strong>
               </button>
             </div>
             <div class="toolbar-group">
@@ -1148,7 +1151,7 @@
           </div>
         </div>
 
-        <p style="font-size:0.8rem; color:var(--text-muted); margin-top:-4px; margin-bottom:14px;">
+        <p id="qd-info-note" style="font-size:0.8rem; color:var(--text-muted); margin-top:-4px; margin-bottom:14px;">
           Onayladığınızda kargolar <strong>Dağıtımda</strong> durumuna geçer, ORS yol rotası oluşturulur ve alıcılara 4 haneli teslimat PIN kodu e-posta ile iletilir.
         </p>
 
@@ -1201,6 +1204,6 @@
   <script src="lib/zxing/zxing-reader.iife.js?v=3.1.9" defer></script>
   <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
   <script src="js/barcode.js?v=20261221q" defer></script>
-  <script src="js/panel.js?v=20261221u" defer></script>
+  <script src="js/panel.js?v=20261222b" defer></script>
 </body>
 </html>

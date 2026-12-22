@@ -599,9 +599,13 @@ public class RoutesController : ControllerBase
         if (isCourier && (!currentUserId.HasValue || route.AssignedCourierId != currentUserId.Value))
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Yalnızca size atanmış seferi tamamlayabilirsiniz." });
 
-        var remainingActiveStops = route.Shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery);
+        var remainingActiveStops = route.Shipments.Count(s =>
+            s.Status == ShipmentStatus.OutForDelivery ||
+            (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode) &&
+             s.Status == ShipmentStatus.InTransit &&
+             !s.IsAirportHandedOver));
         if (remainingActiveStops > 0)
-            return BadRequest(new { message = $"Seferi tamamlamadan önce kalan {remainingActiveStops} durağı 'Teslim Edildi' veya 'Şubeye İade / Aktarmada' olarak işaretleyin." });
+            return BadRequest(new { message = $"Seferi tamamlamadan önce kalan {remainingActiveStops} durağı 'Teslim Edildi', 'Havalimanına Devredildi' veya 'Şubeye İade' olarak işaretleyin." });
 
         // Teslim edilemeyip şubeye iade edilen (InTransit) kargoların sefer bağını çöz ki 2. deneme için tekrar havuza dönebilsinler
         // Havalimanına devredilen (IsAirportHandedOver) veya 2. denemeyi aşan paketler İzmir dağıtım havuzuna geri sokulmaz
@@ -723,6 +727,8 @@ public class RoutesController : ControllerBase
 
         // 2. Choose vehicle pool (explicit user/courier choice OR automatic optimal selection)
         double totalWeightKg = Math.Round(pendingShipments.Sum(s => s.WeightKg), 1);
+        double totalBillableLoad = Math.Round(pendingShipments.Sum(s => Math.Max(s.WeightKg, s.VolumetricWeight)), 1);
+        double maxStopDesi = pendingShipments.Max(s => s.VolumetricWeight);
         bool requiresColdChain = pendingShipments.Any(s => s.IsColdChain);
         bool hasPallet = pendingShipments.Any(s => s.PackageType == PackageType.Pallet);
         double maxStopDistanceKm = pendingShipments.Max(s => s.District.DistanceFromKonakKm);
@@ -747,7 +753,9 @@ public class RoutesController : ControllerBase
                 totalWeightKg,
                 requiresColdChain,
                 hasPallet,
-                maxStopDistanceKm);
+                maxStopDistanceKm,
+                totalBillableLoad,
+                maxStopDesi);
 
             if (candidateVehicles.Count == 0)
                 return (new List<DeliveryRoute>(), 409, $"{corridorLabel} koridorundaki yük profiline uygun müsait araç bulunamadı.");
@@ -817,9 +825,10 @@ public class RoutesController : ControllerBase
                     if (s.IsExpress) flags.Add("EKSPRES");
                     if (s.IsFragile) flags.Add("KIRILACAK");
                     if (s.IsColdChain) flags.Add("SOĞUK ZİNCİR");
-                    if (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)) flags.Add($"ADB→{s.AirCargoDestinationCode}");
+                    if (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)) flags.Add($"ADB HAVALİMANI AKTARMA→{s.AirCargoDestinationCode}");
                     var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
-                    var noteText = !string.IsNullOrWhiteSpace(s.AiOperationNote) ? $" (Not: {s.AiOperationNote})" : "";
+                    var cleanOpNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote);
+                    var noteText = !string.IsNullOrWhiteSpace(cleanOpNote) ? $" (Not: {cleanOpNote})" : "";
                     return $"{i + 1}. {s.TrackingCode} | {s.District.Name} - {s.StreetAddress} | {s.RecipientName} | {s.WeightKg} kg{flagText}{noteText}";
                 }).ToList();
 
@@ -845,10 +854,11 @@ public class RoutesController : ControllerBase
                 }
             }
 
+            var usedGeminiBrief = !string.IsNullOrWhiteSpace(aiBrief);
             aiBrief ??= BuildDeterministicBrief(corridorLabel, vehicle, orderedShipments, routeWeightKg, directions.TotalDistanceKm, totalEstimatedMinutes);
 
             var providerLabel = (usedLiveOptimization || directions.UsedLiveOrs)
-                ? (includeAiBrief ? "OpenRouteService + Gemini" : "OpenRouteService")
+                ? (usedGeminiBrief ? "OpenRouteService + Gemini" : "OpenRouteService")
                 : "Yerel Optimizasyon";
 
             // Otomatik veya seçili dağıtıcı ataması (kuyrukta boşta aktif kurye varsa tek aktif sefer kuralıyla ata)
@@ -883,27 +893,51 @@ public class RoutesController : ControllerBase
                 var shipment = orderedShipments[i];
                 var leg = i < directions.StopLegs.Count ? directions.StopLegs[i] : new LegMetric(0, 0);
 
-                // Seçenek B: Teslimat PIN kodu güvenlik gereği kargo dağıtıma çıktığı anda üretilir (tekrar dağıtıma çıkıyorsa yenilenir)
-                var wasPreviouslyDispatched = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
-                shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
-                ShipmentsController.ClearPinLockout(shipment.Id);
-
-                shipment.DeliveryRouteId = route.Id;
-                shipment.Status = ShipmentStatus.OutForDelivery;
-                shipment.RouteStopOrder = i + 1;
-                shipment.LegDistanceKm = leg.DistanceKm;
-                shipment.LegDurationMinutes = leg.DurationMinutes;
-
-                _context.ShipmentEvents.Add(new ShipmentEvent
+                var isAirCargo = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
+                if (isAirCargo)
                 {
-                    ShipmentOrderId = shipment.Id,
-                    Status = ShipmentStatus.OutForDelivery,
-                    Description = $"{dispatchCode} seferiyle {vehicle.LicensePlate} ({vehicle.MakeModel}) aracına {i + 1}. durak olarak yüklendi, dağıtıma çıktı{courierSuffix}.",
-                    PerformedByUserId = userId
-                });
+                    // Hava kargo gönderileri müşteriye dağıtım değil ADB Havalimanı Kargo Terminaline aktarmadır; PIN üretilmez/e-posta atılmaz
+                    shipment.DeliveryPin = "----";
+                    ShipmentsController.ClearPinLockout(shipment.Id);
 
-                if (!string.IsNullOrWhiteSpace(shipment.RecipientEmail))
-                    dispatchedEmailTargets.Add((shipment, wasPreviouslyDispatched));
+                    shipment.DeliveryRouteId = route.Id;
+                    shipment.Status = ShipmentStatus.InTransit;
+                    shipment.RouteStopOrder = i + 1;
+                    shipment.LegDistanceKm = leg.DistanceKm;
+                    shipment.LegDurationMinutes = leg.DurationMinutes;
+
+                    _context.ShipmentEvents.Add(new ShipmentEvent
+                    {
+                        ShipmentOrderId = shipment.Id,
+                        Status = ShipmentStatus.InTransit,
+                        Description = $"{dispatchCode} seferiyle {vehicle.LicensePlate} ({vehicle.MakeModel}) aracına {i + 1}. durak olarak yüklendi; ADB Havalimanı Kargo Terminaline aktarma için sevk edildi ({shipment.AirCargoDestinationCode}){courierSuffix}.",
+                        PerformedByUserId = userId
+                    });
+                }
+                else
+                {
+                    // Seçenek B: Teslimat PIN kodu güvenlik gereği kargo dağıtıma çıktığı anda üretilir (tekrar dağıtıma çıkıyorsa yenilenir)
+                    var wasPreviouslyDispatched = !string.IsNullOrWhiteSpace(shipment.DeliveryPin) && shipment.DeliveryPin != "----";
+                    shipment.DeliveryPin = _logisticsEngine.GenerateDeliveryPin();
+                    ShipmentsController.ClearPinLockout(shipment.Id);
+
+                    shipment.DeliveryRouteId = route.Id;
+                    shipment.Status = ShipmentStatus.OutForDelivery;
+                    shipment.RouteStopOrder = i + 1;
+                    shipment.LegDistanceKm = leg.DistanceKm;
+                    shipment.LegDurationMinutes = leg.DurationMinutes;
+
+                    _context.ShipmentEvents.Add(new ShipmentEvent
+                    {
+                        ShipmentOrderId = shipment.Id,
+                        Status = ShipmentStatus.OutForDelivery,
+                        Description = $"{dispatchCode} seferiyle {vehicle.LicensePlate} ({vehicle.MakeModel}) aracına {i + 1}. durak olarak yüklendi, dağıtıma çıktı{courierSuffix}.",
+                        PerformedByUserId = userId
+                    });
+
+                    if (!string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+                        dispatchedEmailTargets.Add((shipment, wasPreviouslyDispatched));
+                }
             }
 
             route.Shipments = orderedShipments;
@@ -956,12 +990,17 @@ public class RoutesController : ControllerBase
         double totalWeightKg,
         bool requiresColdChain,
         bool hasPallet,
-        double maxStopDistanceKm)
+        double maxStopDistanceKm,
+        double totalBillableLoad = 0,
+        double maxStopDesi = 0)
     {
         if (availableVehicles.Count == 0)
             return new List<Vehicle>();
 
-        var eligibleVehicles = maxStopDistanceKm > LogisticsEngine.MotorcycleMaxDistanceKm
+        var blockMotorcycle = maxStopDistanceKm > LogisticsEngine.MotorcycleMaxDistanceKm ||
+                              maxStopDesi > 20 ||
+                              totalBillableLoad > 25;
+        var eligibleVehicles = blockMotorcycle
             ? availableVehicles.Where(v => v.Type != VehicleType.Motorcycle).ToList()
             : availableVehicles;
 
@@ -974,7 +1013,9 @@ public class RoutesController : ControllerBase
             totalWeightKg,
             requiresColdChain,
             hasPallet,
-            maxStopDistanceKm);
+            maxStopDistanceKm,
+            totalBillableLoad,
+            maxStopDesi);
 
         if (singleVehicle != null)
             return new List<Vehicle> { singleVehicle };
@@ -1026,6 +1067,17 @@ public class RoutesController : ControllerBase
         var specialText = specials.Count > 0
             ? $" Özel öncelikler ({string.Join(", ", specials)}) için paketleri korumalı sabitleyin."
             : "";
+
+        var allAirCargo = stops.All(s => !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode));
+        if (allAirCargo)
+        {
+            return $"ADB Havalimanı Kargo Terminali çözüm ortağı devri için {vehicle.LicensePlate} aracına {stops.Count} hava kargo paketi ({totalWeightKg:F1} kg, {totalDistanceKm:F1} km, ~{estimatedMinutes} dk) yüklendi. Terminalde teslimat PIN'i gerekmez; devir onayı sonrası alıcılar otomatik bilgilendirilir.{specialText}";
+        }
+
+        if (stops.Count == 1)
+        {
+            return $"{corridorLabel} Koridoru için {vehicle.LicensePlate} aracına tek durak ({first.District.Name} — {first.TrackingCode}, {totalWeightKg:F1} kg, {totalDistanceKm:F1} km, ~{estimatedMinutes} dk) atandı. Kolay erişimli sabit yükleme yapın.{specialText}";
+        }
 
         return $"{corridorLabel} Koridoru için {vehicle.LicensePlate} aracına {stops.Count} durak ({totalWeightKg:F1} kg, {totalDistanceKm:F1} km, ~{estimatedMinutes} dk) atandı. " +
                $"Son durak ({last.District.Name}) iç kısma, ilk durak ({first.District.Name} — {first.TrackingCode}) kapıya yakın olacak şekilde yükleyin.{specialText}";
@@ -1107,7 +1159,7 @@ public class RoutesController : ControllerBase
                 s.IsPickedUp,
                 s.DeliveryAttemptCount,
                 s.IsAirportHandedOver,
-                s.AiOperationNote,
+                AiOperationNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote),
                 s.LegDistanceKm,
                 s.LegDurationMinutes,
                 Status = s.Status.ToString()

@@ -348,7 +348,8 @@ public class GeminiService
         OpenRouteService ile optimize edilmiş sefer ve durak sırasını inceleyip dağıtıcı (kurye) için 2-3 cümlelik net, pratik ve profesyonel bir Türkçe sefer brifingi üret.
         SADECE {"brief": "..."} biçiminde geçerli JSON döndür.
         İçerikte:
-        - Araca yükleme sırasını (son duraklar içe, ilk durak kapıya yakın) ve varsa ekspres, kırılacak, soğuk zincir veya ADB hava kargo önceliklerini belirt.
+        - Birden fazla farklı teslimat durağı varsa araca yükleme sırasını (son duraklar içe, ilk durak kapıya yakın) belirt; tek duraklı veya tüm durakları ADB Havalimanı olan seferlerde iç/dış yükleme sırası tekrar etme.
+        - ADB Havalimanı hava kargo durakları müşteriye dağıtım değil terminal aktarmasıdır; bu duraklar için PIN/müşteri teslimi yerine ADB kargo terminaline devir vurgusu yap.
         - Eksik adres/alıcı notu bulunan bir durak varsa çıkış öncesi teyit uyarısı düş.
         - Gereksiz selamlama veya madde işareti kullanma; tek akıcı paragraf yaz.
         """;
@@ -730,9 +731,9 @@ public class GeminiService
              * Bu ürünleri yasaklı sayıp tamamen reddetme; ancak normal kurye ile kapıdan da kabul etme!
              * Diğer zorunlu bilgiler (gönderici/alıcı ad soyad, telefonlar, ilçe, adres) eksiksizse `isProhibitedContent: false` ve `requiresBranchApproval: true` döndür (eksik alan varsa normal şekilde eksik alanları sor).
              * `requiresBranchApproval: true` olduğunda `aiCustomerWarning` alanına MUTLAKA şu kapsamda net, kibar Türkçe bilgilendirme yaz:
-               "6136 / 2521 sayılı mevzuat gereği ruhsata tabi silah gönderileri kapıdan kurye ile alınamamaktadır. Kimlik aslınız, geçerli taşıma/bulundurma ruhsatınız (veya yivsiz tüfek ruhsatnamesi / fatura / nakil belgesi aslı) ile birlikte silahı boş ve mühimmatsız olarak yalnızca Velo35 şubesine fiziki kontrol için teslim etmenizi rica ederiz. Ön kayıt takip kodunuz oluşturulmuştur; teslimat PIN kodunuz şubeye fiziki teslim ve belge doğrulaması tamamlandıktan sonra verilecektir."
+               "6136 / 2521 sayılı mevzuat gereği ruhsata tabi silah gönderileri kapıdan kurye ile alınamamaktadır. Kimlik aslınız, geçerli taşıma/bulundurma ruhsatınız (veya yivsiz tüfek ruhsatnamesi / fatura / nakil belgesi aslı) ile birlikte silahı boş ve mühimmatsız olarak yalnızca Velo35 şubesine fiziki kontrol için teslim etmenizi rica ederiz. Ön kayıt takip kodunuz oluşturulmuştur; teslimat PIN kodu gönderiniz dağıtıma çıktığında alıcının e-posta adresine iletilecektir (hava kargo gönderilerinde PIN kullanılmaz)."
              * `aiOperationNote` alanına mutlaka şube personeli için şu iç kontrol talimatını yaz:
-               "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu doğrulayıp ardından onaylayın; PIN onay anında üretilir."
+               "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu doğrulayıp ardından onaylayın; teslimat PIN kodu dağıtıma çıkıldığında üretilir."
         3. Görsel varsa üzerindeki tüm yazıları (gönderici, alıcı, telefon, açık adres, ilçe, fatura/sipariş bilgisi, kırılacak veya soğuk zincir ibareleri) dikkatlice oku. Fotoğraftaki nesneyi veya paketi değerlendirip içeriği, paket tipini, ağırlığı ve desiyi gerçekçi belirle.
         4. Ses kaydı varsa Türkçe konuşmayı dikkatlice dinleyip tüm gönderi ayrıntılarını çıkar. Çelişki varsa yazılı metni önceliklendir.
         5. Gönderi İzmir dışı bir şehre (İstanbul, Ankara, Antalya, yurtdışı vb.) uçakla/hava kargo ile gidecekse `districtName` değerini "ADB Havalimanı Kargo Terminali" yap ve `airCargoDestinationCode` alanına 3 harfli IATA kodunu yaz (IST, ESB, AYT vb.). Şehir içi ise ve geçerli bir İzmir ilçesi (veya Bostanlı, Alsancak, Göztepe, Hatay, Şirinyer, Özkanlar gibi kesin bilinen bir semt) belirtilmişse ilgili İzmir ilçesini yaz; belirtilmediyse `districtName` "" olsun. Şehir içi ise `airCargoDestinationCode` null olsun.

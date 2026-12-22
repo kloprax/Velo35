@@ -129,6 +129,8 @@ public record RejectShipmentRequest(string? Reason = null);
 
 public record ResendPinRequest(bool Regenerate = false, string? RecipientEmail = null);
 
+public record VerifyTrackingOtpRequest(string Otp);
+
 public record BulkAiParseRequest(
     string Text,
     string? FileName = null

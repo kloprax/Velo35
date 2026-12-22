@@ -324,7 +324,7 @@ public class LogisticsEngine
         }
 
         decimal volumeFee = CalculateTieredVolumeFee(billableWeight);
-        decimal fragileFee = isFragile ? 55m : 0m;
+        decimal fragileFee = 0m;
         decimal coldChainFee = isColdChain ? 180m : 0m;
 
         string? airZoneLabel = null;
@@ -692,11 +692,13 @@ public class LogisticsEngine
         double totalWeightKg,
         bool requiresColdChain,
         bool hasPallet,
-        double maxStopDistanceKm = 0)
+        double maxStopDistanceKm = 0,
+        double totalBillableLoad = 0,
+        double maxStopDesi = 0)
     {
         var candidates = vehicles.Where(v => v.IsAvailable && v.CapacityKg >= totalWeightKg);
 
-        if (maxStopDistanceKm > MotorcycleMaxDistanceKm)
+        if (maxStopDistanceKm > MotorcycleMaxDistanceKm || maxStopDesi > 20 || totalBillableLoad > 25)
         {
             candidates = candidates.Where(v => v.Type != VehicleType.Motorcycle);
         }
@@ -708,7 +710,7 @@ public class LogisticsEngine
                              .FirstOrDefault();
         }
 
-        if (hasPallet)
+        if (hasPallet || maxStopDesi > 1200 || totalBillableLoad > 1200)
         {
             return candidates.Where(v => v.Type == VehicleType.Truck || v.Type == VehicleType.Van)
                              .OrderByDescending(v => v.Type == VehicleType.Truck)

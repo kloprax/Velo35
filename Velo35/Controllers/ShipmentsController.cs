@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Security.Claims;
+using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
@@ -39,6 +40,13 @@ public class ShipmentsController : ControllerBase
     private const int MaxFailedPinAttempts = 5;
     private const int PinLockoutMinutes = 15;
     private static readonly ConcurrentDictionary<int, (int Failures, DateTime LockedUntilUtc)> PinFailureTracker = new();
+
+    // 6-digit tracking OTP protection for high-security shipments (firearms / jewelry / valuables)
+    private const int TrackingOtpValidMinutes = 10;
+    private const int TrackingOtpCooldownSeconds = 45;
+    private const int TrackingOtpMaxFailedAttempts = 5;
+    private const int TrackingOtpLockoutMinutes = 15;
+    private static readonly ConcurrentDictionary<string, (string Code, DateTime ExpiresAtUtc, DateTime LastSentAtUtc, int FailedAttempts, DateTime LockedUntilUtc)> TrackingOtpStore = new();
 
     public static void ClearPinLockout(int shipmentId) => PinFailureTracker.TryRemove(shipmentId, out _);
 
@@ -927,7 +935,7 @@ public class ShipmentsController : ControllerBase
 
             var initialStatus = requiresBranchApproval ? ShipmentStatus.PendingApproval : ShipmentStatus.Received;
             var customerWarning = requiresBranchApproval
-                ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu şube onayı sonrası yalnızca alıcının e-posta adresine gönderilir."
+                ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu gönderiniz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilir (hava kargo gönderilerinde PIN kullanılmaz)."
                 : (!string.IsNullOrWhiteSpace(item.AiCustomerWarning)
                     ? item.AiCustomerWarning.Trim()
                     : BuildCustomerWarningForManual(item.IsFragile, item.IsColdChain, trimmedContent));
@@ -1214,7 +1222,7 @@ public class ShipmentsController : ControllerBase
         if (requiresBranchApproval)
         {
             const string defaultBranchWarning =
-                "6136 / 2521 sayılı mevzuat gereği ruhsata tabi silah gönderileri kapıdan kurye ile alınamamaktadır. Kimlik aslınız, geçerli taşıma/bulundurma ruhsatınız (veya yivsiz tüfek ruhsatnamesi / fatura / nakil belgesi aslı) ile birlikte silahı boş ve mühimmatsız olarak yalnızca Velo35 şubesine fiziki kontrol için teslim etmenizi rica ederiz. Ön kayıt takip kodunuz oluşturulmuştur; teslimat PIN kodunuz şubeye fiziki teslim ve belge doğrulaması tamamlandıktan sonra yalnızca alıcının e-posta adresine gönderilecektir.";
+                "6136 / 2521 sayılı mevzuat gereği ruhsata tabi silah gönderileri kapıdan kurye ile alınamamaktadır. Kimlik aslınız, geçerli taşıma/bulundurma ruhsatınız (veya yivsiz tüfek ruhsatnamesi / fatura / nakil belgesi aslı) ile birlikte silahı boş ve mühimmatsız olarak yalnızca Velo35 şubesine fiziki kontrol için teslim etmenizi rica ederiz. Ön kayıt takip kodunuz oluşturulmuştur; teslimat PIN kodu gönderiniz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilecektir (hava kargo gönderilerinde PIN kullanılmaz).";
 
             if (string.IsNullOrWhiteSpace(customerWarning))
             {
@@ -1222,7 +1230,7 @@ public class ShipmentsController : ControllerBase
             }
             else if (!customerWarning.Contains("PIN", StringComparison.OrdinalIgnoreCase))
             {
-                customerWarning = $"{customerWarning} Teslimat PIN kodunuz şubeye fiziki teslim ve belge kontrolü tamamlandıktan sonra yalnızca alıcının e-posta adresine gönderilecektir.";
+                customerWarning = $"{customerWarning} Teslimat PIN kodu gönderiniz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilecektir.";
             }
         }
 
@@ -1233,7 +1241,7 @@ public class ShipmentsController : ControllerBase
         if (requiresBranchApproval)
         {
             const string defaultBranchOpNote =
-                "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu fiziki olarak doğrulayıp ardından talebi onaylayın; teslimat PIN kodu onay anında üretilir.";
+                "MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN. Şubede kimlik, ruhsat/nakil belgesi aslını ve silahın boş/mühimmatsız olduğunu fiziki olarak doğrulayıp ardından talebi onaylayın; teslimat PIN kodu dağıtıma çıkıldığında üretilir.";
             if (string.IsNullOrWhiteSpace(operationNote))
                 operationNote = defaultBranchOpNote;
             else if (!operationNote.Contains("6136", StringComparison.OrdinalIgnoreCase) && !operationNote.Contains("ŞUBE", StringComparison.OrdinalIgnoreCase))
@@ -1248,7 +1256,7 @@ public class ShipmentsController : ControllerBase
             ? $" Adresten alım ({originDistrict.Name}) için kurye planlandı."
             : " Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde dağıtım havuzuna alınır.";
         var initialEventDescription = requiresBranchApproval
-            ? "Mevzuat ve ruhsat ön kontrolü için ön kayıt oluşturuldu. Gönderi yalnızca kimlik ve ruhsat belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilir; teslimat PIN kodu şube tesliminde üretilecektir."
+            ? "Mevzuat ve ruhsat ön kontrolü için ön kayıt oluşturuldu. Gönderi yalnızca kimlik ve ruhsat belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilir; teslimat PIN kodu dağıtıma çıkıldığında oluşturulacaktır."
             : (airCargoCode == null
                 ? $"Ön kayıt oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru).{pickupEventNote}"
                 : $"Şehir dışı hava kargo ön kaydı oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}).{pickupEventNote}");
@@ -1657,7 +1665,7 @@ public class ShipmentsController : ControllerBase
             originDistrict);
 
         var customerWarning = isRegulatedFirearm
-            ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu şube onayı tamamlandığında yalnızca alıcının e-posta adresine gönderilir."
+            ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu gönderiniz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilir (hava kargo gönderilerinde PIN kullanılmaz)."
             : BuildCustomerWarningForManual(request.IsFragile, request.IsColdChain, trimmedContent);
 
         var operationNote = isRegulatedFirearm
@@ -1721,10 +1729,10 @@ public class ShipmentsController : ControllerBase
                 {
                     Status = ShipmentStatus.PendingApproval,
                     Description = isRegulatedFirearm
-                        ? $"6136/2521 kapsamı şube ön kontrol talebi oluşturuldu ({district.Name}). Ruhsat kontrolü ve yönetici onayı sonrası teslimat PIN kodu alıcının e-posta adresine gönderilecektir."
+                        ? $"6136/2521 kapsamı şube ön kontrol talebi oluşturuldu ({district.Name}). Şube fiziki kontrolü ve onay ardından teslimat PIN kodu dağıtıma çıkıldığında alıcının e-posta adresine gönderilecektir."
                         : (airCargoCode == null
-                            ? $"Ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Operasyon ekibimizin adres teyidi bekleniyor; onay sonrası teslimat PIN kodu alıcının e-posta adresine gönderilecektir."
-                            : $"Şehir dışı hava kargo ön talebi oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}). Operasyon ekibimizin adres teyidi bekleniyor; onay sonrası teslimat PIN kodu alıcının e-posta adresine gönderilecektir.")
+                            ? $"Ön gönderi talebi oluşturuldu ({district.Name} / {LogisticsEngine.GetCorridorLabel(district.Corridor)} Koridoru). Operasyon ekibimizin adres teyidi bekleniyor; teslimat PIN kodu dağıtıma çıkıldığında alıcının e-posta adresine gönderilecektir."
+                            : $"Şehir dışı hava kargo ön talebi oluşturuldu (İzmir → {GetAirCargoCityLabel(airCargoCode)}). Operasyon ekibimizin teyidi sonrası ADB Havalimanı'nda çözüm ortağımıza devredilecektir.")
                 }
             }
         };
@@ -1918,7 +1926,9 @@ public class ShipmentsController : ControllerBase
                 : (!shipment.IsPickedUp
                     ? $"{shipment.TrackingCode} adresten alım kaydı oluşturuldu. Alıcı bilgilendirme e-postası kurye paketi kapıdan aldığında gönderilecektir."
                     : (createdEmailSent
-                        ? $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; PIN dağıtıma çıkınca iletilecek."
+                        ? (!string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode)
+                            ? $"{shipment.TrackingCode} hava kargo kaydı oluşturuldu. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi."
+                            : $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu. Alıcıya ({shipment.RecipientEmail}) takip bilgilendirme e-postası gönderildi; PIN dağıtıma çıkınca iletilecek.")
                         : $"{shipment.TrackingCode} manuel kargo kaydı oluşturuldu.")),
             shipment.Id,
             shipment.TrackingCode,
@@ -1950,6 +1960,9 @@ public class ShipmentsController : ControllerBase
 
         if (shipment.Status == ShipmentStatus.Delivered || shipment.Status == ShipmentStatus.Cancelled)
             return BadRequest(new { message = "Teslim edilmiş veya iptal edilmiş kargolar düzenlenemez." });
+
+        if (shipment.IsAirportHandedOver)
+            return BadRequest(new { message = "ADB Havalimanı çözüm ortağına devredilmiş gönderi düzenlenemez." });
 
         if (shipment.Status == ShipmentStatus.OutForDelivery ||
             (shipment.DeliveryRouteId != null && shipment.DeliveryRoute is { IsCompleted: false }))
@@ -1998,6 +2011,7 @@ public class ShipmentsController : ControllerBase
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -2007,6 +2021,8 @@ public class ShipmentsController : ControllerBase
             return BadRequest(new { message = "Yalnızca 'Onay Bekliyor' durumundaki gönderiler onaylanabilir." });
 
         District targetDistrict = shipment.District;
+        var originalCustomerWarning = shipment.AiCustomerWarning;
+        var originalOperationNote = shipment.AiOperationNote;
         if (request != null)
         {
             var (isProhibited, _, complianceMessage) = EvaluateManualContentCompliance(request.ContentDescription, request.AiOperationNote);
@@ -2048,15 +2064,33 @@ public class ShipmentsController : ControllerBase
         var isAdmin = User.IsInRole("Admin");
         var isBranchApprovalItem = string.Equals(shipment.SubmissionSource, "AiBranchApproval", StringComparison.OrdinalIgnoreCase);
 
+        if (IsPreApprovalCustomerWarning(shipment.AiCustomerWarning) ||
+            (isBranchApprovalItem && string.Equals(shipment.AiCustomerWarning, originalCustomerWarning, StringComparison.Ordinal)))
+        {
+            shipment.AiCustomerWarning = null;
+        }
+
+        if (IsPreApprovalOperationNote(shipment.AiOperationNote) ||
+            (isBranchApprovalItem && string.Equals(shipment.AiOperationNote, originalOperationNote, StringComparison.Ordinal)))
+        {
+            shipment.AiOperationNote = "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+        }
+
         // Seçenek B: Onay anında gönderi kabul edilir ve alıcıya takip bilgisi gönderilir; teslimat PIN kodu kargo dağıtıma çıktığında üretilip iletilir
         shipment.Status = ShipmentStatus.Received;
         shipment.ApprovedAt = DateTime.UtcNow;
         shipment.ApprovedByUserId = userId;
+        if (isBranchApprovalItem)
+        {
+            shipment.IsPickedUp = true;
+        }
 
         var approvalDescription = string.IsNullOrWhiteSpace(request?.ApprovalNote)
             ? (isBranchApprovalItem
                 ? $"Şube fiziki ve mevzuat kontrolü tamamlandı, gönderi kabul edildi ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru). Teslimat PIN kodu dağıtıma çıkıldığında alıcıya e-posta ile iletilecektir."
-                : $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru).")
+                : (shipment.IsPickedUp
+                    ? $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
+                    : $"Operasyon ekibi tarafından onaylandı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru). Paket fiziksel olarak teslim alındığında dağıtım havuzuna eklenecektir."))
             : $"Operasyon ekibi tarafından onaylandı: {request!.ApprovalNote!.Trim()}";
 
         _context.ShipmentEvents.Add(new ShipmentEvent
@@ -2112,6 +2146,7 @@ public class ShipmentsController : ControllerBase
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -2122,6 +2157,9 @@ public class ShipmentsController : ControllerBase
 
         if (shipment.Status == ShipmentStatus.Delivered || shipment.Status == ShipmentStatus.Cancelled)
             return BadRequest(new { message = "Teslim edilmiş veya iptal edilmiş gönderiler için teslimat PIN kodu gönderilemez." });
+
+        if (!string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode))
+            return BadRequest(new { message = "Hava kargo gönderileri ADB Havalimanı Kargo Terminaline aktarma ile devredilir; teslimat PIN kodu kullanılmaz." });
 
         if (!string.IsNullOrWhiteSpace(request?.RecipientEmail))
         {
@@ -2362,6 +2400,11 @@ public class ShipmentsController : ControllerBase
         shipment.DistrictId = district.Id;
         shipment.District = district;
         shipment.AirCargoDestinationCode = airCargoCode;
+        if (airCargoCode != null)
+        {
+            shipment.DeliveryPin = "----";
+            shipment.DeliveryAttemptCount = 0;
+        }
         shipment.StreetAddress = newAddress;
         shipment.ContentDescription = request.ContentDescription.Trim();
         shipment.PackageType = packageType;
@@ -2753,6 +2796,87 @@ public class ShipmentsController : ControllerBase
             ? (shipment.ApprovedAt ?? shipment.CreatedAt).AddHours(PendingExpiryHours)
             : null;
 
+        var isAirCargo = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
+        var isHighSecurity = IsHighSecurityShipment(shipment);
+        var effectiveStatus = (isAirCargo && shipment.Status == ShipmentStatus.OutForDelivery)
+            ? ShipmentStatus.InTransit
+            : shipment.Status;
+
+        string? effectiveCustomerWarning = shipment.AiCustomerWarning;
+        if (effectiveStatus == ShipmentStatus.Delivered || effectiveStatus == ShipmentStatus.Cancelled)
+        {
+            effectiveCustomerWarning = null;
+        }
+        else if (effectiveStatus != ShipmentStatus.PendingApproval && IsPreApprovalCustomerWarning(effectiveCustomerWarning))
+        {
+            effectiveCustomerWarning = null;
+        }
+
+        if (isHighSecurity)
+        {
+            return Ok(new
+            {
+                shipment.TrackingCode,
+                SenderName = "Koruma Altında",
+                RecipientName = "Koruma Altında",
+                DistrictId = (int?)null,
+                District = "Gizli",
+                Corridor = "Gizli",
+                Latitude = (double?)null,
+                Longitude = (double?)null,
+                ContentDescription = (string?)null,
+                PackageType = shipment.PackageType.ToString(),
+                shipment.WeightKg,
+                shipment.VolumetricWeight,
+                shipment.IsFragile,
+                shipment.IsExpress,
+                shipment.IsColdChain,
+                shipment.AirCargoDestinationCode,
+                IsAirCargo = isAirCargo,
+                shipment.IsDoorPickup,
+                OriginDistrict = (string?)null,
+                shipment.IsPickedUp,
+                shipment.DeliveryAttemptCount,
+                shipment.IsAirportHandedOver,
+                Fee = (decimal?)null,
+                Status = effectiveStatus.ToString(),
+                StatusCode = effectiveStatus == ShipmentStatus.PendingApproval ? 0 : (int)effectiveStatus,
+                shipment.SubmissionSource,
+                IsRejected = isRejected,
+                RejectionNote = rejectionNote,
+                RetentionUntil = retentionUntil,
+                shipment.CreatedAt,
+                EstimatedDeliveryAt = (DateTime?)null,
+                AiCustomerWarning = effectiveCustomerWarning,
+                AssignedVehicle = (string?)null,
+                VehicleStatusLabel = "Özel Güvenlikli Sevk · Gizli",
+                IsHighSecurity = true,
+                RequiresOtpVerification = true,
+                HasRecipientEmail = !string.IsNullOrWhiteSpace(shipment.RecipientEmail),
+                MaskedRecipientEmail = MaskEmailForPublic(shipment.RecipientEmail),
+                Events = Array.Empty<object>()
+            });
+        }
+
+        // Normal gönderilerde plaka/araç bilgisi YALNIZCA Dağıtımda (OutForDelivery) gösterilir
+        var showPublicPlate = effectiveStatus == ShipmentStatus.OutForDelivery && !isAirCargo && shipment.DeliveryRoute?.Vehicle != null;
+        var assignedVehicle = showPublicPlate
+            ? $"{shipment.DeliveryRoute!.Vehicle.LicensePlate} ({shipment.DeliveryRoute.Vehicle.MakeModel})"
+            : null;
+        var vehicleStatusLabel = effectiveStatus == ShipmentStatus.Cancelled
+            ? "—"
+            : (effectiveStatus == ShipmentStatus.Delivered
+                ? "Teslimat tamamlandı"
+                : (isAirCargo && shipment.IsAirportHandedOver
+                    ? "Hava Kargo Çözüm Ortağı"
+                    : (isAirCargo && shipment.DeliveryRouteId != null
+                        ? "Velo35 Havalimanı Transfer Aracı"
+                        : (showPublicPlate
+                            ? assignedVehicle!
+                            : (effectiveStatus == ShipmentStatus.InTransit && shipment.DeliveryAttemptCount >= 2
+                                ? "Konak Merkez Şube"
+                                : "Atama bekleniyor")))));
+
         return Ok(new
         {
             shipment.TrackingCode,
@@ -2771,6 +2895,7 @@ public class ShipmentsController : ControllerBase
             shipment.IsExpress,
             shipment.IsColdChain,
             shipment.AirCargoDestinationCode,
+            IsAirCargo = isAirCargo,
             shipment.IsDoorPickup,
             shipment.OriginDistrictId,
             OriginDistrict = shipment.OriginDistrict?.Name,
@@ -2778,22 +2903,213 @@ public class ShipmentsController : ControllerBase
             shipment.DeliveryAttemptCount,
             shipment.IsAirportHandedOver,
             shipment.Fee,
-            Status = shipment.Status.ToString(),
-            StatusCode = shipment.Status == ShipmentStatus.PendingApproval ? 0 : (int)shipment.Status,
+            Status = effectiveStatus.ToString(),
+            StatusCode = effectiveStatus == ShipmentStatus.PendingApproval ? 0 : (int)effectiveStatus,
             shipment.SubmissionSource,
             IsRejected = isRejected,
             RejectionNote = rejectionNote,
             RetentionUntil = retentionUntil,
             shipment.CreatedAt,
-            EstimatedDeliveryAt = shipment.Status == ShipmentStatus.Cancelled ? (DateTime?)null : shipment.EstimatedDeliveryAt,
-            shipment.AiCustomerWarning,
-            AssignedVehicle = shipment.DeliveryRoute?.Vehicle != null
-                ? $"{shipment.DeliveryRoute.Vehicle.LicensePlate} ({shipment.DeliveryRoute.Vehicle.MakeModel})"
-                : null,
+            EstimatedDeliveryAt = effectiveStatus == ShipmentStatus.Cancelled ? (DateTime?)null : shipment.EstimatedDeliveryAt,
+            AiCustomerWarning = effectiveCustomerWarning,
+            AssignedVehicle = assignedVehicle,
+            VehicleStatusLabel = vehicleStatusLabel,
+            IsHighSecurity = false,
+            RequiresOtpVerification = false,
+            HasRecipientEmail = false,
+            MaskedRecipientEmail = (string?)null,
             Events = shipment.Events.Select(e => new
             {
                 Status = e.Status.ToString(),
                 e.Description,
+                e.Timestamp
+            })
+        });
+    }
+
+    // POST: api/shipments/track/VL-7K9M2P4X/request-otp (High-security tracking OTP via Brevo)
+    [HttpPost("track/{trackingCode}/request-otp")]
+    [EnableRateLimiting("public-track")]
+    public async Task<IActionResult> RequestTrackingOtp(string trackingCode, CancellationToken ct)
+    {
+        var normalizedCode = trackingCode.Trim().ToUpperInvariant();
+        var shipment = await _context.Shipments
+            .FirstOrDefaultAsync(s => s.TrackingCode == normalizedCode, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Bu takip koduna ait gönderi bulunamadı." });
+
+        if (!IsHighSecurityShipment(shipment))
+            return BadRequest(new { message = "Bu gönderi için ek doğrulama kodu gerekmemektedir." });
+
+        if (string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+            return BadRequest(new { message = "Bu gönderide doğrulama kodu gönderilebilecek alıcı e-posta adresi tanımlı değil." });
+
+        var now = DateTime.UtcNow;
+        if (TrackingOtpStore.TryGetValue(normalizedCode, out var existing))
+        {
+            if (existing.LockedUntilUtc > now)
+            {
+                var remMin = Math.Max(1, (int)Math.Ceiling((existing.LockedUntilUtc - now).TotalMinutes));
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Çok fazla hatalı doğrulama denemesi yapıldı. Lütfen {remMin} dakika sonra tekrar deneyin."
+                });
+            }
+
+            var elapsedSec = (now - existing.LastSentAtUtc).TotalSeconds;
+            if (elapsedSec < TrackingOtpCooldownSeconds)
+            {
+                var waitSec = Math.Max(1, (int)Math.Ceiling(TrackingOtpCooldownSeconds - elapsedSec));
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Yeni kod istemek için lütfen {waitSec} saniye bekleyin.",
+                    cooldownRemaining = waitSec
+                });
+            }
+        }
+
+        var otpCode = RandomNumberGenerator.GetInt32(100000, 1000000).ToString("D6");
+        var (sent, sendError) = await _emailService.SendTrackingOtpEmailAsync(shipment, otpCode, TrackingOtpValidMinutes, ct);
+        if (!sent)
+        {
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new
+            {
+                message = $"Doğrulama e-postası şu an gönderilemedi ({sendError ?? "servis geçici olarak ulaşılamaz"}). Lütfen biraz sonra tekrar deneyin."
+            });
+        }
+
+        TrackingOtpStore[normalizedCode] = (otpCode, now.AddMinutes(TrackingOtpValidMinutes), now, 0, DateTime.MinValue);
+
+        var masked = MaskEmailForPublic(shipment.RecipientEmail);
+        return Ok(new
+        {
+            message = $"6 haneli doğrulama kodu {masked} adresine gönderildi.",
+            maskedEmail = masked,
+            expiresInSeconds = TrackingOtpValidMinutes * 60,
+            cooldownSeconds = TrackingOtpCooldownSeconds
+        });
+    }
+
+    // POST: api/shipments/track/VL-7K9M2P4X/verify-otp (Verify single-use OTP and return sanitized tracking details)
+    [HttpPost("track/{trackingCode}/verify-otp")]
+    [EnableRateLimiting("public-track")]
+    public async Task<IActionResult> VerifyTrackingOtp(string trackingCode, [FromBody] VerifyTrackingOtpRequest? request, CancellationToken ct)
+    {
+        var normalizedCode = trackingCode.Trim().ToUpperInvariant();
+        var enteredOtp = (request?.Otp ?? string.Empty).Trim();
+        if (!Regex.IsMatch(enteredOtp, @"^\d{6}$"))
+            return BadRequest(new { message = "Lütfen e-postanıza gelen 6 haneli doğrulama kodunu girin." });
+
+        var now = DateTime.UtcNow;
+        if (!TrackingOtpStore.TryGetValue(normalizedCode, out var entry))
+            return BadRequest(new { message = "Aktif bir doğrulama kodu bulunamadı. Önce yeni kod isteyin." });
+
+        if (entry.LockedUntilUtc > now)
+        {
+            var remMin = Math.Max(1, (int)Math.Ceiling((entry.LockedUntilUtc - now).TotalMinutes));
+            return StatusCode(StatusCodes.Status429TooManyRequests, new
+            {
+                message = $"Çok fazla hatalı deneme yapıldı. Lütfen {remMin} dakika sonra tekrar deneyin."
+            });
+        }
+
+        if (entry.ExpiresAtUtc <= now)
+        {
+            TrackingOtpStore.TryRemove(normalizedCode, out _);
+            return BadRequest(new { message = "Doğrulama kodunun süresi doldu. Lütfen yeni kod isteyin." });
+        }
+
+        var expectedBytes = System.Text.Encoding.UTF8.GetBytes(entry.Code);
+        var enteredBytes = System.Text.Encoding.UTF8.GetBytes(enteredOtp);
+        var matched = CryptographicOperations.FixedTimeEquals(expectedBytes, enteredBytes);
+        if (!matched)
+        {
+            var nextFailures = entry.FailedAttempts + 1;
+            var lockUntil = nextFailures >= TrackingOtpMaxFailedAttempts
+                ? now.AddMinutes(TrackingOtpLockoutMinutes)
+                : DateTime.MinValue;
+            TrackingOtpStore[normalizedCode] = (entry.Code, entry.ExpiresAtUtc, entry.LastSentAtUtc, nextFailures, lockUntil);
+
+            if (nextFailures >= TrackingOtpMaxFailedAttempts)
+            {
+                return StatusCode(StatusCodes.Status429TooManyRequests, new
+                {
+                    message = $"Art arda {TrackingOtpMaxFailedAttempts} kez hatalı kod girildi. Güvenlik nedeniyle {TrackingOtpLockoutMinutes} dakika kilitlendi."
+                });
+            }
+
+            return BadRequest(new { message = $"Doğrulama kodu hatalı. (Kalan deneme: {TrackingOtpMaxFailedAttempts - nextFailures})" });
+        }
+
+        TrackingOtpStore.TryRemove(normalizedCode, out _);
+
+        var shipment = await _context.Shipments
+            .Include(s => s.District)
+            .Include(s => s.OriginDistrict)
+            .Include(s => s.Events.OrderBy(e => e.Timestamp))
+            .FirstOrDefaultAsync(s => s.TrackingCode == normalizedCode, ct);
+
+        if (shipment == null)
+            return NotFound(new { message = "Bu takip koduna ait gönderi bulunamadı." });
+
+        var isAirCargo = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
+        var effectiveStatus = (isAirCargo && shipment.Status == ShipmentStatus.OutForDelivery)
+            ? ShipmentStatus.InTransit
+            : shipment.Status;
+        var isRejected = shipment.Status == ShipmentStatus.Cancelled &&
+                         string.Equals(shipment.SubmissionSource, "ManualRejected", StringComparison.OrdinalIgnoreCase);
+        var rejectionNote = isRejected
+            ? shipment.Events.LastOrDefault(e => e.Status == ShipmentStatus.Cancelled)?.Description
+            : null;
+        string? effectiveCustomerWarning = (effectiveStatus == ShipmentStatus.Delivered || effectiveStatus == ShipmentStatus.Cancelled ||
+            (effectiveStatus != ShipmentStatus.PendingApproval && IsPreApprovalCustomerWarning(shipment.AiCustomerWarning)))
+            ? null
+            : shipment.AiCustomerWarning;
+
+        return Ok(new
+        {
+            shipment.TrackingCode,
+            SenderName = MaskPersonOrCompanyName(shipment.SenderName),
+            RecipientName = MaskPersonOrCompanyName(shipment.RecipientName),
+            DistrictId = shipment.DistrictId,
+            District = shipment.District.Name,
+            Corridor = shipment.District.Corridor.ToString(),
+            Latitude = (double?)null,
+            Longitude = (double?)null,
+            ContentDescription = (string?)null,
+            PackageType = shipment.PackageType.ToString(),
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            shipment.IsFragile,
+            shipment.IsExpress,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            IsAirCargo = isAirCargo,
+            shipment.IsDoorPickup,
+            OriginDistrict = shipment.OriginDistrict?.Name,
+            shipment.IsPickedUp,
+            shipment.DeliveryAttemptCount,
+            shipment.IsAirportHandedOver,
+            shipment.Fee,
+            Status = effectiveStatus.ToString(),
+            StatusCode = effectiveStatus == ShipmentStatus.PendingApproval ? 0 : (int)effectiveStatus,
+            shipment.SubmissionSource,
+            IsRejected = isRejected,
+            RejectionNote = rejectionNote,
+            shipment.CreatedAt,
+            EstimatedDeliveryAt = effectiveStatus == ShipmentStatus.Cancelled ? (DateTime?)null : shipment.EstimatedDeliveryAt,
+            AiCustomerWarning = effectiveCustomerWarning,
+            AssignedVehicle = (string?)null,
+            VehicleStatusLabel = "Özel Güvenlikli Sevk · Gizli",
+            IsHighSecurity = true,
+            RequiresOtpVerification = false,
+            HasRecipientEmail = true,
+            MaskedRecipientEmail = MaskEmailForPublic(shipment.RecipientEmail),
+            Events = shipment.Events.Select(e => new
+            {
+                Status = e.Status.ToString(),
+                Description = SanitizeHighSecurityEventDescription(e.Description),
                 e.Timestamp
             })
         });
@@ -3008,6 +3324,7 @@ public class ShipmentsController : ControllerBase
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -3051,6 +3368,22 @@ public class ShipmentsController : ControllerBase
         var wasAlreadyReceivedPhysically = shipment.IsPickedUp;
         shipment.IsPickedUp = true;
 
+        var convertedFromDoorPickup = false;
+        if (shipment.IsDoorPickup && !wasAlreadyReceivedPhysically)
+        {
+            convertedFromDoorPickup = true;
+            shipment.IsDoorPickup = false;
+            shipment.OriginDistrictId = null;
+            shipment.OriginDistrict = null;
+            shipment.PickupAddress = null;
+            specChanged = true;
+        }
+
+        if (IsPreApprovalCustomerWarning(shipment.AiCustomerWarning))
+            shipment.AiCustomerWarning = null;
+        if (IsPreApprovalOperationNote(shipment.AiOperationNote))
+            shipment.AiOperationNote = "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+
         if (specChanged)
         {
             shipment.Fee = _logisticsEngine.CalculateFee(
@@ -3080,7 +3413,11 @@ public class ShipmentsController : ControllerBase
 
         var noteSuffix = string.IsNullOrWhiteSpace(request?.Note) ? "" : $" Not: {request!.Note!.Trim()}";
         string eventDesc;
-        if (!wasAlreadyReceivedPhysically && specChanged)
+        if (!wasAlreadyReceivedPhysically && convertedFromDoorPickup)
+        {
+            eventDesc = $"Kapıdan alım kaydı şube bankosunda fiziksel olarak teslim alındı (alım ücreti düşüldü; Ücret: {oldFee:F2} ₺ → {shipment.Fee:F2} ₺). Dağıtım havuzuna dahil edildi.{noteSuffix}";
+        }
+        else if (!wasAlreadyReceivedPhysically && specChanged)
         {
             eventDesc = $"Gönderi şube bankosunda fiziksel olarak teslim alındı ve kabul tartımı güncellendi: {oldWeight:0.##} kg / {oldDesi:0.##} desi → {shipment.WeightKg:0.##} kg / {shipment.VolumetricWeight:0.##} desi (Ücret: {oldFee:F2} ₺ → {shipment.Fee:F2} ₺). Dağıtım havuzuna dahil edildi.{noteSuffix}";
         }
@@ -3305,10 +3642,21 @@ public class ShipmentsController : ControllerBase
             return StatusCode(StatusCodes.Status403Forbidden, new { message = "Teslim edilmiş gönderinin durumu yalnızca yönetici tarafından değiştirilebilir." });
         }
 
-        // Rotası/aracı olmayan kargo doğrudan 'Dağıtımda' yapılamaz (yetim kalmasını engelle)
-        if (newStatus == ShipmentStatus.OutForDelivery && shipment.DeliveryRouteId == null)
+        // Rotası/aracı olmayan veya tamamlanmış sefere bağlı kargo doğrudan 'Dağıtımda' yapılamaz
+        if (newStatus == ShipmentStatus.OutForDelivery && !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode))
         {
-            return BadRequest(new { message = "Rotaya atanmamış bir kargo doğrudan 'Dağıtımda' yapılamaz. Lütfen Rotalar sekmesinden sefer oluşturun." });
+            return BadRequest(new { message = "Hava kargo gönderileri 'Dağıtımda' statüsüne alınamaz; ADB Havalimanı Kargo Terminaline sevk süresince 'Aktarmada' olarak takip edilir." });
+        }
+
+        if (isCourier && newStatus == ShipmentStatus.InTransit && !isAirportHandover && !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode))
+        {
+            return BadRequest(new { message = "Hava kargo gönderilerinde alıcıya ulaşılamadı işlemi yapılamaz; ADB Havalimanı Kargo Terminaline devir işlemini kullanın." });
+        }
+
+        if (newStatus == ShipmentStatus.OutForDelivery &&
+            (shipment.DeliveryRouteId == null || shipment.DeliveryRoute == null || shipment.DeliveryRoute.IsCompleted))
+        {
+            return BadRequest(new { message = "Aktif bir sefere atanmamış veya seferi tamamlanmış bir kargo doğrudan 'Dağıtımda' yapılamaz. Lütfen Rotalar sekmesinden yeni sefer oluşturun." });
         }
 
         var shouldSendDispatchPinEmail = false;
@@ -3382,22 +3730,53 @@ public class ShipmentsController : ControllerBase
             }
         }
 
+        var previousStatus = shipment.Status;
+        var wasAlreadyAirportHandedOver = shipment.IsAirportHandedOver;
+        int? detachedRouteId = null;
+
         shipment.Status = newStatus;
 
         if (isAirportHandover)
         {
             shipment.IsAirportHandedOver = true;
         }
-        else if (isCourier && newStatus == ShipmentStatus.InTransit)
+        else if (isCourier && newStatus == ShipmentStatus.InTransit &&
+                 previousStatus == ShipmentStatus.OutForDelivery &&
+                 string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode))
         {
-            // Dağıtıcı teslim edemedi (ulaşılamadı): deneme sayacını artır; 2. başarısız denemede şubeden teslim beklemeye geçer
+            // Dağıtıcı teslim edemedi (ulaşılamadı): deneme sayacını yalnızca OutForDelivery geçişinde artır
             shipment.DeliveryAttemptCount += 1;
+            if (shipment.DeliveryAttemptCount == 1)
+            {
+                shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+                    shipment.District,
+                    shipment.IsExpress,
+                    shipment.PackageType,
+                    shipment.WeightKg,
+                    shipment.VolumetricWeight,
+                    shipment.IsColdChain,
+                    shipment.AirCargoDestinationCode,
+                    false,
+                    null);
+            }
         }
         else if (isAdmin && newStatus == ShipmentStatus.Received)
         {
-            // Yönetici paketi tekrar dağıtım havuzuna aldığında şube bekleme kilidini ve havalimanı devrini sıfırla
+            // Yönetici paketi tekrar dağıtım havuzuna aldığında şube bekleme kilidini, havalimanı devrini ve sefer bağını sıfırla
             shipment.DeliveryAttemptCount = 0;
             shipment.IsAirportHandedOver = false;
+            if (shipment.DeliveryRouteId.HasValue)
+            {
+                detachedRouteId = shipment.DeliveryRouteId.Value;
+                shipment.DeliveryRouteId = null;
+                shipment.RouteStopOrder = null;
+            }
+        }
+        else if (isAdmin && newStatus == ShipmentStatus.Cancelled && shipment.DeliveryRouteId.HasValue)
+        {
+            detachedRouteId = shipment.DeliveryRouteId.Value;
+            shipment.DeliveryRouteId = null;
+            shipment.RouteStopOrder = null;
         }
 
         string eventDescription;
@@ -3435,6 +3814,20 @@ public class ShipmentsController : ControllerBase
         });
 
         await _context.SaveChangesAsync(ct);
+
+        if (detachedRouteId.HasValue)
+            await CleanupEmptyRoutesAsync(new[] { detachedRouteId.Value }, ct);
+
+        if (isAirportHandover && !wasAlreadyAirportHandedOver && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
+        {
+            var code = shipment.AirCargoDestinationCode!.Trim().ToUpperInvariant();
+            var isDirectIst = code == "IST";
+            await _emailService.SendAirportHandoverEmailAsync(
+                shipment,
+                GetAirCargoCityLabel(code),
+                isDirectIst,
+                ct);
+        }
 
         if (shouldSendDispatchPinEmail && !string.IsNullOrWhiteSpace(shipment.RecipientEmail))
         {
@@ -3516,6 +3909,7 @@ public class ShipmentsController : ControllerBase
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -3536,6 +3930,16 @@ public class ShipmentsController : ControllerBase
         var userId = ParseCurrentUserId();
         var originLabel = shipment.OriginDistrict?.Name ?? "Gönderici adresi";
         shipment.IsPickedUp = true;
+        shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
+            shipment.District,
+            shipment.IsExpress,
+            shipment.PackageType,
+            shipment.WeightKg,
+            shipment.VolumetricWeight,
+            shipment.IsColdChain,
+            shipment.AirCargoDestinationCode,
+            shipment.IsDoorPickup,
+            shipment.OriginDistrict);
 
         _context.ShipmentEvents.Add(new ShipmentEvent
         {
@@ -3576,6 +3980,7 @@ public class ShipmentsController : ControllerBase
         var shipment = await _context.Shipments
             .Include(s => s.District)
             .Include(s => s.OriginDistrict)
+            .Include(s => s.DeliveryRoute)
             .FirstOrDefaultAsync(s => s.Id == id, ct);
 
         if (shipment == null)
@@ -3692,6 +4097,8 @@ public class ShipmentsController : ControllerBase
             PendingPickupShipments = pendingPickupCount,
             PendingBranchDropoffShipments = pendingBranchDropoffCount,
             HeldAtBranchShipments = heldAtBranchCount,
+            AirCargoPartnerShipments = shipments.Count(s => s.IsAirportHandedOver && s.Status != ShipmentStatus.Delivered && s.Status != ShipmentStatus.Cancelled),
+            InTransitShipments = shipments.Count(s => s.Status == ShipmentStatus.InTransit),
             OutForDeliveryShipments = shipments.Count(s => s.Status == ShipmentStatus.OutForDelivery),
             DeliveredShipments = shipments.Count(s => s.Status == ShipmentStatus.Delivered),
             // Rol izolasyonu: Toplam ciro finansal veri olduğu için yalnızca Admin rolüne döndürülür
@@ -3816,8 +4223,20 @@ public class ShipmentsController : ControllerBase
         var emptyRoutes = routes.Where(r => r.Shipments.Count == 0).ToList();
         if (emptyRoutes.Count == 0) return;
 
+        var emptyRouteIds = emptyRoutes.Select(r => r.Id).ToHashSet();
+        var affectedVehicleIds = emptyRoutes.Select(r => r.VehicleId).Distinct().ToList();
+        var busyVehicleIds = await _context.DeliveryRoutes
+            .Where(r => !r.IsCompleted && !emptyRouteIds.Contains(r.Id) && affectedVehicleIds.Contains(r.VehicleId))
+            .Select(r => r.VehicleId)
+            .Distinct()
+            .ToListAsync(ct);
+        var busySet = busyVehicleIds.ToHashSet();
+
         foreach (var route in emptyRoutes)
-            route.Vehicle.IsAvailable = true;
+        {
+            if (!route.IsCompleted && !busySet.Contains(route.VehicleId))
+                route.Vehicle.IsAvailable = true;
+        }
 
         _context.DeliveryRoutes.RemoveRange(emptyRoutes);
         await _context.SaveChangesAsync(ct);
@@ -4395,5 +4814,91 @@ public class ShipmentsController : ControllerBase
         }
 
         return (false, false, null);
+    }
+
+    internal static bool IsPreApprovalCustomerWarning(string? warning)
+    {
+        if (string.IsNullOrWhiteSpace(warning))
+            return false;
+
+        var lowered = warning.ToLower(CultureInfo.GetCultureInfo("tr-TR"));
+        return lowered.Contains("ön kayıt takip kodunuz") ||
+               lowered.Contains("kapıdan kurye ile alınamamaktadır") ||
+               lowered.Contains("şubeye fiziki teslim ve belge doğrulaması") ||
+               lowered.Contains("şube ön kontrolü sonrasında kabul edilir") ||
+               lowered.Contains("yalnızca velo35 şubesine fiziki kontrol") ||
+               lowered.Contains("ruhsatlı ateşli silah prosedürü uygulanır");
+    }
+
+    internal static bool IsPreApprovalOperationNote(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+            return false;
+
+        var lowered = note.ToLower(CultureInfo.GetCultureInfo("tr-TR"));
+        return lowered.Contains("mevzuat / şube ön kontrolü") ||
+               lowered.Contains("mevzuat kontrolü (6136/2521)") ||
+               lowered.Contains("kapıdan alım yapmayın") ||
+               lowered.Contains("talebi onaylayın") ||
+               lowered.Contains("fiziki ruhsat kontrolü zorunludur");
+    }
+
+    internal static string? SanitizeOperationNoteForDispatch(string? note)
+    {
+        if (string.IsNullOrWhiteSpace(note))
+            return null;
+
+        if (IsPreApprovalOperationNote(note))
+            return "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+
+        return note.Trim();
+    }
+
+    internal static bool IsHighSecurityShipment(ShipmentOrder shipment)
+    {
+        if (string.Equals(shipment.SubmissionSource, "AiBranchApproval", StringComparison.OrdinalIgnoreCase))
+            return true;
+
+        if (EvaluateManualContentCompliance(shipment.ContentDescription, shipment.AiOperationNote).IsRegulatedFirearm)
+            return true;
+
+        var content = shipment.ContentDescription ?? string.Empty;
+        if (string.IsNullOrWhiteSpace(content))
+            return false;
+
+        var ascii = FoldTurkishToAscii(content, CultureInfo.GetCultureInfo("tr-TR"));
+        const string valuablesPattern =
+            @"\b(mucevher|altin|pirlanta|elmas|ziynet|bilezik|gerdanlik|kulce|degerli\s+tas|luks\s+saat|rolex|patek|omega\s+saat|kiymetli\s+evrak|doviz|nakit\s+para)\b";
+        return Regex.IsMatch(ascii, valuablesPattern, RegexOptions.IgnoreCase);
+    }
+
+    private static string SanitizeHighSecurityEventDescription(string? description)
+    {
+        if (string.IsNullOrWhiteSpace(description))
+            return string.Empty;
+
+        var text = description;
+        text = Regex.Replace(text, @"\bSFR-\d{8}-\d{3}\s+seferiyle\s+", "Özel güvenlikli sevk ile ", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\bSFR-\d{8}-\d{3}\b", "Özel Sevk", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\b\d{2}\s+[A-ZÇĞİÖŞÜ]{1,3}\s+\d{2,4}\s*\([^)]*\)\s*(aracına)?", "özel güvenlikli sevk aracı ", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\b\d{2}\s+[A-ZÇĞİÖŞÜ]{1,3}\s+\d{2,4}\b", "özel güvenlikli araç", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\s*\(Dağıtıcı:[^)]*\)", "", RegexOptions.IgnoreCase);
+        return Regex.Replace(text, @"\s{2,}", " ").Trim();
+    }
+
+    private static string? MaskEmailForPublic(string? email)
+    {
+        if (string.IsNullOrWhiteSpace(email))
+            return null;
+
+        var trimmed = email.Trim();
+        var atIdx = trimmed.IndexOf('@');
+        if (atIdx <= 0)
+            return "***";
+
+        var local = trimmed[..atIdx];
+        var domain = trimmed[(atIdx + 1)..];
+        var visible = local.Length <= 2 ? local[..1] : local[..2];
+        return $"{visible}***@{domain}";
     }
 }

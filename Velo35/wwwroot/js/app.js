@@ -510,7 +510,7 @@ function initTracking() {
 
   if (closeBtn) {
     closeBtn.addEventListener("click", () => {
-      resultCard.classList.add("hidden");
+      resetTrackingResultCard();
     });
   }
 
@@ -528,120 +528,360 @@ function initTracking() {
   });
 }
 
-// Takip kodunu API'den sorgular ve sonuç kartını doldurur (Son gönderiler listesi de bunu çağırır)
-async function fetchAndRenderTracking(trackingCode, btnElement = null) {
-  const resultCard = document.getElementById("track-result-card");
-  const originalText = btnElement ? btnElement.innerHTML : null;
+let hasCompletedLabel = false;
+let lastCompletedLabelData = null;
+let activeTrackingRequestSeq = 0;
+let activeTrackingCode = "";
+let otpCooldownInterval = null;
+let handleBulkFileDropFn = null;
 
-  if (btnElement) {
-    btnElement.disabled = true;
-    btnElement.textContent = "Sorgulanıyor...";
+function clearOtpCooldown() {
+  if (otpCooldownInterval) {
+    clearInterval(otpCooldownInterval);
+    otpCooldownInterval = null;
+  }
+}
+
+function startOtpCooldown(seconds) {
+  clearOtpCooldown();
+  const sendBtn = document.getElementById("tr-otp-send-btn");
+  if (!sendBtn) return;
+  let remaining = Math.max(1, Math.round(seconds || 45));
+  sendBtn.disabled = true;
+  sendBtn.textContent = `Tekrar gönder (${remaining}s)`;
+  otpCooldownInterval = setInterval(() => {
+    remaining -= 1;
+    if (remaining <= 0) {
+      clearOtpCooldown();
+      sendBtn.disabled = false;
+      sendBtn.textContent = "Yeni Kod Gönder";
+    } else {
+      sendBtn.textContent = `Tekrar gönder (${remaining}s)`;
+    }
+  }, 1000);
+}
+
+function resetTrackingStepperLabels() {
+  const stepper = document.getElementById("tr-stepper");
+  if (!stepper) return;
+  const defaults = { 1: "Alındı", 2: "Aktarmada", 3: "Dağıtımda", 4: "Teslim Edildi" };
+  stepper.querySelectorAll(".step-item").forEach((item) => {
+    const stepNo = Number(item.getAttribute("data-step"));
+    item.classList.remove("hidden", "is-done", "is-current");
+    const txt = item.querySelector(".step-text");
+    if (txt && defaults[stepNo]) txt.textContent = defaults[stepNo];
+  });
+}
+
+function resetTrackingResultCard() {
+  clearOtpCooldown();
+  const resultCard = document.getElementById("track-result-card");
+  if (resultCard) resultCard.classList.add("hidden");
+
+  const clearText = (id) => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = "";
+  };
+
+  clearText("tr-code");
+  clearText("tr-parties");
+  clearText("tr-route");
+  clearText("tr-vehicle");
+  clearText("tr-eta");
+  clearText("tr-pending-badge");
+  clearText("tr-pending-text");
+  clearText("tr-rejected-text");
+  clearText("tr-ai-warning-text");
+  clearText("tr-otp-status");
+
+  const vehicleLabelEl = document.getElementById("tr-vehicle-label");
+  if (vehicleLabelEl) vehicleLabelEl.textContent = "Atanan Araç";
+
+  const statusBadge = document.getElementById("tr-status-badge");
+  if (statusBadge) {
+    statusBadge.textContent = "";
+    statusBadge.className = "badge";
   }
 
-  try {
-    const shipment = await apiFetch(`/api/shipments/track/${encodeURIComponent(trackingCode)}`);
+  document.getElementById("tr-pending-notice")?.classList.add("hidden");
+  document.getElementById("tr-rejected-notice")?.classList.add("hidden");
+  document.getElementById("tr-otp-gate")?.classList.add("hidden");
+  document.getElementById("tr-otp-form")?.classList.add("hidden");
+  const otpInput = document.getElementById("tr-otp-input");
+  if (otpInput) otpInput.value = "";
+  const sendBtn = document.getElementById("tr-otp-send-btn");
+  if (sendBtn) {
+    sendBtn.disabled = false;
+    sendBtn.textContent = "Doğrulama Kodu Gönder";
+  }
 
-    // Başlık ve durum rozeti
-    const isRejected = Boolean(shipment.isRejected) ||
-      (shipment.status === "Cancelled" && shipment.submissionSource === "ManualRejected");
+  const aiWarnBox = document.getElementById("tr-ai-warning");
+  if (aiWarnBox) {
+    aiWarnBox.classList.remove("is-critical");
+    aiWarnBox.classList.add("hidden");
+  }
 
-    document.getElementById("tr-code").textContent = shipment.trackingCode;
-    const statusBadge = document.getElementById("tr-status-badge");
-    statusBadge.textContent = isRejected ? "Onaylanmadı" : formatStatus(shipment.status);
-    statusBadge.className = "badge";
-    if (shipment.status === "Cancelled") {
-      statusBadge.classList.add("badge-error");
-    } else if (shipment.status === "Delivered") {
-      statusBadge.classList.add("badge-success");
-    } else if (shipment.status === "PendingApproval") {
-      statusBadge.classList.add("badge-warn");
-    } else {
-      statusBadge.classList.add("badge-dark");
-    }
+  resetTrackingStepperLabels();
 
-    const pendingNotice = document.getElementById("tr-pending-notice");
-    const pendingBadgeEl = document.getElementById("tr-pending-badge");
-    const pendingTextEl = document.getElementById("tr-pending-text");
-    const isPendingApproval = shipment.status === "PendingApproval";
-    const isAwaitingBranchDropoff = !isPendingApproval && shipment.status === "Received" && shipment.isDoorPickup === false && shipment.isPickedUp === false;
-    const isBranchHold = Number(shipment.deliveryAttemptCount || 0) >= 2 && shipment.status === "InTransit" && !shipment.isAirportHandedOver;
-    const isAdbHanded = Boolean(shipment.isAirportHandedOver);
+  document.getElementById("tr-timeline-heading")?.classList.remove("hidden");
+  const timeline = document.getElementById("tr-timeline");
+  if (timeline) {
+    timeline.classList.remove("hidden");
+    timeline.innerHTML = "";
+  }
+}
 
-    const showNotice = isPendingApproval || isAwaitingBranchDropoff || isBranchHold || isAdbHanded;
-    pendingNotice?.classList.toggle("hidden", !showNotice);
-    if (isPendingApproval) {
-      const isBranchCheck = shipment.submissionSource === "AiBranchApproval";
-      if (pendingBadgeEl) {
-        pendingBadgeEl.textContent = isBranchCheck ? "Şube / Mevzuat Kontrolü" : "Operasyon Onayı Bekliyor";
+function renderTrackingPayload(shipment) {
+  const resultCard = document.getElementById("track-result-card");
+  if (!resultCard || !shipment) return;
+
+  activeTrackingCode = shipment.trackingCode || activeTrackingCode;
+
+  const isAirCargo = Boolean(shipment.airCargoDestinationCode) || Boolean(shipment.isAirCargo);
+  const airCode = String(shipment.airCargoDestinationCode || "").trim().toUpperCase();
+  const airCity = isAirCargo ? formatAirCity(airCode) : "";
+  const isDirectIst = airCode === "IST";
+  const isAdbHanded = Boolean(shipment.isAirportHandedOver);
+  const isHighSecurity = Boolean(shipment.isHighSecurity);
+  const isOtpLocked = Boolean(shipment.requiresOtpVerification);
+  const isRejected = Boolean(shipment.isRejected) ||
+    (shipment.status === "Cancelled" && shipment.submissionSource === "ManualRejected");
+
+  document.getElementById("tr-code").textContent = shipment.trackingCode;
+  const statusBadge = document.getElementById("tr-status-badge");
+  if (isRejected) {
+    statusBadge.textContent = "Onaylanmadı";
+  } else if (isAirCargo && isAdbHanded && shipment.status !== "Delivered" && shipment.status !== "Cancelled") {
+    statusBadge.textContent = "Çözüm Ortağına Devredildi";
+  } else if (isAirCargo && shipment.status === "InTransit" && !isAdbHanded) {
+    statusBadge.textContent = "ADB Transferde";
+  } else {
+    statusBadge.textContent = formatStatus(shipment.status);
+  }
+  statusBadge.className = "badge";
+  if (shipment.status === "Cancelled") {
+    statusBadge.classList.add("badge-error");
+  } else if (shipment.status === "Delivered" || (isAirCargo && isAdbHanded)) {
+    statusBadge.classList.add("badge-success");
+  } else if (shipment.status === "PendingApproval") {
+    statusBadge.classList.add("badge-warn");
+  } else {
+    statusBadge.classList.add("badge-dark");
+  }
+
+  // Yüksek güvenlikli gönderi OTP doğrulama kapısı
+  const otpGate = document.getElementById("tr-otp-gate");
+  const otpDesc = document.getElementById("tr-otp-desc");
+  const otpSendBtn = document.getElementById("tr-otp-send-btn");
+  const otpForm = document.getElementById("tr-otp-form");
+  const otpStatus = document.getElementById("tr-otp-status");
+  if (otpGate) {
+    otpGate.classList.toggle("hidden", !isOtpLocked);
+    if (isOtpLocked) {
+      if (otpDesc) {
+        otpDesc.textContent = shipment.hasRecipientEmail
+          ? `Bu gönderi koruma altındadır. Araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz. Aşama detaylarını görmek için ${shipment.maskedRecipientEmail || "alıcı e-postasına"} tek kullanımlık kod gönderebilirsiniz.`
+          : "Bu gönderi koruma altındadır. Alıcı e-postası tanımlı olmadığı için yalnızca genel aşama bilgisi gösterilmektedir.";
       }
-      if (pendingTextEl) {
-        pendingTextEl.textContent = isBranchCheck
-          ? "Ön kayıt takip kodunuz oluşturulmuştur. Bu gönderi yalnızca gerekli ruhsat/kimlik belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilebilir. Teslimat PIN kodunuz şubeye teslim ve onay tamamlandıktan sonra oluşturulup tarafınıza verilecektir."
-          : "Ön gönderi talebiniz alındı. Operasyon ekibimiz adres ve paket bilgilerini teyit ettikten sonra gönderiniz merkez şube kabulüne ve dağıtım sırasına alınacaktır.";
+      if (otpSendBtn) otpSendBtn.classList.toggle("hidden", !shipment.hasRecipientEmail);
+      if (otpForm && !shipment.hasRecipientEmail) otpForm.classList.add("hidden");
+      if (otpSendBtn && !otpSendBtn.dataset.bound) {
+        otpSendBtn.dataset.bound = "1";
+        otpSendBtn.addEventListener("click", async () => {
+          if (!activeTrackingCode) return;
+          otpSendBtn.disabled = true;
+          otpSendBtn.textContent = "Gönderiliyor...";
+          if (otpStatus) otpStatus.textContent = "";
+          try {
+            const res = await apiFetch(`/api/shipments/track/${encodeURIComponent(activeTrackingCode)}/request-otp`, { method: "POST" });
+            otpForm?.classList.remove("hidden");
+            if (otpStatus) otpStatus.textContent = res.message || "Doğrulama kodu e-postanıza gönderildi.";
+            startOtpCooldown(res.cooldownSeconds || 45);
+            document.getElementById("tr-otp-input")?.focus();
+          } catch (err) {
+            if (otpStatus) otpStatus.textContent = err.message || "Kod gönderilemedi.";
+            const waitSec = err?.payload?.cooldownRemaining;
+            if (waitSec) startOtpCooldown(waitSec);
+            else {
+              otpSendBtn.disabled = false;
+              otpSendBtn.textContent = "Doğrulama Kodu Gönder";
+            }
+          }
+        });
       }
-    } else if (isAwaitingBranchDropoff) {
-      if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeye Teslim Bekleniyor";
-      if (pendingTextEl) pendingTextEl.textContent = "Ön kaydınız hazır. Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde tartım onayı yapılıp dağıtım havuzuna alınacaktır.";
-    } else if (isBranchHold) {
-      if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeden Teslim Bekliyor (2/2)";
-      if (pendingTextEl) pendingTextEl.textContent = "İki dağıtım denemesinde teslimat gerçekleştirilemedi. Gönderinizi e-postanıza iletilen 4 haneli teslimat PIN koduyla Konak Merkez Şubesinden elden teslim alabilirsiniz.";
-    } else if (isAdbHanded) {
-      if (pendingBadgeEl) pendingBadgeEl.textContent = "ADB Havalimanı Aktarmada";
-      if (pendingTextEl) pendingTextEl.textContent = "Gönderiniz ADB Havalimanı Kargo Terminaline devredildi; İstanbul Hub aktarmalı hava kargo uçuşuna teslim edildi.";
-    }
-
-    const rejectedNotice = document.getElementById("tr-rejected-notice");
-    const rejectedTextEl = document.getElementById("tr-rejected-text");
-    if (rejectedNotice) {
-      rejectedNotice.classList.toggle("hidden", !isRejected);
-      if (isRejected && rejectedTextEl) {
-        rejectedTextEl.textContent = shipment.rejectionNote ||
-          "Ön gönderi talebiniz onaylanmadı. Bu bilgilendirme kaydı 48 saat sonra otomatik olarak kaldırılır.";
+      if (otpForm && !otpForm.dataset.bound) {
+        otpForm.dataset.bound = "1";
+        otpForm.addEventListener("submit", async (ev) => {
+          ev.preventDefault();
+          const code = (document.getElementById("tr-otp-input")?.value || "").trim();
+          if (!/^\d{6}$/.test(code)) {
+            if (otpStatus) otpStatus.textContent = "Lütfen 6 haneli kodu girin.";
+            return;
+          }
+          const verifyBtn = document.getElementById("tr-otp-verify-btn");
+          if (verifyBtn) {
+            verifyBtn.disabled = true;
+            verifyBtn.textContent = "Doğrulanıyor...";
+          }
+          try {
+            const unlocked = await apiFetch(`/api/shipments/track/${encodeURIComponent(activeTrackingCode)}/verify-otp`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ otp: code })
+            });
+            clearOtpCooldown();
+            renderTrackingPayload(unlocked);
+            showToast("Doğrulama tamamlandı. Güvenli takip detayları açıldı.", "success");
+          } catch (err) {
+            if (otpStatus) otpStatus.textContent = err.message || "Kod doğrulanamadı.";
+          } finally {
+            if (verifyBtn) {
+              verifyBtn.disabled = false;
+              verifyBtn.textContent = "Doğrula";
+            }
+          }
+        });
       }
     }
+  }
 
-    // 4 aşamalı durum çubuğu (İptal edildiyse çubuğu gizle, onay bekliyorsa adım vurgusunu sıfırla)
-    const stepper = document.getElementById("tr-stepper");
-    if (shipment.status === "Cancelled") {
-      stepper.classList.add("hidden");
-    } else {
-      stepper.classList.remove("hidden");
-      const currentStep = shipment.status === "PendingApproval" ? 0 : (Number(shipment.statusCode) || 1);
+  const pendingNotice = document.getElementById("tr-pending-notice");
+  const pendingBadgeEl = document.getElementById("tr-pending-badge");
+  const pendingTextEl = document.getElementById("tr-pending-text");
+  const isPendingApproval = shipment.status === "PendingApproval";
+  const isAwaitingBranchDropoff = !isPendingApproval && shipment.status === "Received" && shipment.isDoorPickup === false && shipment.isPickedUp === false;
+  const isAwaitingDoorPickup = !isPendingApproval && shipment.status === "Received" && shipment.isDoorPickup === true && shipment.isPickedUp === false;
+  const isBranchHold = Number(shipment.deliveryAttemptCount || 0) >= 2 && shipment.status === "InTransit" && !isAdbHanded;
+  const isAirTransferEnRoute = !isPendingApproval && !isAdbHanded && isAirCargo && shipment.status === "InTransit" && !isBranchHold;
+
+  const showNotice = isPendingApproval || isAwaitingBranchDropoff || isAwaitingDoorPickup || isBranchHold || isAdbHanded || isAirTransferEnRoute;
+  pendingNotice?.classList.toggle("hidden", !showNotice);
+  if (!showNotice) {
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "";
+    if (pendingTextEl) pendingTextEl.textContent = "";
+  } else if (isPendingApproval) {
+    const isBranchCheck = shipment.submissionSource === "AiBranchApproval";
+    if (pendingBadgeEl) {
+      pendingBadgeEl.textContent = isBranchCheck ? "Şube / Mevzuat Kontrolü" : "Operasyon Onayı Bekliyor";
+    }
+    if (pendingTextEl) {
+      pendingTextEl.textContent = isBranchCheck
+        ? "Ön kayıt takip kodunuz oluşturulmuştur. Bu gönderi yalnızca gerekli ruhsat/kimlik belgeleri ile Velo35 şubesinden fiziki kontrol sonrası kabul edilebilir. Teslimat PIN kodu gönderiniz dağıtıma çıktığında alıcının e-posta adresine iletilecektir."
+        : "Ön gönderi talebiniz alındı. Operasyon ekibimiz adres ve paket bilgilerini teyit ettikten sonra gönderiniz merkez şube kabulüne ve dağıtım sırasına alınacaktır.";
+    }
+  } else if (isAwaitingBranchDropoff) {
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeye Teslim Bekleniyor";
+    if (pendingTextEl) pendingTextEl.textContent = "Ön kaydınız hazır. Paketinizi takip kodu veya barkod ile Konak Merkez Şubesine teslim ettiğinizde tartım onayı yapılıp dağıtım/aktarma havuzuna alınacaktır.";
+  } else if (isAwaitingDoorPickup) {
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "Kurye Alımı Bekleniyor";
+    if (pendingTextEl) pendingTextEl.textContent = "Gönderi kaydınız oluşturuldu. Kuryemiz paketi belirttiğiniz adresten teslim aldığında dağıtım/aktarma havuzuna alınacak ve bilgilendirileceksiniz.";
+  } else if (isBranchHold) {
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "Şubeden Teslim Bekliyor (2/2)";
+    if (pendingTextEl) pendingTextEl.textContent = "İki dağıtım denemesinde teslimat gerçekleştirilemedi. Gönderinizi e-postanıza iletilen 4 haneli teslimat PIN koduyla Konak Merkez Şubesinden elden teslim alabilirsiniz.";
+  } else if (isAdbHanded) {
+    const flightDesc = isDirectIst
+      ? "İstanbul direkt uçuşu"
+      : `İstanbul Hub aktarmalı ${airCity} uçuşu`;
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "Çözüm Ortağına Devredildi";
+    if (pendingTextEl) pendingTextEl.textContent = `Gönderiniz ADB Havalimanı Kargo Terminali'nde hava kargo çözüm ortağımıza devredildi (${flightDesc}). ${airCity} varış noktasında teslim alındığında e-posta ile bilgilendirileceksiniz.`;
+  } else if (isAirTransferEnRoute) {
+    const flightDesc = isDirectIst
+      ? "İstanbul direkt uçuşu"
+      : `İstanbul Hub aktarmalı ${airCity} uçuşu`;
+    if (pendingBadgeEl) pendingBadgeEl.textContent = "ADB Havalimanına Transferde";
+    if (pendingTextEl) pendingTextEl.textContent = `Gönderiniz Velo35 transfer aracıyla ADB Havalimanı Kargo Terminaline sevk edilmektedir. Terminalde çözüm ortağımıza devredildiğinde (${flightDesc}) bilgilendirileceksiniz.`;
+  }
+
+  const rejectedNotice = document.getElementById("tr-rejected-notice");
+  const rejectedTextEl = document.getElementById("tr-rejected-text");
+  if (rejectedNotice) {
+    rejectedNotice.classList.toggle("hidden", !isRejected);
+    if (isRejected && rejectedTextEl) {
+      rejectedTextEl.textContent = shipment.rejectionNote ||
+        "Ön gönderi talebiniz onaylanmadı. Bu bilgilendirme kaydı 48 saat sonra otomatik olarak kaldırılır.";
+    } else if (rejectedTextEl) {
+      rejectedTextEl.textContent = "";
+    }
+  }
+
+  // Durum çubuğu: Hava kargoda 3 adımlı Çözüm Ortağı akışı, İzmir içinde 4 adımlı akış
+  const stepper = document.getElementById("tr-stepper");
+  resetTrackingStepperLabels();
+  if (shipment.status === "Cancelled") {
+    stepper.classList.add("hidden");
+  } else {
+    stepper.classList.remove("hidden");
+    let currentStep = shipment.status === "PendingApproval" ? 0 : (Number(shipment.statusCode) || 1);
+
+    if (isAirCargo) {
+      const airLabels = { 1: "Alındı", 2: "ADB Transferde", 3: "Çözüm Ortağına Devredildi", 4: "Varışta Teslim" };
       stepper.querySelectorAll(".step-item").forEach((item) => {
         const stepNo = Number(item.getAttribute("data-step"));
-        item.classList.remove("is-done", "is-current");
-        if (currentStep > 0 && stepNo < currentStep) item.classList.add("is-done");
-        if (currentStep > 0 && stepNo === currentStep) item.classList.add("is-current");
+        const txt = item.querySelector(".step-text");
+        if (txt && airLabels[stepNo]) txt.textContent = airLabels[stepNo];
+        if (stepNo === 4 && shipment.status !== "Delivered") item.classList.add("hidden");
       });
+      if (shipment.status === "PendingApproval") currentStep = 0;
+      else if (shipment.status === "Received") currentStep = 1;
+      else if (shipment.status === "Delivered") currentStep = 4;
+      else if (isAdbHanded) currentStep = 3;
+      else currentStep = 2;
     }
 
-    // Özet bilgiler
-    document.getElementById("tr-parties").textContent = `${shipment.senderName} → ${shipment.recipientName}`;
-    const destinationText = shipment.airCargoDestinationCode
-      ? `Hava Kargo → ${formatAirCity(shipment.airCargoDestinationCode)} (${formatCorridor(shipment.corridor)})`
-      : `${formatDistrictDisplay(shipment.district, shipment.districtId)} (${formatCorridor(shipment.corridor)})`;
-    document.getElementById("tr-route").textContent = destinationText;
-    document.getElementById("tr-vehicle").textContent = shipment.status === "Cancelled"
-      ? "—"
-      : (shipment.assignedVehicle || "Atama bekleniyor");
-    document.getElementById("tr-eta").textContent = shipment.status === "Cancelled"
-      ? "—"
-      : formatDate(shipment.estimatedDeliveryAt);
+    stepper.querySelectorAll(".step-item").forEach((item) => {
+      const stepNo = Number(item.getAttribute("data-step"));
+      item.classList.remove("is-done", "is-current");
+      if (currentStep > 0 && stepNo < currentStep) item.classList.add("is-done");
+      if (currentStep > 0 && stepNo === currentStep) {
+        item.classList.add("is-current");
+        if (isAirCargo && isAdbHanded && stepNo === 3) item.classList.add("is-done");
+      }
+    });
+  }
 
-    // Müşteri uyarısı varsa önem derecesine göre göster
-    const aiWarnBox = document.getElementById("tr-ai-warning");
-    if (shipment.aiCustomerWarning) {
-      document.getElementById("tr-ai-warning-text").textContent = shipment.aiCustomerWarning;
-      aiWarnBox.classList.toggle("is-critical", isCriticalCustomerWarning(shipment));
-      aiWarnBox.classList.remove("hidden");
-    } else {
-      aiWarnBox.classList.remove("is-critical");
-      aiWarnBox.classList.add("hidden");
-    }
+  // Özet bilgiler
+  document.getElementById("tr-parties").textContent = `${shipment.senderName} → ${shipment.recipientName}`;
+  const destinationText = isOtpLocked
+    ? (isAirCargo ? `Hava Kargo → ${airCity}` : "Doğrulama sonrası görünür")
+    : (isAirCargo
+      ? `Hava Kargo → ${airCity}`
+      : `${formatDistrictDisplay(shipment.district, shipment.districtId)} (${formatCorridor(shipment.corridor)})`);
+  document.getElementById("tr-route").textContent = destinationText;
 
-    // Kronolojik hareket geçmişi (Timeline)
-    const timeline = document.getElementById("tr-timeline");
-    timeline.innerHTML = "";
+  const vehicleLabelEl = document.getElementById("tr-vehicle-label");
+  if (vehicleLabelEl) {
+    vehicleLabelEl.textContent = isHighSecurity ? "Sevk Güvenliği" : (isAirCargo ? "Taşıma Aşaması" : "Atanan Araç");
+  }
+  document.getElementById("tr-vehicle").textContent = shipment.vehicleStatusLabel ||
+    (shipment.status === "Cancelled" ? "—" : (shipment.assignedVehicle || "Atama bekleniyor"));
+
+  document.getElementById("tr-eta").textContent = (shipment.status === "Cancelled" || isOtpLocked)
+    ? (isOtpLocked ? "Doğrulama gerekir" : "—")
+    : formatDate(shipment.estimatedDeliveryAt);
+
+  // Müşteri uyarısı varsa önem derecesine göre göster
+  const aiWarnBox = document.getElementById("tr-ai-warning");
+  const aiWarnText = document.getElementById("tr-ai-warning-text");
+  if (shipment.aiCustomerWarning) {
+    if (aiWarnText) aiWarnText.textContent = shipment.aiCustomerWarning;
+    aiWarnBox.classList.toggle("is-critical", isCriticalCustomerWarning(shipment));
+    aiWarnBox.classList.remove("hidden");
+  } else {
+    if (aiWarnText) aiWarnText.textContent = "";
+    aiWarnBox.classList.remove("is-critical");
+    aiWarnBox.classList.add("hidden");
+  }
+
+  // Kronolojik hareket geçmişi (OTP kilitliyse gizle)
+  const timelineHeading = document.getElementById("tr-timeline-heading");
+  const timeline = document.getElementById("tr-timeline");
+  timeline.innerHTML = "";
+  if (isOtpLocked) {
+    timelineHeading?.classList.add("hidden");
+    timeline.classList.add("hidden");
+  } else {
+    timelineHeading?.classList.remove("hidden");
+    timeline.classList.remove("hidden");
     const events = Array.isArray(shipment.events) ? shipment.events : [];
 
     if (events.length === 0) {
@@ -650,9 +890,12 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
       events.forEach((ev) => {
         const li = document.createElement("li");
         li.className = "timeline-item";
+        const badgeLabel = (isAirCargo && isAdbHanded && ev.status === "InTransit" && /havaliman|terminal|uçuş/i.test(ev.description || ""))
+          ? "Çözüm Ortağına Devredildi"
+          : formatStatus(ev.status);
         li.innerHTML = `
           <div class="timeline-head">
-            <span class="badge">${escapeHtml(formatStatus(ev.status))}</span>
+            <span class="badge">${escapeHtml(badgeLabel)}</span>
             <span class="timeline-time">${escapeHtml(formatDate(ev.timestamp))}</span>
           </div>
           <p class="timeline-desc">${escapeHtml(ev.description)}</p>
@@ -660,13 +903,61 @@ async function fetchAndRenderTracking(trackingCode, btnElement = null) {
         timeline.appendChild(li);
       });
     }
+  }
 
-    resultCard.classList.remove("hidden");
-    resultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  resultCard.classList.remove("hidden");
+  resultCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+// Takip kodunu API'den sorgular ve sonuç kartını doldurur (Son gönderiler listesi de bunu çağırır)
+async function fetchAndRenderTracking(trackingCode, btnElement = null) {
+  const reqSeq = ++activeTrackingRequestSeq;
+  const originalText = btnElement ? btnElement.innerHTML : null;
+
+  resetTrackingResultCard();
+
+  if (btnElement) {
+    btnElement.disabled = true;
+    btnElement.textContent = "Sorgulanıyor...";
+  }
+
+  try {
+    const shipment = await apiFetch(`/api/shipments/track/${encodeURIComponent(trackingCode)}`);
+    if (reqSeq !== activeTrackingRequestSeq) return;
+
+    if (shipment && shipment.trackingCode && !shipment.requiresOtpVerification && shipment.fee != null) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(RECENT_SHIPMENTS_KEY) || "[]");
+        if (Array.isArray(parsed)) {
+          const idx = parsed.findIndex((i) => i && i.trackingCode === shipment.trackingCode);
+          if (idx >= 0) {
+            parsed[idx] = { ...parsed[idx], fee: shipment.fee };
+            localStorage.setItem(RECENT_SHIPMENTS_KEY, JSON.stringify(parsed));
+            renderRecentShipments();
+          }
+        }
+      } catch {}
+    }
+
+    renderTrackingPayload(shipment);
   } catch (err) {
+    if (reqSeq !== activeTrackingRequestSeq) return;
+    if (err?.status === 404) {
+      try {
+        const parsed = JSON.parse(localStorage.getItem(RECENT_SHIPMENTS_KEY) || "[]");
+        if (Array.isArray(parsed)) {
+          const upper = String(trackingCode || "").trim().toUpperCase();
+          const filtered = parsed.filter((i) => i && String(i.trackingCode || "").toUpperCase() !== upper);
+          if (filtered.length !== parsed.length) {
+            localStorage.setItem(RECENT_SHIPMENTS_KEY, JSON.stringify(filtered));
+            renderRecentShipments();
+          }
+        }
+      } catch {}
+    }
     showToast(err.message, "error");
   } finally {
-    if (btnElement && originalText !== null) {
+    if (btnElement && originalText !== null && reqSeq === activeTrackingRequestSeq) {
       btnElement.disabled = false;
       btnElement.innerHTML = originalText;
     }
@@ -788,8 +1079,6 @@ function initAiShipment() {
     contentDescription: "içerik: "
   };
 
-  let hasCompletedLabel = false;
-
   if (!form || !textarea) return;
 
   // Ekli medya durumu
@@ -815,17 +1104,24 @@ function initAiShipment() {
       slot.removeAttribute("title");
     });
 
-    if (restoreDefaults && !hasCompletedLabel) {
-      document.getElementById("lbl-sender").textContent = LABEL_DEFAULTS.sender;
-      document.getElementById("lbl-sender-phone").textContent = LABEL_DEFAULTS.senderPhone;
-      document.getElementById("lbl-receiver").textContent = LABEL_DEFAULTS.receiver;
-      document.getElementById("lbl-receiver-phone").textContent = LABEL_DEFAULTS.receiverPhone;
-      const receiverEmailEl = document.getElementById("lbl-receiver-email");
-      if (receiverEmailEl) receiverEmailEl.textContent = LABEL_DEFAULTS.receiverEmail;
-      document.getElementById("lbl-district").textContent = LABEL_DEFAULTS.district;
-      document.getElementById("lbl-corridor").textContent = LABEL_DEFAULTS.corridor;
-      document.getElementById("lbl-address").textContent = LABEL_DEFAULTS.address;
-      document.getElementById("lbl-specs").textContent = LABEL_DEFAULTS.specs;
+    if (restoreDefaults) {
+      if (hasCompletedLabel && lastCompletedLabelData) {
+        updateShippingLabel(lastCompletedLabelData);
+      } else {
+        document.getElementById("lbl-tracking").textContent = "VL-00000";
+        document.getElementById("lbl-eta").textContent = "—";
+        document.getElementById("lbl-price").textContent = "— ₺";
+        document.getElementById("lbl-sender").textContent = LABEL_DEFAULTS.sender;
+        document.getElementById("lbl-sender-phone").textContent = LABEL_DEFAULTS.senderPhone;
+        document.getElementById("lbl-receiver").textContent = LABEL_DEFAULTS.receiver;
+        document.getElementById("lbl-receiver-phone").textContent = LABEL_DEFAULTS.receiverPhone;
+        const receiverEmailEl = document.getElementById("lbl-receiver-email");
+        if (receiverEmailEl) receiverEmailEl.textContent = LABEL_DEFAULTS.receiverEmail;
+        document.getElementById("lbl-district").textContent = LABEL_DEFAULTS.district;
+        document.getElementById("lbl-corridor").textContent = LABEL_DEFAULTS.corridor;
+        document.getElementById("lbl-address").textContent = LABEL_DEFAULTS.address;
+        document.getElementById("lbl-specs").textContent = LABEL_DEFAULTS.specs;
+      }
     }
   }
 
@@ -837,6 +1133,12 @@ function initAiShipment() {
     if (missingKeys.size === 0) return;
 
     shippingLabelEl.classList.add("has-missing");
+    document.getElementById("lbl-tracking").textContent = "VL-00000";
+    document.getElementById("lbl-eta").textContent = "—";
+    document.getElementById("lbl-price").textContent = "— ₺";
+    document.getElementById("lbl-pending-banner")?.classList.add("hidden");
+    const mw = document.getElementById("lbl-ai-warn");
+    if (mw) { mw.innerHTML = ""; mw.classList.remove("is-critical"); mw.classList.add("hidden"); }
     const d = detected || {};
 
     const applySlot = (key, valueElId, detectedText, missingText) => {
@@ -1231,13 +1533,18 @@ function initAiShipment() {
       const files = Array.from(e.dataTransfer?.files || []);
       const imgs = files.filter(isSupportedImageFile);
       const audio = files.find(isSupportedAudioFile);
+      const bulkFile = files.find((f) => /\.(xlsx|csv|docx)$/i.test(f.name || ""));
       if (imgs.length > 0) addImages(imgs);
       if (audio) {
         setAudioAttachment(audio);
         showToast("Ses dosyası eklendi.");
       }
+      if (bulkFile && typeof handleBulkFileDropFn === "function") {
+        handleBulkFileDropFn(bulkFile);
+        return;
+      }
       if (imgs.length === 0 && !audio && files.length > 0) {
-        showToast("Sadece görsel veya ses dosyaları bırakabilirsin.", "error");
+        showToast("Görsel, ses veya toplu gönderi (.xlsx/.csv/.docx) dosyası bırakabilirsin.", "error");
       }
     });
   }
@@ -1263,6 +1570,8 @@ function initAiShipment() {
       textarea.value = "Ben Mert Aydın (0532 486 71 29), Karşıyaka Bostanlı Cemal Gürsel Caddesi no 42'de oturan Ahmet Yılmaz'a (0544 619 38 52, alıcı mail: velo35lojistik@outlook.com) acil olarak 1 adet laptop göndereceğim. Kırılacak eşya.";
       clearValidation();
       hideMissingCard(true);
+      document.getElementById("ai-bulk-panel")?.classList.add("hidden");
+      summaryBox?.classList.add("hidden");
       textarea.focus();
     });
   }
@@ -1272,6 +1581,8 @@ function initAiShipment() {
       textarea.value = "Ege Medikal A.Ş. (0232 464 82 15) tarafından İstanbul Kadıköy Bağdat Caddesi no 120'deki Dr. Selin Kaya'ya (0533 742 65 18, alıcı mail: velo35lojistik@outlook.com) uçak kargo ile acil 2 kg medikal ilaç paketi gidecek, soğuk zincir lazım.";
       clearValidation();
       hideMissingCard(true);
+      document.getElementById("ai-bulk-panel")?.classList.add("hidden");
+      summaryBox?.classList.add("hidden");
       textarea.focus();
     });
   }
@@ -1413,6 +1724,10 @@ function initAiShipment() {
     hideMissingCard(false);
     clearLabelMissingState(false);
 
+    if (summaryText) summaryText.textContent = "";
+    summaryBox?.classList.add("hidden");
+    document.getElementById("ai-bulk-panel")?.classList.add("hidden");
+
     const buildFormData = () => {
       const fd = new FormData();
       if (text) fd.append("text", text);
@@ -1465,19 +1780,25 @@ function initAiShipment() {
       if (hasMedia) {
         clearAllMedia();
       }
+      textarea.value = "";
 
       // Oturum geçmişine (localStorage) kaydet ve listeyi yenile
       saveRecentShipment(result);
       renderRecentShipments();
 
+      const isAirResult = Boolean(result.airCargoDestinationCode);
       if (result.requiresBranchApproval || result.submissionSource === "AiBranchApproval") {
         showToast(
-          `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; teslimat PIN kodu dağıtıma çıkıldığında yalnızca alıcının e-postasına gönderilecektir.`,
+          isAirResult
+            ? `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; şube onayı sonrası ADB Havalimanı çözüm ortağımıza devredilecektir.`
+            : `Ön kayıt alındı (${result.trackingCode})! Ruhsat kontrolü için gönderiyi şubeye teslim etmeniz gerekir; teslimat PIN kodu dağıtıma çıkıldığında yalnızca alıcının e-postasına gönderilecektir.`,
           "success"
         );
       } else if (result.createdEmailSent) {
         showToast(
-          `Gönderi oluşturuldu (${result.trackingCode})! Alıcıya takip bilgisi e-posta ile iletildi; 4 haneli teslimat PIN kodu kargo dağıtıma çıktığında gönderilecektir.`,
+          isAirResult
+            ? `Gönderi oluşturuldu (${result.trackingCode})! Alıcıya bilgilendirme e-postası gönderildi; ADB Havalimanı'nda çözüm ortağımıza devredildiğinde tekrar bilgilendirilecektir.`
+            : `Gönderi oluşturuldu (${result.trackingCode})! Alıcıya takip bilgisi e-posta ile iletildi; 4 haneli teslimat PIN kodu kargo dağıtıma çıktığında gönderilecektir.`,
           "success"
         );
       } else if (result.isDoorPickup) {
@@ -1745,9 +2066,24 @@ function initVoiceRecorder({ onTranscript, onFallbackAttach, onBusyChange }) {
 
 // POST /api/shipments/ai veya /api/shipments/manual yanıtıyla sağdaki termal etiketi günceller
 function updateShippingLabel(data) {
+  hasCompletedLabel = true;
+  lastCompletedLabelData = data;
+  const isAirCargo = Boolean(data.airCargoDestinationCode);
   const isBranchApproval = Boolean(data.requiresBranchApproval) || data.submissionSource === "AiBranchApproval";
   const isPendingApproval = data.status === "PendingApproval" || Boolean(data.requiresAdminApproval);
   const trackingCode = data.trackingCode || "—";
+  const codeHintEl = document.getElementById("lbl-code-hint");
+  if (codeHintEl) {
+    codeHintEl.textContent = data.isDoorPickup
+      ? "Kurye alımında QR veya barkodu gösterin"
+      : "Şube kabulünde QR veya barkodu okutun";
+  }
+  const emailLabelEl = document.getElementById("lbl-receiver-email-label");
+  if (emailLabelEl) {
+    emailLabelEl.textContent = isAirCargo
+      ? "Alıcı E-postası (Bilgilendirme Adresi)"
+      : "Alıcı E-postası (Teslimat PIN Adresi)";
+  }
   document.getElementById("lbl-tracking").textContent = trackingCode;
   if (window.VeloBarcode) {
     const codeForMedia = trackingCode !== "—" ? trackingCode : "VL-00000";
@@ -1782,15 +2118,20 @@ function updateShippingLabel(data) {
     const isPending = isPendingApproval || isBranchApproval;
     const isOnlineBranchDropoff = !isPending && !data.isDoorPickup && data.trackingCode && data.trackingCode !== "VL-00000";
     if (isBranchApproval) {
-      pendingBanner.textContent = "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN ŞUBE SONRASI ALICI MAİLİNE GİDER";
+      pendingBanner.textContent = isAirCargo
+        ? "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · ONAY SONRASI ADB ÇÖZÜM ORTAĞINA DEVREDİLİR"
+        : "RUHSAT & ŞUBE ÖN KONTROLÜ · YALNIZCA ŞUBEDEN TESLİM ALINIR · PIN DAĞITIMA ÇIKINCA ALICI MAİLİNE GİDER";
       pendingBanner.classList.remove("hidden");
     } else if (isPendingApproval) {
-      pendingBanner.textContent = "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU ALICI MAİLİNE GÖNDERİLİR";
+      pendingBanner.textContent = isAirCargo
+        ? "ÖN KAYIT ALINDI · ONAY SONRASI ADB HAVA KARGO ÇÖZÜM ORTAĞINA DEVREDİLİR"
+        : "ÖN KAYIT ALINDI · ONAY SONRASI TESLİMAT PIN KODU DAĞITIMA ÇIKINCA GÖNDERİLİR";
       pendingBanner.classList.remove("hidden");
     } else if (isOnlineBranchDropoff) {
       pendingBanner.textContent = "ÖN KAYIT HAZIR · PAKETİ BU BARKODLA KONAK ŞUBESİNE TESLİM EDİN";
       pendingBanner.classList.remove("hidden");
     } else {
+      pendingBanner.textContent = "";
       pendingBanner.classList.add("hidden");
     }
   }
@@ -1861,7 +2202,7 @@ const PRICING_CONFIG = {
   baseDieselBenchmark: 60,
   lockedDieselPrice: 80, // Kapalı beta sabit motorin referansı (₺/L)
   motorcycleMaxDistanceKm: 25,
-  fragileFee: 55,
+  fragileFee: 0,
   coldChainFee: 180,
   expressMultiplier: 0.30,
   vehicles: {
@@ -2690,7 +3031,7 @@ function initQuickQuote() {
   function buildPayload() {
     const m = readQuoteMeasures();
     const weightKg = m.rawWeight !== null ? Math.max(0.1, m.rawWeight) : 0.5;
-    const volumetricWeight = m.rawDesi !== null ? Math.max(0.5, m.rawDesi) : null;
+    const volumetricWeight = m.rawDesi !== null ? Math.max(0.1, m.rawDesi) : null;
     const isDoor = pickupMode === "door";
 
     return {
@@ -2824,6 +3165,10 @@ function initQuickQuote() {
       lastQuoteResult = null;
       totalPriceEl.textContent = "— ₺";
       vehicleEl.textContent = "—";
+      corridorBadge.textContent = "—";
+      distanceEl.textContent = "—";
+      etaEl.textContent = "—";
+      if (disclaimerEl) disclaimerEl.textContent = quoteMode === "air" ? AIR_DISCLAIMER : DEFAULT_DISCLAIMER;
       routeSummaryEl.textContent = result.error;
       breakdownList.innerHTML = `<li class="quote-breakdown-empty"><span style="color:var(--error-text);">${escapeHtml(result.error)}</span></li>`;
       return;
@@ -2884,6 +3229,9 @@ function initQuickQuote() {
     const starterSentence = `${pickupPhrase}${targetName} için ${modePhrase}${measureText}${pkgLabel} göndereceğim${extraText}. `;
 
     if (typeof switchComposerModeFn === "function") switchComposerModeFn("ai");
+    document.getElementById("ai-bulk-panel")?.classList.add("hidden");
+    document.getElementById("ai-missing-card")?.classList.add("hidden");
+    document.getElementById("ai-detected-summary")?.classList.add("hidden");
     if (aiTextarea) {
       aiTextarea.value = starterSentence;
       aiTextarea.focus();
@@ -3116,6 +3464,11 @@ function initComposerModeAndManualForm() {
       if (el && val !== undefined && val !== null && String(val).trim() !== "") {
         el.value = String(val);
         el.classList.remove("is-invalid");
+        const fieldKey = Object.entries(FIELD_INPUT_MAP).find(([, inputId]) => inputId === id)?.[0];
+        if (fieldKey) {
+          const errSpan = document.getElementById(`err-man-${fieldKey}`);
+          if (errSpan) errSpan.textContent = "";
+        }
       }
     };
 
@@ -3161,6 +3514,7 @@ function initComposerModeAndManualForm() {
     }
 
     switchMode("manual");
+    manualFormOpenedAt = Date.now() - 4000;
     const firstEmpty = [
       "man-sender-name", "man-sender-phone", "man-recipient-name",
       "man-recipient-phone", "man-recipient-email", "man-address", "man-content"
@@ -3178,6 +3532,7 @@ function initComposerModeAndManualForm() {
       transferAiPromptToManualFn(aiText);
       return;
     }
+    aiDraftBox?.classList.add("hidden");
     switchMode("manual");
     document.getElementById("man-sender-name")?.focus();
   }
@@ -3402,6 +3757,7 @@ function initComposerModeAndManualForm() {
   function setManualEntryMode(nextMode) {
     manualEntryMode = nextMode === "bulk" ? "bulk" : "single";
     const isBulk = manualEntryMode === "bulk";
+    clearManualFieldErrors();
     entryModeSwitch?.setAttribute("data-active-index", isBulk ? "1" : "0");
     modeSingleBtn?.classList.toggle("is-active", !isBulk);
     modeBulkBtn?.classList.toggle("is-active", isBulk);
@@ -3409,9 +3765,7 @@ function initComposerModeAndManualForm() {
     submitBtn?.classList.toggle("hidden", isBulk);
     bulkAddBtn?.classList.toggle("hidden", !isBulk);
     bulkQueuePanel?.classList.toggle("hidden", !isBulk);
-    if (!isBulk) {
-      bulkResultPanel?.classList.add("hidden");
-    }
+    bulkResultPanel?.classList.add("hidden");
     renderManualBulkQueue();
   }
 
@@ -3806,6 +4160,7 @@ function initComposerModeAndManualForm() {
       saveRecentShipment(result);
       renderRecentShipments();
       form.reset();
+      aiDraftBox?.classList.add("hidden");
       manDimsBox?.classList.add("hidden");
       if (manDimToggleBtn) manDimToggleBtn.textContent = "Ölçüden hesapla";
       if (manOriginSelect) manOriginSelect.value = "8";
@@ -3813,8 +4168,11 @@ function initComposerModeAndManualForm() {
       syncDeliveryModeUi();
       manualFormOpenedAt = Date.now();
 
+      const isAirManual = Boolean(result.airCargoDestinationCode);
       showToast(
-        `Gönderi talebiniz alındı (${result.trackingCode})! Operasyon onayı ardından alıcıya takip bilgisi iletilecek; teslimat PIN kodu ise dağıtıma çıkıldığında gönderilecektir.`,
+        isAirManual
+          ? `Hava kargo talebiniz alındı (${result.trackingCode})! Onay sonrası ADB Havalimanı'nda çözüm ortağımıza devredilecektir.`
+          : `Gönderi talebiniz alındı (${result.trackingCode})! Operasyon onayı ardından alıcıya takip bilgisi iletilecek; teslimat PIN kodu ise dağıtıma çıkıldığında gönderilecektir.`,
         "success"
       );
       if (!isStackedLabelLayout()) {
@@ -4600,6 +4958,14 @@ function initBulkAiFileUpload() {
     uploadBtn.disabled = busy;
     if (confirmBtn && busy) confirmBtn.disabled = true;
     if (reuploadBtn) reuploadBtn.disabled = busy;
+    if (selectAllChk) selectAllChk.disabled = busy || previewRows.filter((r) => r.isValid && !r.isProhibited).length === 0;
+    tbody?.querySelectorAll(".ai-bulk-row-chk, .ai-bulk-row-remove").forEach((el) => {
+      if (el.classList.contains("ai-bulk-row-remove")) {
+        el.disabled = busy;
+      } else if (busy) {
+        el.disabled = true;
+      }
+    });
     if (statusBar) statusBar.classList.toggle("hidden", !busy);
     if (statusText && message) statusText.textContent = message;
   }
@@ -4742,11 +5108,18 @@ function initBulkAiFileUpload() {
     updatePreviewSelectionSummary();
   }
 
+  handleBulkFileDropFn = handleBulkFileSelected;
+
   async function handleBulkFileSelected(file) {
     if (!file || isBusy) return;
 
     const ext = getFileExtensionLower(file.name);
     hideBulkError();
+    if (resultListEl) resultListEl.innerHTML = "";
+    if (failedListEl) {
+      failedListEl.innerHTML = "";
+      failedListEl.classList.add("hidden");
+    }
     resultCard?.classList.add("hidden");
 
     // 1) Makro içeren Office dosyalarını frontend'de kesin reddet (.xlsm / .docm vb.)
@@ -4783,6 +5156,8 @@ function initBulkAiFileUpload() {
 
     panel.classList.remove("hidden");
     previewCard?.classList.add("hidden");
+    document.getElementById("ai-missing-card")?.classList.add("hidden");
+    document.getElementById("ai-detected-summary")?.classList.add("hidden");
     setBusy(true, `"${file.name}" tarayıcıda güvenli şekilde okunuyor...`);
 
     try {
@@ -5005,7 +5380,7 @@ function initBulkAiFileUpload() {
     } finally {
       setBusy(false);
       setLabelAnalyzingState(false);
-      updatePreviewSelectionSummary();
+      renderPreviewTable();
     }
   });
 }

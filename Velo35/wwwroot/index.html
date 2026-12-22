@@ -197,6 +197,22 @@
                         <span id="tr-rejected-text">Ön gönderi talebiniz onaylanmadı. Bu bilgilendirme kaydı 48 saat sonra otomatik olarak kaldırılır.</span>
                     </div>
 
+                    <!-- Yüksek güvenlikli gönderi OTP doğrulama kapısı (silah / mücevher / kıymetli eşya) -->
+                    <div class="pending-track-notice hidden" id="tr-otp-gate" role="region" aria-label="Güvenlik doğrulaması" style="flex-direction:column; align-items:flex-start; gap:10px;">
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                            <span class="badge badge-dark">Yüksek Güvenlikli Gönderi · OTP</span>
+                            <span id="tr-otp-desc" style="font-size:0.86rem;">Bu gönderinin detayları koruma altındadır. Araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz.</span>
+                        </div>
+                        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; width:100%;">
+                            <button type="button" class="btn btn-primary btn-sm" id="tr-otp-send-btn">Doğrulama Kodu Gönder</button>
+                            <form id="tr-otp-form" class="hidden" style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+                                <input type="text" id="tr-otp-input" class="form-input mono" inputmode="numeric" maxlength="6" placeholder="6 haneli kod" aria-label="6 haneli doğrulama kodu" style="width:140px; padding:6px 10px;">
+                                <button type="submit" class="btn btn-primary btn-sm" id="tr-otp-verify-btn">Doğrula</button>
+                            </form>
+                            <span id="tr-otp-status" class="mono" style="font-size:0.78rem; color:var(--text-muted);"></span>
+                        </div>
+                    </div>
+
                     <!-- Gönderi durumu -->
                     <div class="status-stepper" id="tr-stepper">
                         <div class="step-item" data-step="1">
@@ -228,7 +244,7 @@
                             <p class="meta-box-val" id="tr-route">—</p>
                         </div>
                         <div class="meta-box">
-                            <p class="meta-box-label">Atanan Araç</p>
+                            <p class="meta-box-label" id="tr-vehicle-label">Atanan Araç</p>
                             <p class="meta-box-val mono" id="tr-vehicle">Atama bekleniyor</p>
                         </div>
                         <div class="meta-box">
@@ -244,7 +260,7 @@
                     </div>
 
                     <!-- Hareket geçmişi -->
-                    <h3 style="font-size:0.95rem; margin-bottom:14px;">Hareket Geçmişi</h3>
+                    <h3 id="tr-timeline-heading" style="font-size:0.95rem; margin-bottom:14px;">Hareket Geçmişi</h3>
                     <ol class="timeline" id="tr-timeline"></ol>
                 </article>
             </div>
@@ -600,7 +616,7 @@
                                 </div>
 
                                 <div class="form-group">
-                                    <label for="man-recipient-email" class="form-label">Alıcı E-postası <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(Teslimat PIN kodu yalnızca bu adrese gönderilir)</span></label>
+                                    <label for="man-recipient-email" class="form-label">Alıcı E-postası <span style="font-weight:400; color:var(--text-muted); font-size:0.78rem;">(Bilgilendirme &amp; İzmir içi teslimat PIN adresi)</span></label>
                                     <input type="email" id="man-recipient-email" class="form-input mono" placeholder="Örn: ahmet.yilmaz@gmail.com" autocomplete="off" required>
                                     <span class="field-error" id="err-man-recipientEmail"></span>
                                 </div>
@@ -853,7 +869,7 @@
                             <div class="label-codes-copy">
                                 <p class="label-key">Takip Kodu</p>
                                 <p class="label-tracking" id="lbl-tracking">VL-00000</p>
-                                <p class="label-code-hint mono">Şube kabulünde QR veya barkodu okutun</p>
+                                <p class="label-code-hint mono" id="lbl-code-hint">Şube kabulünde QR veya barkodu okutun</p>
                             </div>
                             <div class="label-qr-box" id="lbl-qr" aria-label="Takip kodu karekodu"></div>
                         </div>
@@ -895,7 +911,7 @@
                         </div>
 
                         <div class="label-row-full label-field-slot" data-label-field="recipientEmail">
-                            <p class="label-key">Alıcı E-postası (Teslimat PIN Adresi)</p>
+                            <p class="label-key" id="lbl-receiver-email-label">Alıcı E-postası (Teslimat PIN Adresi)</p>
                             <p class="label-val mono" id="lbl-receiver-email">—</p>
                         </div>
 
@@ -1069,7 +1085,7 @@
                                 <div class="option-chips-row">
                                     <label class="option-chip-check">
                                         <input type="checkbox" id="quote-fragile">
-                                        <span>Kırılacak <small class="mono">Özel koruma</small></span>
+                                        <span>Kırılacak <small class="mono">Ücretsiz etiket</small></span>
                                     </label>
                                     <label class="option-chip-check">
                                         <input type="checkbox" id="quote-express">
@@ -1423,6 +1439,6 @@
     <!-- Gerçek QR (ECC-H) & Code 128 barkod üreteci + Sayfa JS -->
     <script src="lib/qrcode/qrcode.js?v=2.0.4" defer></script>
     <script src="js/barcode.js?v=20261221q" defer></script>
-    <script src="js/app.js?v=20261222a" defer></script>
+    <script src="js/app.js?v=20261222c" defer></script>
 </body>
 </html>

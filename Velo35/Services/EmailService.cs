@@ -49,6 +49,8 @@ public class EmailService
         var destinationLabel = FormatDestination(shipment, districtName);
         var etaLabel = FormatEtaTurkey(shipment.EstimatedDeliveryAt);
         var baseUrl = GetPublicBaseUrl();
+        var isAirCargo = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
+        var airCityLabel = isAirCargo ? FormatAirCity(shipment.AirCargoDestinationCode!) : null;
 
         var htmlContent = BuildShipmentCreatedHtml(
             baseUrl,
@@ -56,14 +58,18 @@ public class EmailService
             shipment.SenderName,
             shipment.TrackingCode,
             destinationLabel,
-            etaLabel);
+            etaLabel,
+            isAirCargo,
+            airCityLabel);
 
         var textContent = BuildShipmentCreatedPlainText(
             shipment.RecipientName,
             shipment.SenderName,
             shipment.TrackingCode,
             destinationLabel,
-            etaLabel);
+            etaLabel,
+            isAirCargo,
+            airCityLabel);
 
         return await SendBrevoEmailAsync(
             recipientEmail,
@@ -93,15 +99,20 @@ public class EmailService
         if (string.IsNullOrWhiteSpace(pin) || pin == "----" || pin.Length < 4)
             return (false, "Geçerli bir teslimat PIN kodu henüz üretilmedi.");
 
+        var isBranchHold = shipment.Status == Models.ShipmentStatus.InTransit &&
+                           shipment.DeliveryRouteId == null &&
+                           shipment.DeliveryAttemptCount >= 2;
+        var isOutForDelivery = shipment.Status == Models.ShipmentStatus.OutForDelivery;
+
         var subject = isRegenerated
             ? $"Velo35 Yeni Teslimat PIN Kodunuz - {shipment.TrackingCode}"
             : $"Velo35 Teslimat PIN Kodunuz - {shipment.TrackingCode}";
 
         var destinationLabel = FormatDestination(shipment, districtName);
         var etaLabel = FormatEtaTurkey(shipment.EstimatedDeliveryAt);
-        var statusBadgeLabel = shipment.Status == Models.ShipmentStatus.OutForDelivery
-            ? "Dağıtımda"
-            : (isRegenerated ? "Yeni PIN" : "Teslimata Hazır");
+        var statusBadgeLabel = isBranchHold
+            ? "Şubeden Teslim"
+            : (isOutForDelivery ? "Dağıtımda" : (isRegenerated ? "Yeni PIN" : "Teslimata Hazır"));
 
         var baseUrl = GetPublicBaseUrl();
 
@@ -110,7 +121,8 @@ public class EmailService
             shipment.TrackingCode,
             pin,
             statusBadgeLabel,
-            isRegenerated);
+            isRegenerated,
+            isBranchHold);
 
         var textContent = BuildDeliveryPinPlainText(
             shipment.RecipientName,
@@ -119,7 +131,9 @@ public class EmailService
             pin,
             destinationLabel,
             etaLabel,
-            isRegenerated);
+            isRegenerated,
+            isBranchHold,
+            isOutForDelivery);
 
         return await SendBrevoEmailAsync(
             recipientEmail,
@@ -131,6 +145,187 @@ public class EmailService
             "teslimat PIN",
             ct);
     }
+
+    /// <summary>
+    /// Sent when an air cargo shipment is handed over to the partner airline/carrier at ADB Cargo Terminal.
+    /// </summary>
+    public async Task<(bool Sent, string? Error)> SendAirportHandoverEmailAsync(
+        ShipmentOrder shipment,
+        string airCityLabel,
+        bool isDirectIstanbul,
+        CancellationToken ct = default)
+    {
+        var recipientEmail = shipment.RecipientEmail?.Trim();
+        if (string.IsNullOrWhiteSpace(recipientEmail))
+            return (false, "Alıcı e-posta adresi tanımlı değil.");
+
+        var subject = $"Velo35 Hava Kargonuz Çözüm Ortağına Devredildi - {shipment.TrackingCode}";
+        var baseUrl = GetPublicBaseUrl();
+        var flightText = isDirectIstanbul
+            ? "İstanbul direkt uçuşu"
+            : $"İstanbul Hub aktarmalı {airCityLabel} uçuşu";
+        var safeCode = WebUtility.HtmlEncode(shipment.TrackingCode);
+        var safeCity = WebUtility.HtmlEncode(airCityLabel);
+        var safeFlight = WebUtility.HtmlEncode(flightText);
+        var safeSender = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(shipment.SenderName) ? "Gönderici" : shipment.SenderName.Trim());
+        var safeRecipient = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(shipment.RecipientName) ? "Sayın Alıcı" : shipment.RecipientName.Trim());
+        var logoUrl = $"{baseUrl}/img/velo35-email-mark.png";
+        var lockUrl = $"{baseUrl}/img/velo35-email-lock.png";
+        var trackUrl = $"{baseUrl}/#hero";
+
+        var htmlContent = $$"""
+        <!DOCTYPE html>
+        <html lang="tr">
+        <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Velo35 Çözüm Ortağına Devredildi</title></head>
+        <body bgcolor="#050507" style="margin:0;padding:20px 10px;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+            <tr><td align="center">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;width:100%;background-color:#090A0C;border-radius:24px;border:1px solid #22262E;overflow:hidden;">
+                <tr><td style="padding:24px 24px 12px 24px;">
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                    <tr>
+                      <td align="left" valign="middle"><img src="{{logoUrl}}" alt="velo35" width="22" height="22" style="vertical-align:middle;margin-right:6px;" /><strong style="font-size:18px;color:#FFFFFF;">velo35</strong></td>
+                      <td align="right" valign="middle"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#102A1D;border:1px solid #1E6B45;color:#6EE7B7;font-size:11px;font-weight:600;">Çözüm Ortağına Devredildi</span></td>
+                    </tr>
+                  </table>
+                </td></tr>
+                <tr><td align="center" style="padding:18px 24px 24px 24px;">
+                  <h1 style="margin:0 0 12px 0;font-size:26px;font-weight:700;color:#FFFFFF;">Hava kargonuz uçuşa verildi</h1>
+                  <div style="display:inline-block;padding:8px 18px;border-radius:12px;background:#14161A;border:1px solid #2C303A;font-family:monospace;font-size:20px;font-weight:700;letter-spacing:0.08em;color:#FFFFFF;margin-bottom:18px;">{{safeCode}}</div>
+                  <p style="margin:0 0 12px 0;font-size:14px;line-height:1.6;color:#C8CCD6;"><strong>{{safeSender}}</strong> → <strong>{{safeRecipient}}</strong></p>
+                  <p style="margin:0 0 22px 0;font-size:13.5px;line-height:1.65;color:#B4B9C4;">Gönderiniz ADB Havalimanı Kargo Terminali'nde hava kargo çözüm ortağımıza devredildi. <strong>{{safeFlight}}</strong> ile sevk edilmektedir. <strong>{{safeCity}}</strong> varış noktasında teslim alındığında e-posta ile bilgilendirileceksiniz.</p>
+                  <a href="{{trackUrl}}" style="display:inline-block;padding:10px 24px;border-radius:999px;background:#181A1F;border:1px solid #383E4A;color:#FFFFFF;text-decoration:none;font-size:13px;font-weight:600;">Kargoyu takip et</a>
+                </td></tr>
+                <tr><td align="center" style="padding:14px 20px 22px 20px;border-top:1px solid #1C1F26;">
+                  <img src="{{lockUrl}}" alt="" width="13" height="13" style="vertical-align:middle;margin-right:6px;" /><span style="font-size:12px;color:#8E94A0;">Hava kargo gönderileri çözüm ortağı ağı ile taşınır; teslimat PIN kodu gerekmez.</span>
+                </td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </body>
+        </html>
+        """;
+
+        var textContent = $"""
+        Merhaba {(string.IsNullOrWhiteSpace(shipment.RecipientName) ? "Sayın Alıcı" : shipment.RecipientName.Trim())},
+
+        {shipment.TrackingCode} takip kodlu hava kargo gönderiniz ADB Havalimanı Kargo Terminali'nde çözüm ortağımıza devredildi.
+        Uçuş Planı: {flightText}
+        Varış Noktası: {airCityLabel}
+
+        {airCityLabel} varış noktasında teslim alındığında e-posta ile bilgilendirileceksiniz.
+
+        Velo35 Lojistik
+        """;
+
+        return await SendBrevoEmailAsync(
+            recipientEmail,
+            shipment.RecipientName,
+            subject,
+            htmlContent,
+            textContent,
+            shipment.TrackingCode,
+            "ADB çözüm ortağı devri",
+            ct);
+    }
+
+    /// <summary>
+    /// Sent to recipient of a high-security shipment (firearms / jewelry / valuables) to unlock OTP-protected tracking.
+    /// </summary>
+    public async Task<(bool Sent, string? Error)> SendTrackingOtpEmailAsync(
+        ShipmentOrder shipment,
+        string otpCode,
+        int validMinutes,
+        CancellationToken ct = default)
+    {
+        var recipientEmail = shipment.RecipientEmail?.Trim();
+        if (string.IsNullOrWhiteSpace(recipientEmail))
+            return (false, "Alıcı e-posta adresi tanımlı değil.");
+
+        var subject = $"Velo35 Takip Doğrulama Kodunuz - {shipment.TrackingCode}";
+        var baseUrl = GetPublicBaseUrl();
+        var safeCode = WebUtility.HtmlEncode(shipment.TrackingCode);
+        var digits = otpCode.Trim().PadRight(6, ' ').ToCharArray();
+        var tilesHtml = string.Join("", digits.Take(6).Select(d =>
+            $"<td align=\"center\" valign=\"middle\" style=\"padding:0 4px;\"><div style=\"width:44px;height:54px;line-height:54px;background:#15171C;border:1px solid #303540;border-radius:12px;font-family:monospace;font-size:26px;font-weight:700;color:#FFFFFF;\">{WebUtility.HtmlEncode(d.ToString())}</div></td>"));
+        var logoUrl = $"{baseUrl}/img/velo35-email-mark.png";
+        var lockUrl = $"{baseUrl}/img/velo35-email-lock.png";
+
+        var htmlContent = $$"""
+        <!DOCTYPE html>
+        <html lang="tr">
+        <head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>Velo35 Güvenlik Doğrulaması</title></head>
+        <body bgcolor="#050507" style="margin:0;padding:20px 10px;background-color:#050507;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#FFFFFF;">
+          <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+            <tr><td align="center">
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" bgcolor="#090A0C" style="max-width:560px;width:100%;background-color:#090A0C;border-radius:24px;border:1px solid #22262E;overflow:hidden;">
+                <tr><td style="padding:24px 24px 12px 24px;">
+                  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0">
+                    <tr>
+                      <td align="left" valign="middle"><img src="{{logoUrl}}" alt="velo35" width="22" height="22" style="vertical-align:middle;margin-right:6px;" /><strong style="font-size:18px;color:#FFFFFF;">velo35</strong></td>
+                      <td align="right" valign="middle"><span style="display:inline-block;padding:5px 12px;border-radius:999px;background-color:#181A1F;border:1px solid #383E4A;color:#E5E7EB;font-size:11px;font-weight:600;">Güvenlik Doğrulaması</span></td>
+                    </tr>
+                  </table>
+                </td></tr>
+                <tr><td align="center" style="padding:18px 20px 26px 20px;">
+                  <h1 style="margin:0 0 8px 0;font-size:24px;font-weight:700;color:#FFFFFF;">Tek kullanımlık takip kodunuz</h1>
+                  <p style="margin:0 0 20px 0;font-size:13px;color:#8E94A0;font-family:monospace;">{{safeCode}}</p>
+                  <table role="presentation" cellspacing="0" cellpadding="0" border="0" align="center" style="margin-bottom:20px;">
+                    <tr>{{tilesHtml}}</tr>
+                  </table>
+                  <p style="margin:0;font-size:13px;line-height:1.6;color:#B4B9C4;">Yüksek güvenlikli gönderinizin takip detaylarını görüntülemek için<br />bu kodu takip ekranına girin. Kod <strong>{{validMinutes}} dakika</strong> geçerlidir.</p>
+                </td></tr>
+                <tr><td align="center" style="padding:14px 20px 22px 20px;border-top:1px solid #1C1F26;">
+                  <img src="{{lockUrl}}" alt="" width="13" height="13" style="vertical-align:middle;margin-right:6px;" /><span style="font-size:12px;color:#8E94A0;">Güvenlik nedeniyle araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz.</span>
+                </td></tr>
+              </table>
+            </td></tr>
+          </table>
+        </body>
+        </html>
+        """;
+
+        var textContent = $"""
+        Merhaba {(string.IsNullOrWhiteSpace(shipment.RecipientName) ? "Sayın Alıcı" : shipment.RecipientName.Trim())},
+
+        {shipment.TrackingCode} takip kodlu yüksek güvenlikli gönderinizin takip detaylarını görüntülemek için tek kullanımlık doğrulama kodunuz:
+
+        DOĞRULAMA KODU: {otpCode}
+
+        Bu kod {validMinutes} dakika geçerlidir. Güvenliğiniz için kimseyle paylaşmayın.
+
+        Velo35 Lojistik
+        """;
+
+        return await SendBrevoEmailAsync(
+            recipientEmail,
+            shipment.RecipientName,
+            subject,
+            htmlContent,
+            textContent,
+            shipment.TrackingCode,
+            "takip OTP",
+            ct);
+    }
+
+    private static string FormatAirCity(string code) => code.Trim().ToUpperInvariant() switch
+    {
+        "IST" => "İstanbul",
+        "ESB" => "Ankara",
+        "AYT" => "Antalya",
+        "ADB" => "İzmir",
+        "BJV" => "Muğla (Bodrum)",
+        "DLM" => "Muğla (Dalaman)",
+        "TZX" => "Trabzon",
+        "COV" => "Adana / Mersin",
+        "GZT" => "Gaziantep",
+        "DIY" => "Diyarbakır",
+        "VAN" => "Van",
+        "ASR" => "Kayseri",
+        "ERZ" => "Erzurum",
+        "SZF" => "Samsun",
+        _ => code.Trim().ToUpperInvariant()
+    };
 
     private async Task<(bool Sent, string? Error)> SendBrevoEmailAsync(
         string recipientEmail,
@@ -243,7 +438,8 @@ public class EmailService
         string trackingCode,
         string pin,
         string statusBadgeLabel,
-        bool isRegenerated)
+        bool isRegenerated,
+        bool isBranchHold = false)
     {
         var safeCode = WebUtility.HtmlEncode(trackingCode);
         var safeStatus = WebUtility.HtmlEncode(statusBadgeLabel);
@@ -254,9 +450,10 @@ public class EmailService
         var d3 = WebUtility.HtmlEncode(digits[3].ToString());
 
         var headingText = isRegenerated ? "Yeni teslimat PIN kodunuz" : "Teslimat PIN kodunuz";
+        var shareWith = isBranchHold ? "Velo35 şube görevlisiyle paylaşın." : "velo35 kuryesiyle paylaşın.";
         var subNoteHtml = isRegenerated
-            ? "Önceki PIN kodu iptal edilmiştir.<br />Gönderinizi teslim alırken bu kodu yalnızca velo35 kuryesiyle paylaşın."
-            : "Gönderinizi teslim alırken bu kodu yalnızca<br />velo35 kuryesiyle paylaşın.";
+            ? $"Önceki PIN kodu iptal edilmiştir.<br />Gönderinizi teslim alırken bu kodu yalnızca {shareWith}"
+            : $"Gönderinizi teslim alırken bu kodu yalnızca<br />{shareWith}";
 
         var logoUrl = $"{baseUrl}/img/velo35-email-mark.png";
         var vanUrl = $"{baseUrl}/img/email-van-banner.jpg";
@@ -434,7 +631,9 @@ public class EmailService
         string senderName,
         string trackingCode,
         string destinationLabel,
-        string etaLabel)
+        string etaLabel,
+        bool isAirCargo = false,
+        string? airCityLabel = null)
     {
         var safeRecipient = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(recipientName) ? "Sayın Alıcı" : recipientName.Trim());
         var safeSender = WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(senderName) ? "Gönderici" : senderName.Trim());
@@ -577,7 +776,9 @@ public class EmailService
                         <div class="gmail-blend-screen">
                           <div class="gmail-blend-difference">
                             <p style="margin:0;font-size:13px;line-height:1.6;color:#B4B9C4;text-align:center;">
-                              Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz<br />ayrıca bu e-posta adresine gönderilecektir.
+                              {{(isAirCargo
+                                  ? $"Gönderiniz ADB Havalimanı Kargo Terminali'nde hava kargo çözüm ortağımıza devredilecektir.<br />{WebUtility.HtmlEncode(airCityLabel ?? "Varış")} noktasında teslim alındığında tekrar bilgilendirileceksiniz."
+                                  : "Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz<br />ayrıca bu e-posta adresine gönderilecektir.")}}
                             </p>
                           </div>
                         </div>
@@ -614,7 +815,7 @@ public class EmailService
                           </td>
                           <td valign="middle">
                             <div class="gmail-blend-screen">
-                              <div class="gmail-blend-difference" style="font-size:12px;line-height:1.4;color:#B4B9C4;">Teslimat PIN kodunuz güvenlik gereği yalnızca dağıtım anında iletilir.</div>
+                              <div class="gmail-blend-difference" style="font-size:12px;line-height:1.4;color:#B4B9C4;">{{(isAirCargo ? "Hava kargo gönderileri çözüm ortağımıza devredilir; teslimat PIN kodu gerekmez." : "Teslimat PIN kodunuz güvenlik gereği yalnızca dağıtım anında iletilir.")}}</div>
                             </div>
                           </td>
                         </tr>
@@ -635,9 +836,14 @@ public class EmailService
         string senderName,
         string trackingCode,
         string destinationLabel,
-        string etaLabel)
+        string etaLabel,
+        bool isAirCargo = false,
+        string? airCityLabel = null)
     {
         var name = string.IsNullOrWhiteSpace(recipientName) ? "Sayın Alıcı" : recipientName.Trim();
+        var nextStepNote = isAirCargo
+            ? $"Gönderiniz ADB Havalimanı Kargo Terminali'nde hava kargo çözüm ortağımıza devredilecektir. {airCityLabel ?? "Varış"} noktasında teslim alındığında tekrar bilgilendirileceksiniz."
+            : "Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz güvenlik gereği ayrıca bu e-posta adresine gönderilecektir.";
         return $"""
         Merhaba {name},
 
@@ -648,7 +854,7 @@ public class EmailService
         Varış Bölgesi: {destinationLabel}
         Tahmini Teslimat: {etaLabel}
 
-        Gönderiniz dağıtıma çıktığında 4 haneli teslimat PIN kodunuz güvenlik gereği ayrıca bu e-posta adresine gönderilecektir.
+        {nextStepNote}
 
         Velo35 Lojistik
         """;
@@ -661,12 +867,21 @@ public class EmailService
         string pin,
         string destinationLabel,
         string etaLabel,
-        bool isRegenerated)
+        bool isRegenerated,
+        bool isBranchHold = false,
+        bool isOutForDelivery = true)
     {
         var name = string.IsNullOrWhiteSpace(recipientName) ? "Sayın Alıcı" : recipientName.Trim();
         var intro = isRegenerated
             ? $"{trackingCode} takip kodlu gönderiniz için teslimat PIN kodunuz yenilenmiştir (önceki kod artık geçersizdir)."
-            : $"{trackingCode} takip kodlu gönderiniz dağıtıma çıktı.";
+            : (isBranchHold
+                ? $"{trackingCode} takip kodlu gönderiniz Konak Merkez Şubemizden elden teslim alınmaya hazırdır."
+                : (isOutForDelivery
+                    ? $"{trackingCode} takip kodlu gönderiniz dağıtıma çıktı."
+                    : $"{trackingCode} takip kodlu gönderiniz için teslimat PIN kodunuz hazırlandı."));
+        var shareText = isBranchHold
+            ? "Gönderinizi şubeden teslim alırken bu kodu yalnızca Velo35 şube görevlisiyle paylaşın."
+            : "Gönderinizi teslim alırken bu kodu yalnızca velo35 kuryesiyle paylaşın.";
 
         return $"""
         Merhaba {name},
@@ -680,7 +895,7 @@ public class EmailService
         Varış Bölgesi: {destinationLabel}
         Tahmini Teslimat: {etaLabel}
 
-        Gönderinizi teslim alırken bu kodu yalnızca velo35 kuryesiyle paylaşın. Bu kod yalnızca bu teslimat için geçerlidir.
+        {shareText} Bu kod yalnızca bu teslimat için geçerlidir.
 
         Velo35 Lojistik
         """;
