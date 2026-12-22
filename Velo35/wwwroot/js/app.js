@@ -2228,6 +2228,7 @@ const PRICING_CONFIG = {
   vehicles: {
     Motorcycle: { label: "Motokurye", baseFee: 95, distanceRatePerKm: 4.0, corridorOver25RatePerKm: 4.0, pickupBaseFee: 40, pickupRatePerKm: 2.0 },
     Van: { label: "Panelvan", baseFee: 135, distanceRatePerKm: 5.5, corridorOver25RatePerKm: 2.5, pickupBaseFee: 65, pickupRatePerKm: 3.0 },
+    SecureCourier: { label: "Özel Sevk", baseFee: 165, distanceRatePerKm: 6.0, corridorOver25RatePerKm: 3.0, pickupBaseFee: 75, pickupRatePerKm: 3.0 },
     Refrigerated: { label: "Frigorifik", baseFee: 190, distanceRatePerKm: 7.5, corridorOver25RatePerKm: 3.5, pickupBaseFee: 85, pickupRatePerKm: 3.5 },
     Truck: { label: "Kamyonet", baseFee: 320, distanceRatePerKm: 11.0, corridorOver25RatePerKm: 6.0, pickupBaseFee: 120, pickupRatePerKm: 5.0 }
   },

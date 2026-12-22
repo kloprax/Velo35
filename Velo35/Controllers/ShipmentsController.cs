@@ -708,7 +708,8 @@ public class ShipmentsController : ControllerBase
                     airCargoCode,
                     pkgType,
                     isDoorPickup,
-                    originDistrict);
+                    originDistrict,
+                    IsHighSecurityContent(rawContent, item.AiOperationNote, requiresBranchApproval));
             }
 
             if (isProhibited) prohibitedCount++;
@@ -920,7 +921,8 @@ public class ShipmentsController : ControllerBase
                 airCargoCode,
                 pkgType,
                 isDoorPickup,
-                originDistrict);
+                originDistrict,
+                IsHighSecurityContent(trimmedContent, item.AiOperationNote, requiresBranchApproval));
 
             var estimatedDelivery = _logisticsEngine.CalculateEstimatedDelivery(
                 district,
@@ -1205,7 +1207,8 @@ public class ShipmentsController : ControllerBase
             airCargoCode,
             packageType,
             isDoorPickup,
-            originDistrict);
+            originDistrict,
+            IsHighSecurityContent(contentDescription, analysis.AiOperationNote, requiresBranchApproval));
 
         var sourceParts = new List<string>();
         if (isAdminTest) sourceParts.Add("[Admin Test]");
@@ -1662,7 +1665,8 @@ public class ShipmentsController : ControllerBase
             airCargoCode,
             packageType,
             isDoorPickup,
-            originDistrict);
+            originDistrict,
+            IsHighSecurityContent(trimmedContent, request.CustomerNote, isRegulatedFirearm));
 
         var customerWarning = isRegulatedFirearm
             ? "6136 / 2521 sayılı Kanun kapsamındaki ruhsatlı ateşli silahlar yalnızca fiziki ruhsat ve şube ön kontrolü sonrasında kabul edilir. Teslimat PIN kodu gönderiniz dağıtıma çıktığında yalnızca alıcının e-posta adresine gönderilir (hava kargo gönderilerinde PIN kullanılmaz)."
@@ -1841,7 +1845,8 @@ public class ShipmentsController : ControllerBase
             airCargoCode,
             packageType,
             staffDoorPickup,
-            staffOriginDistrict);
+            staffOriginDistrict,
+            IsHighSecurityContent(trimmedContent, request.CustomerNote, isRegulatedFirearm));
 
         // Ruhsatlı silah girişini personel doğrudan dağıtıma sokamaz; yönetici şube onayına düşer
         var requiresAdminBranchApproval = isRegulatedFirearm && !isAdmin;
@@ -2047,7 +2052,8 @@ public class ShipmentsController : ControllerBase
                 shipment.AirCargoDestinationCode,
                 shipment.PackageType,
                 shipment.IsDoorPickup,
-                shipment.OriginDistrict);
+                shipment.OriginDistrict,
+                IsHighSecurityShipment(shipment));
             shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
                 targetDistrict,
                 shipment.IsExpress,
@@ -2449,7 +2455,8 @@ public class ShipmentsController : ControllerBase
             airCargoCode,
             shipment.PackageType,
             shipment.IsDoorPickup,
-            editOriginDistrict);
+            editOriginDistrict,
+            IsHighSecurityShipment(shipment));
 
         shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
             district,
@@ -3396,7 +3403,8 @@ public class ShipmentsController : ControllerBase
                 shipment.AirCargoDestinationCode,
                 shipment.PackageType,
                 shipment.IsDoorPickup,
-                shipment.OriginDistrict);
+                shipment.OriginDistrict,
+                IsHighSecurityShipment(shipment));
         }
 
         // Fiziksel kabul anında tahmini teslimat süresini güncel zamana göre tazele
@@ -4018,7 +4026,8 @@ public class ShipmentsController : ControllerBase
             shipment.AirCargoDestinationCode,
             nextPkg,
             shipment.IsDoorPickup,
-            shipment.OriginDistrict);
+            shipment.OriginDistrict,
+            IsHighSecurityShipment(shipment));
         shipment.EstimatedDeliveryAt = _logisticsEngine.CalculateEstimatedDelivery(
             shipment.District,
             shipment.IsExpress,
@@ -4856,22 +4865,29 @@ public class ShipmentsController : ControllerBase
         return note.Trim();
     }
 
+    internal static bool IsHighSecurityContent(string? contentDescription, string? operationNote = null, bool isRegulatedFirearm = false)
+    {
+        if (isRegulatedFirearm)
+            return true;
+
+        if (EvaluateManualContentCompliance(contentDescription, operationNote).IsRegulatedFirearm)
+            return true;
+
+        if (string.IsNullOrWhiteSpace(contentDescription))
+            return false;
+
+        var ascii = FoldTurkishToAscii(contentDescription, CultureInfo.GetCultureInfo("tr-TR"));
+        const string valuablesPattern =
+            @"\b(mucevher|altin|pirlanta|elmas|ziynet|bilezik|gerdanlik|kulce|degerli\s+tas|luks\s+saat|rolex|patek|omega\s+saat|kiymetli\s+evrak|doviz|nakit\s+para)\b";
+        return Regex.IsMatch(ascii, valuablesPattern, RegexOptions.IgnoreCase);
+    }
+
     internal static bool IsHighSecurityShipment(ShipmentOrder shipment)
     {
         if (string.Equals(shipment.SubmissionSource, "AiBranchApproval", StringComparison.OrdinalIgnoreCase))
             return true;
 
-        if (EvaluateManualContentCompliance(shipment.ContentDescription, shipment.AiOperationNote).IsRegulatedFirearm)
-            return true;
-
-        var content = shipment.ContentDescription ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(content))
-            return false;
-
-        var ascii = FoldTurkishToAscii(content, CultureInfo.GetCultureInfo("tr-TR"));
-        const string valuablesPattern =
-            @"\b(mucevher|altin|pirlanta|elmas|ziynet|bilezik|gerdanlik|kulce|degerli\s+tas|luks\s+saat|rolex|patek|omega\s+saat|kiymetli\s+evrak|doviz|nakit\s+para)\b";
-        return Regex.IsMatch(ascii, valuablesPattern, RegexOptions.IgnoreCase);
+        return IsHighSecurityContent(shipment.ContentDescription, shipment.AiOperationNote);
     }
 
     private static string SanitizeHighSecurityEventDescription(string? description)

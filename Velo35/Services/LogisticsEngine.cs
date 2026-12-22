@@ -157,6 +157,7 @@ public class LogisticsEngine
     {
         VehicleType.Motorcycle => (95m, 4.0m, 4.0m),
         VehicleType.Van => (135m, 5.5m, 2.5m),
+        VehicleType.SecureCourier => (165m, 6.0m, 3.0m),
         VehicleType.Refrigerated => (190m, 7.5m, 3.5m),
         VehicleType.Truck => (320m, 11.0m, 6.0m),
         _ => (135m, 5.5m, 2.5m)
@@ -166,6 +167,7 @@ public class LogisticsEngine
     {
         VehicleType.Motorcycle => (40m, 2.0m),
         VehicleType.Van => (65m, 3.0m),
+        VehicleType.SecureCourier => (75m, 3.0m),
         VehicleType.Refrigerated => (85m, 3.5m),
         VehicleType.Truck => (120m, 5.0m),
         _ => (65m, 3.0m)
@@ -252,7 +254,8 @@ public class LogisticsEngine
         string? airCargoDestinationCode,
         PackageType packageType = PackageType.Box,
         bool isDoorPickup = false,
-        District? originDistrict = null)
+        District? originDistrict = null,
+        bool isHighSecurity = false)
     {
         bool hasDoorPickup = isDoorPickup && originDistrict != null;
         bool isAirCargo = !string.IsNullOrWhiteSpace(airCargoDestinationCode);
@@ -271,9 +274,10 @@ public class LogisticsEngine
             volumetricWeight,
             packageType,
             isColdChain,
-            maxOperationalLegKm);
+            maxOperationalLegKm,
+            isHighSecurity);
 
-        bool isStandardEnvelope = packageType == PackageType.Envelope && !isExpress && !isColdChain;
+        bool isStandardEnvelope = packageType == PackageType.Envelope && !isExpress && !isColdChain && !isHighSecurity;
         var (vehBaseFee, vehKmRate, vehOver25KmRate) = GetVehicleTariff(vehicleType);
         decimal billableWeight = RoundCurrency((decimal)Math.Max(weightKg, volumetricWeight));
 
@@ -382,7 +386,8 @@ public class LogisticsEngine
         string? airCargoDestinationCode,
         PackageType packageType = PackageType.Box,
         bool isDoorPickup = false,
-        District? originDistrict = null)
+        District? originDistrict = null,
+        bool isHighSecurity = false)
     {
         return CalculateFeeBreakdown(
             district,
@@ -394,7 +399,8 @@ public class LogisticsEngine
             airCargoDestinationCode,
             packageType,
             isDoorPickup,
-            originDistrict).TotalFee;
+            originDistrict,
+            isHighSecurity).TotalFee;
     }
 
     public VehicleType RecommendVehicleType(
@@ -402,13 +408,18 @@ public class LogisticsEngine
         double volumetricWeight,
         PackageType packageType,
         bool isColdChain,
-        double distanceFromKonakKm = 0)
+        double distanceFromKonakKm = 0,
+        bool isHighSecurity = false)
     {
         if (isColdChain)
             return VehicleType.Refrigerated;
 
         if (packageType == PackageType.Pallet || weightKg > 1200 || volumetricWeight > 1200)
             return VehicleType.Truck;
+
+        // Yüksek güvenlikli / değerli gönderiler (ruhsatlı silah, mücevher vb.) motokurye ile taşınmaz; Özel Sevk (Ford Transit Courier) atanır
+        if (isHighSecurity)
+            return (weightKg <= 500 && volumetricWeight <= 500) ? VehicleType.SecureCourier : VehicleType.Van;
 
         // 25 km üzerindeki dış ilçelerde (Menemen, Kemalpaşa, Urla, Çeşme vb.) paket ağırlığından bağımsız motokurye çıkarılmaz
         if (distanceFromKonakKm <= MotorcycleMaxDistanceKm && weightKg <= 25 && volumetricWeight <= 20)
@@ -694,11 +705,12 @@ public class LogisticsEngine
         bool hasPallet,
         double maxStopDistanceKm = 0,
         double totalBillableLoad = 0,
-        double maxStopDesi = 0)
+        double maxStopDesi = 0,
+        bool requiresHighSecurity = false)
     {
         var candidates = vehicles.Where(v => v.IsAvailable && v.CapacityKg >= totalWeightKg);
 
-        if (maxStopDistanceKm > MotorcycleMaxDistanceKm || maxStopDesi > 20 || totalBillableLoad > 25)
+        if (requiresHighSecurity || maxStopDistanceKm > MotorcycleMaxDistanceKm || maxStopDesi > 20 || totalBillableLoad > 25)
         {
             candidates = candidates.Where(v => v.Type != VehicleType.Motorcycle);
         }
@@ -718,9 +730,23 @@ public class LogisticsEngine
                              .FirstOrDefault();
         }
 
-        return candidates.Where(v => !v.HasColdChain)
+        if (requiresHighSecurity)
+        {
+            return candidates.Where(v => v.Type == VehicleType.SecureCourier)
+                             .OrderBy(v => v.CapacityKg)
+                             .FirstOrDefault()
+                   ?? candidates.Where(v => !v.HasColdChain)
+                                .OrderBy(v => v.CapacityKg)
+                                .FirstOrDefault()
+                   ?? candidates.OrderBy(v => v.CapacityKg).FirstOrDefault();
+        }
+
+        return candidates.Where(v => !v.HasColdChain && v.Type != VehicleType.SecureCourier)
                          .OrderBy(v => v.CapacityKg)
                          .FirstOrDefault()
+               ?? candidates.Where(v => !v.HasColdChain)
+                            .OrderBy(v => v.CapacityKg)
+                            .FirstOrDefault()
                ?? candidates.OrderBy(v => v.CapacityKg).FirstOrDefault();
     }
 
@@ -751,6 +777,7 @@ public class LogisticsEngine
         VehicleType.Van => "Panelvan",
         VehicleType.Truck => "Kamyonet",
         VehicleType.Refrigerated => "Frigorifik",
+        VehicleType.SecureCourier => "Özel Sevk",
         _ => type.ToString()
     };
 }

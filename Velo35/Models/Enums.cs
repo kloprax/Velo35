@@ -38,5 +38,6 @@ public enum VehicleType
     Motorcycle = 1,
     Van = 2,
     Truck = 3,
-    Refrigerated = 4
+    Refrigerated = 4,
+    SecureCourier = 5
 }

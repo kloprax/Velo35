@@ -51,9 +51,9 @@ Kargo ve şehir içi dağıtım şirketleri; dağınık sipariş girişi, hatal�
 
 | Kullanıcı Rolü | Arayüz | Temel Sorumluluklar ve Kazançlar |
 | :--- | :--- | :--- |
-| **Müşteri / Gönderici & Alıcı** | `index.html` | Doğal Türkçe, ses, fotoğraf veya `.xlsx`/`.csv`/`.docx` ile gönderi açma; şeffaf anlık fiyat teklifi; termal barkod/QR etiketi yazdırma; KVKK uyumlu canlı takip; dağıtım anında e-posta ile 4 haneli teslimat PIN'i alma. |
+| **Müşteri / Gönderici & Alıcı** | `index.html` | Doğal Türkçe, ses, fotoğraf veya `.xlsx`/`.csv`/`.docx` ile gönderi açma; şeffaf anlık fiyat teklifi; termal barkod/QR etiketi yazdırma; KVKK uyumlu canlı takip (yüksek güvenlikli gönderilerde OTP doğrulamalı, hava kargoda 3 adımlı çözüm ortağı akışı); dağıtım anında e-posta ile 4 haneli teslimat PIN'i alma. |
 | **Şube / Operasyon Personeli (`Staff`)** | `panel.html` | Barkod/QR/kamera ile hızlı şube kabulü ve kantar tartımı; manuel talep inceleme ve onay/red; 2/2 teslim edilemeyen kargoları şubeden PIN ile teslim etme; koridor bazlı sefer başlatma. |
-| **Sistem Yöneticisi (`Admin`)** | `panel.html` | Tüm operasyon ve ciro KPI'ları; PIN görüntüleme/yeniden üretme/override; filo ve personel CRUD; AI tabanlı iletişim talebi triage'ı; AI test sandbox'ı; toplu temizlik ve mevzuat (6136/2521) son onayı. |
+| **Sistem Yöneticisi (`Admin`)** | `panel.html` | Tüm operasyon ve ciro KPI'ları; PIN görüntüleme/yeniden üretme ve yönetici teslimi; filo ve personel CRUD; AI tabanlı iletişim talebi triage'ı; AI test sandbox'ı; toplu temizlik ve mevzuat (6136/2521) son onayı. |
 | **Saha Dağıtıcısı (`Courier`)** | `courier.html` | Açık sefer üstlenme veya müsait filo aracını seçerek kendi seferini başlatma; tek aktif sefer kilidi; Türkçe sesli AI sefer brifingi; harita + navigasyon + PIN ile teslimat; kapıdan alım onayı; ADB hava kargo terminal devri. |
 
 ---
@@ -113,7 +113,7 @@ flowchart TB
 
 ### A. Müşteri Portalı (`index.html`)
 
-- **Hero ve KVKK Uyumlu Canlı Kargo Takip** *(yukarıdaki kapak görseli — `01-hero-ve-canli-takip.png`)*: 4 aşamalı ilerleme çubuğu (`Alındı` → `Aktarmada` → `Dağıtımda` → `Teslim Edildi`), araç plakası, tahmini teslimat zamanı ve hareket geçmişi. Gönderici/alıcı adları maskelenir; paket içeriği ve teslimat PIN kodu herkese açık takip ekranında asla gösterilmez.
+- **Hero ve KVKK Uyumlu Canlı Kargo Takip** *(yukarıdaki kapak görseli — `01-hero-ve-canli-takip.png`)*: Standart İzmir içi gönderilerde 4 aşamalı (`Alındı` → `Aktarmada` → `Dağıtımda` → `Teslim Edildi`), hava kargo gönderilerinde 3 aşamalı (`Alındı` → `ADB Transferde` → `Çözüm Ortağına Devredildi`) ilerleme çubuğu, tahmini teslimat zamanı ve hareket geçmişi. Araç plakası yalnızca standart İzmir içi gönderilerde **`Dağıtımda`** aşamasında gösterilir. Yüksek güvenlikli gönderilerde (ruhsatlı silah, mücevher/değerli eşya) araç plakası ve sefer bilgileri hiçbir aşamada paylaşılmaz; takip detayları alıcı e-postasına gönderilen **6 haneli tek kullanımlık doğrulama kodu (OTP)** ile açılır. Gönderici/alıcı adları maskelenir; paket içeriği ve teslimat PIN kodu herkese açık takip ekranında asla gösterilmez.
 - **Velo AI Çok Modlu Gönderi Oluşturma ve Termal Etiket**: Doğal Türkçe metin, en fazla 3 fotoğraf (görsel başına maks. 8 MB), ses kaydı/dosyası (maks. 15 MB / 2 dk, istek sınırı 25 MB) ile tek adımda gönderi oluşturulur. Sağ tarafta **Code 128B barkod**, **ECC-Q QR kod** ve **105×148 mm tek sayfalık termal yazdırma** destekli etiket üretilir (etikette güvenlik gereği PIN yer almaz).
 
 ![Velo AI Gönderi Oluşturma ve Barkodlu Termal Etiket](docs/screenshots/02-velo-ai-gonderi-ve-etiket.png)
@@ -126,7 +126,7 @@ flowchart TB
 
 ![Manuel Gönderi Formu](docs/screenshots/04-manuel-gonderi-formu.png)
 
-- **Anlık Şeffaf Fiyat Teklifi**: İzmir içi 30 ilçe veya şehir dışı hava kargo için araç açılış, km/koridor, adresten alım, 5 kademeli ağırlık/desi, kırılacak, soğuk zincir, ekspres ve %8 yakıt katkı payı dökümü anlık hesaplanır. Teklif bilgileri tek tıkla gönderi formuna aktarılabilir.
+- **Anlık Şeffaf Fiyat Teklifi**: İzmir içi 30 ilçe veya şehir dışı hava kargo için araç açılış, km/koridor, adresten alım, 5 kademeli ağırlık/desi, kırılacak (ücretsiz etiket), soğuk zincir, ekspres ve %8 yakıt katkı payı dökümü anlık hesaplanır. Teklif bilgileri tek tıkla gönderi formuna aktarılabilir.
 
 ![Hızlı Fiyat Teklifi ve Döküm](docs/screenshots/05-hizli-fiyat-teklifi.png)
 
@@ -146,7 +146,7 @@ flowchart TB
 
 ![Velo35 Panel Giriş Ekranı](docs/screenshots/08-panel-giris.png)
 
-- **Admin Kargolar, KPI'lar ve Operasyon Kuyrukları**: Toplam kargo, bekleyen, dağıtımda, teslim edilen, toplam ciro *(yalnızca Admin)* ve müsait araç KPI'ları. Kuyruk filtreleri (`Dağıtıma Hazır`, `Şubeye Teslim Bekleyen`, `Kapıdan Alım Bekleyen`, `Şubede Bekleyen (2/2)`), manuel ve 6136/2521 mevzuat onay şeridi, 48 saat+ onaysız kayıt temizliği ve hızlı barkod arama çubuğu.
+- **Admin Kargolar, KPI'lar ve Operasyon Kuyrukları**: Toplam kargo, bekleyen, dağıtımda, teslim edilen, toplam ciro *(yalnızca Admin)* ve müsait araç KPI'ları. Kuyruk filtreleri (`Dağıtıma Hazır`, `Şubeye Teslim Bekleyen`, `Kapıdan Alım Bekleyen`, `Şubede Bekleyen (2/2)`, `Hava Kargo / Partner Devri`), manuel ve 6136/2521 mevzuat onay şeridi, 48 saat+ onaysız kayıt temizliği ve hızlı barkod arama çubuğu.
 
 ![Admin Kargolar Tablosu ve Operasyon Kuyrukları](docs/screenshots/09-admin-kargolar-ve-kuyruk.png)
 
@@ -158,7 +158,7 @@ flowchart TB
 
 ![Rota Optimizasyonu, Harita ve AI Sefer Brifingi](docs/screenshots/11-rota-optimizasyon-ve-harita.png)
 
-- **Filo Yönetimi**: Tohumlanmış 12 araç (`35 VLO 001`–`012`: 3 Motokurye, 4 Panelvan, 3 Kamyonet, 2 Frigorifik) üzerinden müsait/görevde durumu yönetilir ve yeni araç eklenebilir.
+- **Filo Yönetimi**: Tohumlanmış 16 araç (`35 VLO 001`–`016`: 3 Motokurye, 4 Panelvan, 3 Kamyonet, 2 Frigorifik, 4 Özel Sevk / Ford Transit Courier) üzerinden müsait/görevde durumu yönetilir ve yeni araç eklenebilir.
 
 ![Filo Yönetimi](docs/screenshots/12-filo-yonetimi.png)
 
@@ -179,7 +179,7 @@ flowchart TB
 | Manuel gönderi onay / red | ✅ | ✅ | ❌ |
 | 6136 / 2521 ruhsatlı silah son onayı | ✅ | ❌ *(Admin'e eskalasyon)* | ❌ |
 | 2/2 şubede bekleyen kargoyu PIN ile teslim | ✅ | ✅ | ❌ |
-| Teslimat PIN görüntüleme / yeniden üretme / override | ✅ | ❌ | ❌ *(Yalnızca doğrulama)* |
+| Teslimat PIN görüntüleme / yeniden üretme / yönetici teslimi | ✅ | ❌ | ❌ *(Yalnızca doğrulama)* |
 | Gönderi düzenleme, silme ve toplu temizlik | ✅ | ❌ | ❌ |
 | Rota başlatma ve sefer atama | ✅ | ✅ | ✅ *(Açık sefer üstlenme / kendi seferi)* |
 | Filo ekleme ve müsaitlik güncelleme | ✅ | Görüntüleme | Müsait araç seçimi |
@@ -207,7 +207,7 @@ flowchart TB
 
 ### D. Çift Aşamalı E-Posta ve Teslimat PIN Akışı
 
-Brevo REST API v3 üzerinden gönderilen e-postalar **Gmail mobil karanlık mod** korumalı HTML (`gmail-blend-screen` / `gmail-blend-difference`) ve düz metin (`textContent`) olarak iletilir. Güvenlik gereği **4 haneli teslimat PIN kodu** gönderi kabulünde veya termal etikette üretilmez; yalnızca kargo dağıtıma çıktığında taze üretilir ve sadece alıcının e-posta adresine gönderilir.
+Brevo REST API v3 üzerinden gönderilen e-postalar **Gmail mobil karanlık mod** korumalı HTML (`gmail-blend-screen` / `gmail-blend-difference`) ve düz metin (`textContent`) olarak iletilir. İlk takip bilgilendirme e-postası yalnızca paket şube tartımından geçtiğinde veya kurye tarafından kapıdan teslim alındığında gönderilir (çevrimiçi ön kayıtta gönderilmez). Güvenlik gereği **4 haneli teslimat PIN kodu** gönderi kabulünde veya termal etikette üretilmez; yalnızca kargo dağıtıma çıktığında taze üretilir ve sadece alıcının e-posta adresine gönderilir. Ayrıca hava kargolarda **ADB çözüm ortağı devri** bildirimi, yüksek güvenlikli gönderilerin takibinde ise **6 haneli tek kullanımlık doğrulama kodu (OTP)** e-postası iletilir.
 
 ![Çift Aşamalı E-Posta ve Teslimat PIN Şablonları](docs/screenshots/18-cift-asamali-eposta-pin.png)
 
@@ -231,11 +231,13 @@ Tüm tarife, araç seçimi, desi hesabı, yakıt katkı payı ve Türkiye (`UTC+
 | :--- | :---: | :---: | :---: | :---: |
 | **Motokurye** | 95 ₺ | 4,0 ₺/km | 4,0 ₺/km | 3 (`25 kg`) |
 | **Panelvan** | 135 ₺ | 5,5 ₺/km | 2,5 ₺/km | 4 (`800–1200 kg`) |
+| **Özel Sevk (Ford Transit Courier)** | 165 ₺ | 6,0 ₺/km | 3,0 ₺/km | 4 (`500 kg`, yüksek güvenlik) |
 | **Frigorifik** | 190 ₺ | 7,5 ₺/km | 3,5 ₺/km | 2 (`600 kg`, soğuk zincir) |
 | **Kamyonet** | 320 ₺ | 11,0 ₺/km | 6,0 ₺/km | 3 (`2500–3500 kg`) |
 
 - **Standart Zarf (ekspres ve soğuk zincir değilse):** `85 ₺ + 1,1 ₺/km`
 - **25 km Motokurye Kuralı:** Konak Merkez Şube'ye 25 km üzerindeki ilçelere motokurye atanmaz ve önerilmez; sistem otomatik **Panelvan** seçer.
+- **Yüksek Güvenlikli Gönderiler (Özel Sevk):** Ruhsatlı silah, mücevher, altın ve kıymetli evrak gönderileri hiçbir koşulda **Motokurye**'ye atanmaz; otomatik olarak **Özel Sevk (Ford Transit Courier)** seçilir.
 
 ### 5 Kademeli Ücretlendirilen Ağırlık (`max(kg, desi)`)
 
@@ -256,6 +258,7 @@ Ekspres direkt noktadan noktaya gönderilerde merkez aktarma km'si düşülerek 
 | **Zarf** | 30 ₺ | 1,2 ₺/km |
 | **Motokurye** | 40 ₺ | 2,0 ₺/km |
 | **Panelvan** | 65 ₺ | 3,0 ₺/km |
+| **Özel Sevk** | 75 ₺ | 3,0 ₺/km |
 | **Frigorifik** | 85 ₺ | 3,5 ₺/km |
 | **Kamyonet** | 120 ₺ | 5,0 ₺/km |
 
@@ -271,7 +274,7 @@ Eşik değer **50 kg/desi**'dir.
 
 ### Ek Hizmetler ve Yakıt Katkı Payı
 
-- **Kırılacak özel koruma:** `+55 ₺`
+- **Kırılacak etiketi:** Ücretsiz (`0 ₺` — özel etiket ve dikkatli istifleme)
 - **Soğuk zincir (Frigorifik):** `+180 ₺`
 - **Ekspres öncelikli çıkış:** `+%30`
 - **Yakıt katkı payı:** Baz `60 ₺/L`, kilitli beta fiyatı `80 ₺/L` → **%8**
@@ -306,7 +309,7 @@ Eşik değer **50 kg/desi**'dir.
 - **6136 ve 2521 Mevzuat Uyumu:** Tam otomatik silahlar, mühimmat, patlayıcılar ve uyuşturucu maddeler anında engellenir (`PROHIBITED_CONTENT`). Ruhsatlı ve mühimmatsız ateşli silahlar `AiBranchApproval` kuyruğuna alınır (kapıdan alım engellenir, Admin şube onayı zorunludur). Yasal gıda/eşya ürünleri (haşhaş ezmesi, kenevir tohumu yağı, zeytinyağı, mutfak bıçağı, oyuncak tabanca) yanlış pozitiften korunur.
 - **Toplu Dosya Güvenliği:** Dosyalar sunucuya ham yüklenmeden tarayıcıda okunur; makrolu uzantılar (`.xlsm`, `.docm` vb.) reddedilir, ZIP magic bytes doğrulanır ve ikili içerikte `vbaProject.bin` taraması yapılır.
 - **Manuel Form Anti-Spam:** Honeypot `website` alanı, minimum 2.500 ms form doldurma süresi, 45 sn mükerrer gönderi engeli, bekleyen kayıt limitleri (`10 / IP`, `10 / telefon`, `100 / genel`) ve 48 saat üzeri onaysız/reddedilmiş kayıtların otomatik temizlenmesi.
-- **PIN Brute-Force Kilidi & KVKK:** 5 hatalı PIN denemesinde 15 dakika kilit (bellek içi `ConcurrentDictionary`). Herkese açık takip ekranında isimler maskelenir, içerik ve PIN gizlenir.
+- **PIN Brute-Force Kilidi, Plaka Gizliliği & OTP Takip:** 5 hatalı PIN denemesinde 15 dakika kilit (bellek içi `ConcurrentDictionary`). Herkese açık takip ekranında isimler maskelenir, içerik ve PIN gizlenir; araç plakası yalnızca standart İzmir içi gönderilerde `Dağıtımda` aşamasında gösterilir. Yüksek güvenlikli gönderilerde (ruhsatlı silah, mücevher/değerli eşya) plaka hiçbir aşamada paylaşılmaz ve detaylar alıcı e-postasına gönderilen **6 haneli OTP** koduyla açılır.
 - **AI Dayanıklılık ve Triage:** Gemini varsayılan olarak `gemini-3.5-flash-lite` (3 deneme, 12 sn timeout) kullanır; gerektiğinde yalnızca yukarı yönlü yükseltme zincirine (`gemini-4-helium` → `gemini-4-hydrogen` → `gemini-3.8-flash` → `gemini-3.5-flash`, 22 sn timeout) geçer. İletişim triage'ı (`HIGH` thinking) 6 fizik/mantık/prompt-injection kontrolü çalıştırır. Sefer brifinginde 6 sn timeout + deterministik yedek metin vardır.
 - **OpenRouteService Yedekleri:** Pelias geocoding İzmir sınır/25 km kontrolü + DB önbellek, VROOM optimizasyonu için nearest-neighbor yedeği, yol ağı için Haversine yedeği (+5 dk/durak, +15 dk/palet).
 
@@ -324,6 +327,7 @@ Eşik değer **50 kg/desi**'dir.
 | **Dosya & Barkod/QR** | SheetJS 0.20.3, Mammoth.js 1.11.0, `barcode.js` (Code 128B SVG), `qrcode.js` (ECC-Q QR), self-hosted ZXing-C++ WASM (`zxing_reader.wasm`) |
 | **Ses & E-Posta** | Web Speech API (`tr-TR`), Brevo REST API v3 |
 | **CI/CD & Hosting** | GitHub Actions, Azure OIDC Login, Azure App Service (`velo35-beta`) |
+| **Geliştirme & Tasarım Araçları** | .NET 10 SDK, Figma (wireframe), Google Antigravity (AI destekli geliştirme ve hata ayıklama) |
 
 ---
 
@@ -435,6 +439,7 @@ Ortam değişkenlerinde `:` yerine `__` kullanın (ör. `Gemini__ApiKey`).
 | | `POST /api/shipments/quote` | Anlık fiyat ve araç teklifi |
 | | `POST /api/shipments/manual`, `POST /api/shipments/manual/staff` | Müşteri manuel talebi ve personel kaydı |
 | | `GET /api/shipments/track/{trackingCode}` | KVKK maskeli canlı takip |
+| | `POST /api/shipments/track/{trackingCode}/request-otp`, `POST /api/shipments/track/{trackingCode}/verify-otp` | Yüksek güvenlikli gönderilerde 6 haneli OTP takip doğrulaması |
 | | `GET /api/shipments`, `GET /api/shipments/lookup/{code}`, `GET /api/shipments/summary`, `GET /api/shipments/pending-pickups` | Listeleme, barkod arama, KPI özeti ve alım kuyruğu |
 | | `PUT /api/shipments/{id}`, `DELETE /api/shipments/{id}`, `DELETE /api/shipments?scope=completed\|all`, `DELETE /api/shipments/pending/expired` | Düzenleme, silme ve toplu temizlik (`Admin`) |
 | | `POST /api/shipments/{id}/approve`, `POST /api/shipments/{id}/reject`, `POST /api/shipments/{id}/resend-pin` | Onay, red ve yeni PIN e-postası |
@@ -456,7 +461,7 @@ Ortam değişkenlerinde `:` yerine `__` kullanın (ör. `Gemini__ApiKey`).
 | :--- | :--- | :--- |
 | `Kullanicilar` | `User` | Kullanıcı hesapları, roller (`Admin`, `Staff`, `Courier`), şifre hash ve aktiflik durumu |
 | `Ilceler` | `District` | 30 İzmir ilçesi + ADB Havalimanı Kargo Terminali (31 tohumlanmış kayıt, koridor ve koordinat) |
-| `Araclar` | `Vehicle` | 12 tohumlanmış filo aracı (`35 VLO 001`–`012`), kapasite, soğuk zincir ve müsaitlik |
+| `Araclar` | `Vehicle` | 16 tohumlanmış filo aracı (`35 VLO 001`–`016`), kapasite, soğuk zincir ve müsaitlik |
 | `DagitimRotalari` | `DeliveryRoute` | Sefer kodu (`SFR-YYYYMMDD-XXX`), araç, kurye, polyline geometrisi ve AI brifingi |
 | `Kargolar` | `ShipmentOrder` | Takip kodu, teslimat PIN'i, adresler, ağırlık/desi, ücret, durum ve AI/mevzuat notları |
 | `KargoHareketleri` | `ShipmentEvent` | Kargo yaşam döngüsü zaman çizelgesi kayıtları |
@@ -500,7 +505,7 @@ Velo35/
 
 ## CI/CD ve Azure Dağıtımı
 
-[`.github/workflows/azure-deploy.yml`](.github/workflows/azure-deploy.yml) iş akışı, `master` dalına yapılan her push'ta veya manuel `workflow_dispatch` tetiklemesinde çalışır:
+[`.github/workflows/azure-deploy.yml`](.github/workflows/azure-deploy.yml) iş akışı, `master` dalında `Velo35/**` veya iş akışı dosyası değiştiğinde ya da manuel `workflow_dispatch` tetiklemesinde çalışır:
 
 1. .NET 10 SDK ile `Velo35/Velo35.csproj` için `Release` derleme ve `publish` alınır.
 2. `appsettings.Development.json` ve yerel SQLite dosyaları (`*.db*`) paketten temizlenir.

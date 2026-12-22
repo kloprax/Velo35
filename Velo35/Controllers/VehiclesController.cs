@@ -63,7 +63,7 @@ public class VehiclesController : ControllerBase
             return BadRequest(new { message = "Bu plaka zaten kayıtlı." });
 
         if (!Enum.TryParse<VehicleType>(request.Type, true, out var vehicleType) || !Enum.IsDefined(typeof(VehicleType), vehicleType))
-            return BadRequest(new { message = "Geçersiz araç tipi. (Motorcycle, Van, Truck, Refrigerated)" });
+            return BadRequest(new { message = "Geçersiz araç tipi. (Motorcycle, Van, Truck, Refrigerated, SecureCourier)" });
 
         var vehicle = new Vehicle
         {

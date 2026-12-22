@@ -108,7 +108,7 @@ public class VeloDbContext : DbContext
             entity.Property(v => v.IsAvailable).HasColumnName("MusaitMi");
             entity.HasIndex(v => v.LicensePlate).IsUnique().HasDatabaseName("IX_Araclar_Plaka");
 
-            // 12-vehicle Velo35 fleet (35 VLO 001 - 012)
+            // 16-vehicle Velo35 fleet (35 VLO 001 - 016)
             entity.HasData(
                 new Vehicle { Id = 1, LicensePlate = "35 VLO 001", MakeModel = "Honda PCX 125", Type = VehicleType.Motorcycle, CapacityKg = 25, HasColdChain = false, IsAvailable = true },
                 new Vehicle { Id = 2, LicensePlate = "35 VLO 002", MakeModel = "Honda PCX 125", Type = VehicleType.Motorcycle, CapacityKg = 25, HasColdChain = false, IsAvailable = true },
@@ -124,7 +124,12 @@ public class VeloDbContext : DbContext
                 new Vehicle { Id = 10, LicensePlate = "35 VLO 010", MakeModel = "Mitsubishi Fuso Canter", Type = VehicleType.Truck, CapacityKg = 3500, HasColdChain = false, IsAvailable = true },
 
                 new Vehicle { Id = 11, LicensePlate = "35 VLO 011", MakeModel = "Mercedes-Benz Sprinter Frigo", Type = VehicleType.Refrigerated, CapacityKg = 600, HasColdChain = true, IsAvailable = true },
-                new Vehicle { Id = 12, LicensePlate = "35 VLO 012", MakeModel = "Ford Transit Frigo", Type = VehicleType.Refrigerated, CapacityKg = 600, HasColdChain = true, IsAvailable = true }
+                new Vehicle { Id = 12, LicensePlate = "35 VLO 012", MakeModel = "Ford Transit Frigo", Type = VehicleType.Refrigerated, CapacityKg = 600, HasColdChain = true, IsAvailable = true },
+
+                new Vehicle { Id = 13, LicensePlate = "35 VLO 013", MakeModel = "Ford Transit Courier", Type = VehicleType.SecureCourier, CapacityKg = 500, HasColdChain = false, IsAvailable = true },
+                new Vehicle { Id = 14, LicensePlate = "35 VLO 014", MakeModel = "Ford Transit Courier", Type = VehicleType.SecureCourier, CapacityKg = 500, HasColdChain = false, IsAvailable = true },
+                new Vehicle { Id = 15, LicensePlate = "35 VLO 015", MakeModel = "Ford Transit Courier", Type = VehicleType.SecureCourier, CapacityKg = 500, HasColdChain = false, IsAvailable = true },
+                new Vehicle { Id = 16, LicensePlate = "35 VLO 016", MakeModel = "Ford Transit Courier", Type = VehicleType.SecureCourier, CapacityKg = 500, HasColdChain = false, IsAvailable = true }
             );
         });
 

@@ -17,6 +17,7 @@ public static class DbInitializer
 
         EnsureExtendedSchema(context);
         EnsureAllIzmirDistricts(context);
+        EnsureSecureCourierFleet(context);
         CleanupExpiredPendingShipments(context);
 
         var isDevelopment = app.Environment.IsDevelopment();
@@ -153,6 +154,34 @@ public static class DbInitializer
         if (missing.Count > 0)
         {
             context.Districts.AddRange(missing);
+            context.SaveChanges();
+        }
+    }
+
+    private static void EnsureSecureCourierFleet(VeloDbContext context)
+    {
+        var desiredPlates = new[] { "35 VLO 013", "35 VLO 014", "35 VLO 015", "35 VLO 016" };
+        var existingPlates = context.Vehicles
+            .Select(v => v.LicensePlate)
+            .ToList()
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        var missing = desiredPlates
+            .Where(plate => !existingPlates.Contains(plate))
+            .Select(plate => new Vehicle
+            {
+                LicensePlate = plate,
+                MakeModel = "Ford Transit Courier",
+                Type = VehicleType.SecureCourier,
+                CapacityKg = 500,
+                HasColdChain = false,
+                IsAvailable = true
+            })
+            .ToList();
+
+        if (missing.Count > 0)
+        {
+            context.Vehicles.AddRange(missing);
             context.SaveChanges();
         }
     }

@@ -16,14 +16,17 @@ public record OptimizationStopInput(
     double WeightKg,
     bool IsColdChain,
     bool IsPallet,
-    bool IsExpress
+    bool IsExpress,
+    bool IsHighSecurity = false
 );
 
 public record OptimizationVehicleInput(
     int VehicleId,
     double CapacityKg,
     bool HasColdChain,
-    bool CanCarryPallet
+    bool CanCarryPallet,
+    bool IsHighSecurityCapable = false,
+    bool IsSecureCourier = false
 );
 
 public record OptimizedVehiclePlan(
@@ -158,6 +161,7 @@ public class OpenRouteService
             var skills = new List<int>();
             if (s.IsColdChain) skills.Add(1);
             if (s.IsPallet) skills.Add(2);
+            if (s.IsHighSecurity) skills.Add(3);
 
             return new
             {
@@ -175,6 +179,7 @@ public class OpenRouteService
             var skills = new List<int>();
             if (v.HasColdChain) skills.Add(1);
             if (v.CanCarryPallet) skills.Add(2);
+            if (v.IsHighSecurityCapable) skills.Add(3);
 
             return new
             {
@@ -397,12 +402,14 @@ public class OpenRouteService
         bool CanFit(OptimizationVehicleInput v, OptimizationStopInput s) =>
             (!s.IsColdChain || v.HasColdChain) &&
             (!s.IsPallet || v.CanCarryPallet) &&
+            (!s.IsHighSecurity || v.IsHighSecurityCapable) &&
             (usedWeights[v.VehicleId] + s.WeightKg <= v.CapacityKg);
 
-        // Pass 1: Assign specialized stops (ColdChain first, then Pallet) to matching vehicles
+        // Pass 1: Assign specialized stops (ColdChain first, then HighSecurity, then Pallet) to matching vehicles
         var specializedStops = remaining
-            .Where(s => s.IsColdChain || s.IsPallet)
+            .Where(s => s.IsColdChain || s.IsHighSecurity || s.IsPallet)
             .OrderByDescending(s => s.IsColdChain)
+            .ThenByDescending(s => s.IsHighSecurity)
             .ThenByDescending(s => s.IsPallet)
             .ThenByDescending(s => s.WeightKg)
             .ToList();
@@ -412,6 +419,7 @@ public class OpenRouteService
             var chosenVehicle = vehicles
                 .Where(v => CanFit(v, stop))
                 .OrderByDescending(v => stop.IsColdChain && v.HasColdChain)
+                .ThenByDescending(v => stop.IsHighSecurity && v.IsSecureCourier)
                 .ThenBy(v => v.CapacityKg - usedWeights[v.VehicleId])
                 .FirstOrDefault();
 
@@ -423,9 +431,10 @@ public class OpenRouteService
             }
         }
 
-        // Pass 2: Assign remaining general stops preferring non-cold-chain vehicles first
+        // Pass 2: Assign remaining general stops preferring non-cold-chain and non-SecureCourier vehicles first
         var orderedVehicles = vehicles
             .OrderBy(v => v.HasColdChain)
+            .ThenBy(v => v.IsSecureCourier)
             .ThenByDescending(v => v.CapacityKg)
             .ToList();
 

@@ -163,7 +163,8 @@ function formatVehicleType(vehicleType) {
     Motorcycle: "Motokurye",
     Van: "Panelvan",
     Truck: "Kamyonet",
-    Refrigerated: "Frigorifik"
+    Refrigerated: "Frigorifik",
+    SecureCourier: "Özel Sevk"
   };
   return map[vehicleType] || vehicleType || "—";
 }
@@ -3413,6 +3414,7 @@ async function loadPendingOverview() {
       if (c.coldChainCount > 0) tags.push(`${c.coldChainCount} Soğuk`);
       if (c.palletCount > 0) tags.push(`${c.palletCount} Palet`);
       if (c.airCargoCount > 0) tags.push(`${c.airCargoCount} ADB Hava`);
+      if (c.highSecurityCount > 0) tags.push(`${c.highSecurityCount} Özel Sevk`);
 
       btn.innerHTML = `
         <div class="corridor-chip-top">
@@ -4018,7 +4020,7 @@ async function loadFleet() {
       tr.innerHTML = `
         <td class="mono" style="font-weight:600;">${escapeHtml(vehicle.licensePlate)}</td>
         <td>${escapeHtml(vehicle.makeModel)}</td>
-        <td><span class="badge">${escapeHtml(formatVehicleType(vehicle.type))}</span></td>
+        <td><span class="badge${vehicle.type === "SecureCourier" ? " badge-dark" : ""}">${escapeHtml(formatVehicleType(vehicle.type))}</span></td>
         <td class="mono">${vehicle.capacityKg} kg</td>
         <td>${vehicle.hasColdChain ? `<span class="badge badge-dark">Var</span>` : `<span style="color:var(--text-muted);">Yok</span>`}</td>
         <td>

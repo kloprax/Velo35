@@ -99,6 +99,7 @@ public class RoutesController : ControllerBase
                 ColdChainCount = items.Count(s => s.IsColdChain),
                 PalletCount = items.Count(s => s.PackageType == PackageType.Pallet),
                 AirCargoCount = items.Count(s => !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)),
+                HighSecurityCount = items.Count(ShipmentsController.IsHighSecurityShipment),
                 Districts = items.Select(s => s.District.Name).Distinct().OrderBy(n => n).ToList()
             };
         }).ToList();
@@ -121,6 +122,7 @@ public class RoutesController : ControllerBase
             s.IsFragile,
             s.IsColdChain,
             s.AirCargoDestinationCode,
+            IsHighSecurity = ShipmentsController.IsHighSecurityShipment(s),
             s.IsDoorPickup,
             OriginDistrict = s.OriginDistrict?.Name,
             s.DeliveryAttemptCount
@@ -155,6 +157,7 @@ public class RoutesController : ControllerBase
             TotalPendingWeightKg = Math.Round(pending.Sum(s => s.WeightKg), 1),
             AvailableVehicleCount = availableVehicles.Count,
             AvailableColdChainVehicleCount = availableVehicles.Count(v => v.HasColdChain),
+            AvailableSecureCourierCount = availableVehicles.Count(v => v.Type == VehicleType.SecureCourier),
             TotalVehicleCount = vehicles.Count,
             AvailableCourierCount = idleCourierCount,
             TotalCourierCount = activeCouriers.Count,
@@ -730,12 +733,21 @@ public class RoutesController : ControllerBase
         double totalBillableLoad = Math.Round(pendingShipments.Sum(s => Math.Max(s.WeightKg, s.VolumetricWeight)), 1);
         double maxStopDesi = pendingShipments.Max(s => s.VolumetricWeight);
         bool requiresColdChain = pendingShipments.Any(s => s.IsColdChain);
+        bool requiresHighSecurity = pendingShipments.Any(ShipmentsController.IsHighSecurityShipment);
         bool hasPallet = pendingShipments.Any(s => s.PackageType == PackageType.Pallet);
         double maxStopDistanceKm = pendingShipments.Max(s => s.District.DistanceFromKonakKm);
 
         List<Vehicle> candidateVehicles;
         if (explicitVehicle != null)
         {
+            if (requiresHighSecurity && explicitVehicle.Type == VehicleType.Motorcycle)
+            {
+                return (
+                    new List<DeliveryRoute>(),
+                    400,
+                    "Değerli veya ruhsata tabi yüksek güvenlikli gönderiler motokurye ile taşınamaz. Lütfen Özel Sevk (Ford Transit Courier) veya kapalı kasa bir araç seçin."
+                );
+            }
             if (totalWeightKg > explicitVehicle.CapacityKg)
             {
                 return (
@@ -755,7 +767,8 @@ public class RoutesController : ControllerBase
                 hasPallet,
                 maxStopDistanceKm,
                 totalBillableLoad,
-                maxStopDesi);
+                maxStopDesi,
+                requiresHighSecurity);
 
             if (candidateVehicles.Count == 0)
                 return (new List<DeliveryRoute>(), 409, $"{corridorLabel} koridorundaki yük profiline uygun müsait araç bulunamadı.");
@@ -771,14 +784,17 @@ public class RoutesController : ControllerBase
             s.WeightKg,
             relaxVehicleConstraints ? false : s.IsColdChain,
             relaxVehicleConstraints ? false : (s.PackageType == PackageType.Pallet),
-            s.IsExpress
+            s.IsExpress,
+            relaxVehicleConstraints ? false : ShipmentsController.IsHighSecurityShipment(s)
         )).ToList();
 
         var vehicleInputs = candidateVehicles.Select(v => new OptimizationVehicleInput(
             v.Id,
             v.CapacityKg,
             relaxVehicleConstraints ? true : v.HasColdChain,
-            relaxVehicleConstraints ? true : (v.Type == VehicleType.Truck || v.Type == VehicleType.Van || v.Type == VehicleType.Refrigerated)
+            relaxVehicleConstraints ? true : (v.Type == VehicleType.Truck || v.Type == VehicleType.Van || v.Type == VehicleType.Refrigerated || v.Type == VehicleType.SecureCourier),
+            relaxVehicleConstraints ? true : (v.Type != VehicleType.Motorcycle),
+            v.Type == VehicleType.SecureCourier
         )).ToList();
 
         var (plans, usedLiveOptimization) = await _openRouteService.OptimizeAssignmentsAsync(stopInputs, vehicleInputs, ct);
@@ -825,6 +841,7 @@ public class RoutesController : ControllerBase
                     if (s.IsExpress) flags.Add("EKSPRES");
                     if (s.IsFragile) flags.Add("KIRILACAK");
                     if (s.IsColdChain) flags.Add("SOĞUK ZİNCİR");
+                    if (ShipmentsController.IsHighSecurityShipment(s)) flags.Add("ÖZEL SEVK");
                     if (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)) flags.Add($"ADB HAVALİMANI AKTARMA→{s.AirCargoDestinationCode}");
                     var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
                     var cleanOpNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote);
@@ -992,12 +1009,14 @@ public class RoutesController : ControllerBase
         bool hasPallet,
         double maxStopDistanceKm,
         double totalBillableLoad = 0,
-        double maxStopDesi = 0)
+        double maxStopDesi = 0,
+        bool requiresHighSecurity = false)
     {
         if (availableVehicles.Count == 0)
             return new List<Vehicle>();
 
-        var blockMotorcycle = maxStopDistanceKm > LogisticsEngine.MotorcycleMaxDistanceKm ||
+        var blockMotorcycle = requiresHighSecurity ||
+                              maxStopDistanceKm > LogisticsEngine.MotorcycleMaxDistanceKm ||
                               maxStopDesi > 20 ||
                               totalBillableLoad > 25;
         var eligibleVehicles = blockMotorcycle
@@ -1015,21 +1034,31 @@ public class RoutesController : ControllerBase
             hasPallet,
             maxStopDistanceKm,
             totalBillableLoad,
-            maxStopDesi);
+            maxStopDesi,
+            requiresHighSecurity);
 
         if (singleVehicle != null)
             return new List<Vehicle> { singleVehicle };
 
-        // Split case: e.g., mixed cold-chain + heavy load or total weight > largest single vehicle
+        // Split case: e.g., mixed cold-chain / high-security + heavy load or total weight > largest single vehicle
         var pool = new List<Vehicle>();
         if (requiresColdChain)
         {
             pool.AddRange(eligibleVehicles.Where(v => v.HasColdChain).OrderBy(v => v.CapacityKg));
-            pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain).OrderByDescending(v => v.CapacityKg));
+            if (requiresHighSecurity)
+                pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain && v.Type == VehicleType.SecureCourier).OrderBy(v => v.CapacityKg));
+            pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain && v.Type != VehicleType.SecureCourier).OrderByDescending(v => v.CapacityKg));
+        }
+        else if (requiresHighSecurity)
+        {
+            pool.AddRange(eligibleVehicles.Where(v => v.Type == VehicleType.SecureCourier).OrderBy(v => v.CapacityKg));
+            pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain && v.Type != VehicleType.SecureCourier).OrderByDescending(v => v.CapacityKg));
+            pool.AddRange(eligibleVehicles.Where(v => v.HasColdChain).OrderBy(v => v.CapacityKg));
         }
         else
         {
-            pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain).OrderByDescending(v => v.CapacityKg));
+            pool.AddRange(eligibleVehicles.Where(v => !v.HasColdChain && v.Type != VehicleType.SecureCourier).OrderByDescending(v => v.CapacityKg));
+            pool.AddRange(eligibleVehicles.Where(v => v.Type == VehicleType.SecureCourier).OrderBy(v => v.CapacityKg));
             pool.AddRange(eligibleVehicles.Where(v => v.HasColdChain).OrderBy(v => v.CapacityKg));
         }
 
@@ -1062,6 +1091,7 @@ public class RoutesController : ControllerBase
         if (stops.Any(s => s.IsExpress)) specials.Add("ekspres");
         if (stops.Any(s => s.IsColdChain)) specials.Add("soğuk zincir");
         if (stops.Any(s => s.IsFragile)) specials.Add("kırılacak");
+        if (stops.Any(ShipmentsController.IsHighSecurityShipment)) specials.Add("özel sevk");
         if (stops.Any(s => !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode))) specials.Add("ADB hava kargo");
 
         var specialText = specials.Count > 0

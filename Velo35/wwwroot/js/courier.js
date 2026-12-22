@@ -127,7 +127,7 @@ function formatPackageType(pkg) {
 }
 
 function formatVehicleType(type) {
-  const map = { Motorcycle: "Motokurye", Van: "Panelvan", Truck: "Kamyonet", Refrigerated: "Frigorifik" };
+  const map = { Motorcycle: "Motokurye", Van: "Panelvan", Truck: "Kamyonet", Refrigerated: "Frigorifik", SecureCourier: "Özel Sevk" };
   return map[type] || type || "—";
 }
 
@@ -1338,7 +1338,7 @@ function renderVehicleSelector(hasActiveRoute) {
       <strong>Otomatik En Uygun Araç</strong>
       <span class="badge badge-success mono">Önerilen</span>
     </div>
-    <div class="cv-chip-sub mono">Yük ağırlığı, mesafe ve soğuk zincire göre seçilir</div>
+    <div class="cv-chip-sub mono">Yük ağırlığı, mesafe, güvenlik ve soğuk zincire göre seçilir</div>
   `;
   autoBtn.addEventListener("click", () => {
     selectedVehicleId = null;
@@ -1415,6 +1415,7 @@ function renderCorridorAndParcelSelector(hasActiveRoute) {
     if (c.expressCount > 0) tags.push(`${c.expressCount} Ekspres`);
     if (c.coldChainCount > 0) tags.push(`${c.coldChainCount} Soğuk`);
     if (c.airCargoCount > 0) tags.push(`${c.airCargoCount} ADB Hava`);
+    if (c.highSecurityCount > 0) tags.push(`${c.highSecurityCount} Özel Sevk`);
 
     chip.innerHTML = `
       <div class="corridor-chip-top">
@@ -1463,6 +1464,7 @@ function renderCorridorAndParcelSelector(hasActiveRoute) {
     if (s.isColdChain) flags.push(`<span class="badge badge-info">Soğuk Zincir</span>`);
     if (s.isFragile) flags.push(`<span class="badge">Kırılacak</span>`);
     if (s.airCargoDestinationCode) flags.push(`<span class="badge badge-dark">ADB→${escapeHtml(s.airCargoDestinationCode)}</span>`);
+    if (s.isHighSecurity) flags.push(`<span class="badge badge-dark">Özel Sevk</span>`);
     if (Number(s.deliveryAttemptCount || 0) === 1) flags.push(`<span class="badge badge-warn">2. Deneme</span>`);
 
     row.innerHTML = `
