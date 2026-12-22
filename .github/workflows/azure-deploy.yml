@@ -4,6 +4,9 @@ on:
   push:
     branches:
       - master
+    paths:
+      - 'Velo35/**'
+      - '.github/workflows/azure-deploy.yml'
   workflow_dispatch:
 
 permissions:
