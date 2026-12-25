@@ -87,4 +87,16 @@ public class SecurityAndComplianceTests
         Assert.False(ShipmentsController.IsPreApprovalOperationNote(normal));
         Assert.Equal(normal, ShipmentsController.SanitizeOperationNoteForDispatch(normal));
     }
+
+    [Theory]
+    [InlineData("MEVZUAT / ŞUBE ÖN KONTROLÜ (6136/2521): Kapıdan alım YAPMAYIN.")]
+    [InlineData("6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.")]
+    public void OperationNoteSanitizer_AirCargoReplacesIdentityAndPinWithTerminalHandover(string note)
+    {
+        var sanitized = ShipmentsController.SanitizeOperationNoteForDispatch(note, isAirCargo: true);
+        Assert.NotNull(sanitized);
+        Assert.Contains("ADB Havalimanı", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains("tutanak", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("alıcı kimlik", sanitized, StringComparison.OrdinalIgnoreCase);
+    }
 }

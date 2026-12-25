@@ -349,7 +349,7 @@ public class GeminiService
         SADECE {"brief": "..."} biçiminde geçerli JSON döndür.
         İçerikte:
         - Birden fazla farklı teslimat durağı varsa araca yükleme sırasını (son duraklar içe, ilk durak kapıya yakın) belirt; tek duraklı veya tüm durakları ADB Havalimanı olan seferlerde iç/dış yükleme sırası tekrar etme.
-        - ADB Havalimanı hava kargo durakları müşteriye dağıtım değil terminal aktarmasıdır; bu duraklar için PIN/müşteri teslimi yerine ADB kargo terminaline devir vurgusu yap.
+        - ADB Havalimanı hava kargo durakları müşteriye dağıtım değil terminal aktarmasıdır; bu duraklar için ASLA alıcı kimlik teyidi veya teslimat PIN kodundan bahsetme, yalnızca ADB kargo terminalinde çözüm ortağına tutanakla devir vurgusu yap.
         - Eksik adres/alıcı notu bulunan bir durak varsa çıkış öncesi teyit uyarısı düş.
         - Gereksiz selamlama veya madde işareti kullanma; tek akıcı paragraf yaz.
         """;

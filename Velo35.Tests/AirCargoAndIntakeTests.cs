@@ -3,7 +3,9 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Velo35.Controllers;
 using Velo35.Data;
+using Velo35.Models;
 using Xunit;
 
 namespace Velo35.Tests;
@@ -269,5 +271,62 @@ public class AirCargoAndIntakeTests : IClassFixture<Velo35ApiFactory>
             Assert.Null(await db.Shipments.FindAsync(oldId));
             Assert.NotNull(await db.Shipments.FindAsync(freshId));
         }
+    }
+
+    [Fact]
+    public void SanitizeDispatchBrief_LegacyAirFirearmBrief_ReplacesPinSentence()
+    {
+        var legacyBrief =
+            "Konak Hub çıkışlı SFR-20261225-808 seferiniz için tek duraklı bu rotada yükleme sırası kuralı aranmamaktadır; ADB Havalimanı Kargo Terminali'ne yapılacak bu sevkiyat müşteri teslimatı olmayıp terminal aktarmasıdır. " +
+            "Alıcı notunda belirtilen şube fiziki ve ruhsat kontrolü tamamlanmış olup, teslimat esnasında alıcı kimlik ve PIN teyidini eksiksiz yaparak operasyonu tamamlayabilirsiniz.";
+
+        var airStops = new[]
+        {
+            new ShipmentOrder
+            {
+                AirCargoDestinationCode = "ESB",
+                AiOperationNote = "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı."
+            }
+        };
+
+        var sanitized = RoutesController.SanitizeDispatchBrief(legacyBrief, airStops)!;
+
+        Assert.Contains("SFR-20261225-808 seferiniz için tek duraklı bu rotada yükleme sırası kuralı aranmamaktadır", sanitized);
+        Assert.Contains("tutanakla tamamlayabilirsiniz; teslimat PIN'i gerekmez.", sanitized);
+        Assert.Contains("Şube fiziki ve ruhsat kontrolü tamamlanmış olup", sanitized);
+        Assert.DoesNotContain("alıcı kimlik", sanitized, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("teslimat esnasında alıcı", sanitized, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void SanitizeDispatchBrief_CleanAirBrief_ReturnsUnchanged()
+    {
+        var cleanBrief =
+            "ADB Havalimanı Kargo Terminali devri tutanakla yapılır; teslimat PIN'i gerekmez.";
+
+        var airStops = new[]
+        {
+            new ShipmentOrder { AirCargoDestinationCode = "IST" }
+        };
+
+        var sanitized = RoutesController.SanitizeDispatchBrief(cleanBrief, airStops);
+
+        Assert.Equal(cleanBrief, sanitized);
+    }
+
+    [Fact]
+    public void SanitizeDispatchBrief_LocalRouteBrief_PreservesPinInstruction()
+    {
+        var localBrief =
+            "Karşıyaka rotanızda teslimat esnasında alıcı kimlik ve PIN teyidini eksiksiz yaparak operasyonu tamamlayabilirsiniz.";
+
+        var localStops = new[]
+        {
+            new ShipmentOrder { AirCargoDestinationCode = null }
+        };
+
+        var sanitized = RoutesController.SanitizeDispatchBrief(localBrief, localStops);
+
+        Assert.Equal(localBrief, sanitized);
     }
 }

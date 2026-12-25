@@ -47,6 +47,11 @@ public class ShipmentsController : ControllerBase
     private const int TrackingOtpLockoutMinutes = 15;
     internal static readonly ConcurrentDictionary<string, (string Code, DateTime ExpiresAtUtc, DateTime LastSentAtUtc, int FailedAttempts, DateTime LockedUntilUtc)> TrackingOtpStore = new();
 
+    internal const string ApprovedLocalFirearmOpNote =
+        "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+    internal const string ApprovedAirFirearmOpNote =
+        "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; ADB Havalimanı Kargo Terminali çözüm ortağı devri tutanakla yapılır (teslimat PIN'i gerekmez).";
+
     public static void ClearPinLockout(ShipmentOrder shipment)
     {
         shipment.FailedPinAttempts = 0;
@@ -2124,10 +2129,11 @@ public class ShipmentsController : ControllerBase
             shipment.AiCustomerWarning = null;
         }
 
+        var isAirCargo = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode);
         if (IsPreApprovalOperationNote(shipment.AiOperationNote) ||
             (isBranchApprovalItem && string.Equals(shipment.AiOperationNote, originalOperationNote, StringComparison.Ordinal)))
         {
-            shipment.AiOperationNote = "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+            shipment.AiOperationNote = isAirCargo ? ApprovedAirFirearmOpNote : ApprovedLocalFirearmOpNote;
         }
 
         // Seçenek B: Onay anında gönderi kabul edilir ve alıcıya takip bilgisi gönderilir; teslimat PIN kodu kargo dağıtıma çıktığında üretilip iletilir
@@ -2141,7 +2147,9 @@ public class ShipmentsController : ControllerBase
 
         var approvalDescription = string.IsNullOrWhiteSpace(request?.ApprovalNote)
             ? (isBranchApprovalItem
-                ? $"Şube fiziki ve mevzuat kontrolü tamamlandı, gönderi kabul edildi ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru). Teslimat PIN kodu dağıtıma çıkıldığında alıcıya e-posta ile iletilecektir."
+                ? (isAirCargo
+                    ? "Şube fiziki ve mevzuat kontrolü tamamlandı, gönderi kabul edildi (ADB Havalimanı Kargo Terminali aktarma havuzuna alındı)."
+                    : $"Şube fiziki ve mevzuat kontrolü tamamlandı, gönderi kabul edildi ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru). Teslimat PIN kodu dağıtıma çıkıldığında alıcıya e-posta ile iletilecektir.")
                 : (shipment.IsPickedUp
                     ? $"Operasyon ekibi tarafından doğrulandı ve onaylandı. Konak aktarma merkezine alındı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru)."
                     : $"Operasyon ekibi tarafından onaylandı ({targetDistrict.Name} / {LogisticsEngine.GetCorridorLabel(targetDistrict.Corridor)} Koridoru). Paket fiziksel olarak teslim alındığında dağıtım havuzuna eklenecektir."))
@@ -3437,7 +3445,9 @@ public class ShipmentsController : ControllerBase
         if (IsPreApprovalCustomerWarning(shipment.AiCustomerWarning))
             shipment.AiCustomerWarning = null;
         if (IsPreApprovalOperationNote(shipment.AiOperationNote))
-            shipment.AiOperationNote = "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+            shipment.AiOperationNote = !string.IsNullOrWhiteSpace(shipment.AirCargoDestinationCode)
+                ? ApprovedAirFirearmOpNote
+                : ApprovedLocalFirearmOpNote;
 
         if (specChanged)
         {
@@ -4833,13 +4843,21 @@ public class ShipmentsController : ControllerBase
                lowered.Contains("fiziki ruhsat kontrolü zorunludur");
     }
 
-    internal static string? SanitizeOperationNoteForDispatch(string? note)
+    internal static string? SanitizeOperationNoteForDispatch(string? note, bool isAirCargo = false)
     {
         if (string.IsNullOrWhiteSpace(note))
             return null;
 
+        if (isAirCargo &&
+            (IsPreApprovalOperationNote(note) ||
+             note.Contains("kimlik ve pin", StringComparison.OrdinalIgnoreCase) ||
+             note.Contains("teslimatta alıcı kimlik", StringComparison.OrdinalIgnoreCase)))
+        {
+            return ApprovedAirFirearmOpNote;
+        }
+
         if (IsPreApprovalOperationNote(note))
-            return "6136/2521 şube fiziki ve ruhsat kontrolü tamamlandı; teslimatta alıcı kimlik ve PIN teyidi yapılır.";
+            return ApprovedLocalFirearmOpNote;
 
         return note.Trim();
     }

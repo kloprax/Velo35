@@ -54,9 +54,13 @@ let courierMap = null;
 let courierLayerGroup = null;
 let stopMarkersById = new Map();
 
-// Brifing sesli okuma (Web Speech API - tr-TR) durumu
+// Brifing sesli okuma (Azure Neural TTS öncelikli, tarayıcı Web Speech yedekli) durumu
 let currentBriefingText = "";
+let currentBriefRouteId = null;
 let isSpeakingBrief = false;
+let briefAudioEl = null;
+let briefAudioAbort = null;
+const briefAudioCache = new Map();
 
 function escapeHtml(text) {
   if (text === null || text === undefined) return "";
@@ -431,7 +435,7 @@ function pickTurkishVoice() {
   const voices = window.speechSynthesis.getVoices() || [];
   const trVoices = voices.filter((v) => String(v.lang || "").toLowerCase().startsWith("tr"));
   if (trVoices.length === 0) return null;
-  const preferredTokens = ["emel", "google", "microsoft", "yelda"];
+  const preferredTokens = ["emel online", "natural", "emel", "yelda", "google", "microsoft"];
   for (const token of preferredTokens) {
     const match = trVoices.find((v) => String(v.name || "").toLowerCase().includes(token));
     if (match) return match;
@@ -447,7 +451,7 @@ function formatBriefingForSpeech(text) {
     .replace(/\bADB\b/g, "Adnan Menderes Havalimanı");
 }
 
-function updateSpeakButtonUi(speaking) {
+function updateSpeakButtonUi(speaking, loading = false) {
   const btn = document.getElementById("courier-brief-speak-btn");
   const label = document.getElementById("courier-brief-speak-label");
   if (!btn) return;
@@ -456,12 +460,24 @@ function updateSpeakButtonUi(speaking) {
 
   btn.classList.toggle("is-speaking", speaking);
   btn.setAttribute("aria-pressed", speaking ? "true" : "false");
+  btn.disabled = loading;
   playIcon?.classList.toggle("hidden", speaking);
   stopIcon?.classList.toggle("hidden", !speaking);
-  if (label) label.textContent = speaking ? "Durdur" : "Sesli Dinle";
+  if (label) label.textContent = loading ? "Hazırlanıyor..." : (speaking ? "Durdur" : "Sesli Dinle");
 }
 
 function stopBriefingSpeech() {
+  if (briefAudioAbort) {
+    try { briefAudioAbort.abort(); } catch {}
+    briefAudioAbort = null;
+  }
+  if (briefAudioEl) {
+    try {
+      briefAudioEl.pause();
+      briefAudioEl.currentTime = 0;
+    } catch {}
+    briefAudioEl = null;
+  }
   if (isSpeechSupported()) {
     try {
       window.speechSynthesis.cancel();
@@ -470,17 +486,15 @@ function stopBriefingSpeech() {
     }
   }
   isSpeakingBrief = false;
-  updateSpeakButtonUi(false);
+  updateSpeakButtonUi(false, false);
 }
 
-function toggleBriefingSpeech() {
-  if (!isSpeechSupported()) return;
-  if (isSpeakingBrief) {
-    stopBriefingSpeech();
+function speakBriefingWithBrowserFallback() {
+  if (!isSpeechSupported() || !currentBriefingText) {
+    isSpeakingBrief = false;
+    updateSpeakButtonUi(false, false);
     return;
   }
-  if (!currentBriefingText) return;
-
   try {
     window.speechSynthesis.cancel();
   } catch {}
@@ -495,20 +509,93 @@ function toggleBriefingSpeech() {
 
   utterance.onstart = () => {
     isSpeakingBrief = true;
-    updateSpeakButtonUi(true);
+    updateSpeakButtonUi(true, false);
   };
   utterance.onend = () => {
     isSpeakingBrief = false;
-    updateSpeakButtonUi(false);
+    updateSpeakButtonUi(false, false);
   };
   utterance.onerror = () => {
     isSpeakingBrief = false;
-    updateSpeakButtonUi(false);
+    updateSpeakButtonUi(false, false);
   };
 
   isSpeakingBrief = true;
-  updateSpeakButtonUi(true);
+  updateSpeakButtonUi(true, false);
   window.speechSynthesis.speak(utterance);
+}
+
+async function playBriefingAudioUrl(url) {
+  const audio = new Audio(url);
+  briefAudioEl = audio;
+  audio.onended = () => {
+    if (briefAudioEl === audio) {
+      briefAudioEl = null;
+      isSpeakingBrief = false;
+      updateSpeakButtonUi(false, false);
+    }
+  };
+  audio.onerror = () => {
+    if (briefAudioEl === audio) {
+      briefAudioEl = null;
+      speakBriefingWithBrowserFallback();
+    }
+  };
+  isSpeakingBrief = true;
+  updateSpeakButtonUi(true, false);
+  await audio.play();
+}
+
+async function toggleBriefingSpeech() {
+  if (isSpeakingBrief) {
+    stopBriefingSpeech();
+    return;
+  }
+  if (!currentBriefingText) return;
+
+  if (!currentBriefRouteId) {
+    speakBriefingWithBrowserFallback();
+    return;
+  }
+
+  const cacheKey = `${currentBriefRouteId}|${currentBriefingText}`;
+  if (briefAudioCache.has(cacheKey)) {
+    try {
+      await playBriefingAudioUrl(briefAudioCache.get(cacheKey));
+      return;
+    } catch {
+      briefAudioCache.delete(cacheKey);
+    }
+  }
+
+  const token = localStorage.getItem(TOKEN_STORAGE_KEY);
+  const controller = new AbortController();
+  briefAudioAbort = controller;
+  updateSpeakButtonUi(false, true);
+
+  try {
+    const resp = await fetch(`${API_BASE}/api/routes/${currentBriefRouteId}/brief-audio`, {
+      method: "GET",
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      signal: controller.signal
+    });
+    if (briefAudioAbort !== controller) return;
+    briefAudioAbort = null;
+
+    if (resp.ok && (resp.headers.get("content-type") || "").includes("audio")) {
+      const blob = await resp.blob();
+      const url = URL.createObjectURL(blob);
+      briefAudioCache.set(cacheKey, url);
+      await playBriefingAudioUrl(url);
+      return;
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+  } finally {
+    if (briefAudioAbort === controller) briefAudioAbort = null;
+  }
+
+  speakBriefingWithBrowserFallback();
 }
 
 function initBriefingSpeech() {
@@ -534,10 +621,12 @@ function renderActiveBriefing(route) {
   if (!card || !textEl) return;
 
   const brief = String(route?.aiDispatchBrief || "").trim();
-  if (brief !== currentBriefingText) {
+  const routeId = route?.id || null;
+  if (brief !== currentBriefingText || routeId !== currentBriefRouteId) {
     stopBriefingSpeech();
   }
   currentBriefingText = brief;
+  currentBriefRouteId = routeId;
 
   if (!brief) {
     textEl.textContent = "";
@@ -547,7 +636,7 @@ function renderActiveBriefing(route) {
 
   textEl.textContent = brief;
   card.classList.remove("hidden");
-  speakBtn?.classList.toggle("hidden", !isSpeechSupported());
+  speakBtn?.classList.remove("hidden");
 }
 
 function renderActiveRouteMap(route) {

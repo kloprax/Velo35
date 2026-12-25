@@ -1,5 +1,6 @@
 using System.Security.Claims;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
@@ -23,19 +24,22 @@ public class RoutesController : ControllerBase
     private readonly OpenRouteService _openRouteService;
     private readonly GeminiService _geminiService;
     private readonly EmailService _emailService;
+    private readonly AzureSpeechService _azureSpeechService;
 
     public RoutesController(
         VeloDbContext context,
         LogisticsEngine logisticsEngine,
         OpenRouteService openRouteService,
         GeminiService geminiService,
-        EmailService emailService)
+        EmailService emailService,
+        AzureSpeechService azureSpeechService)
     {
         _context = context;
         _logisticsEngine = logisticsEngine;
         _openRouteService = openRouteService;
         _geminiService = geminiService;
         _emailService = emailService;
+        _azureSpeechService = azureSpeechService;
     }
 
     // GET: api/routes/pending-overview
@@ -634,6 +638,40 @@ public class RoutesController : ControllerBase
         return Ok(new { message = $"{route.DispatchCode} seferi tamamlandı, {route.Vehicle.LicensePlate} tekrar filoya döndü.{returnNote}" });
     }
 
+    // GET: api/routes/5/brief-audio (Azure Speech Neural TTS with browser fallback signal)
+    [Authorize(Roles = "Admin,Staff,Courier")]
+    [HttpGet("{id}/brief-audio")]
+    public async Task<IActionResult> GetBriefAudio(int id, CancellationToken ct)
+    {
+        var route = await _context.DeliveryRoutes
+            .Include(r => r.Shipments)
+            .AsNoTracking()
+            .FirstOrDefaultAsync(r => r.Id == id, ct);
+
+        if (route == null)
+            return NotFound(new { message = "Sefer bulunamadı." });
+
+        if (User.IsInRole("Courier"))
+        {
+            var currentUserId = ParseCurrentUserId();
+            if (route.AssignedCourierId.HasValue && route.AssignedCourierId.Value != currentUserId)
+                return StatusCode(StatusCodes.Status403Forbidden, new { message = "Yalnızca size atanmış veya açık seferlerin sesli brifingine erişebilirsiniz." });
+        }
+
+        var cleanBrief = SanitizeDispatchBrief(route.AiDispatchBrief, route.Shipments);
+        if (string.IsNullOrWhiteSpace(cleanBrief))
+            return NotFound(new { message = "Bu sefer için brifing metni bulunmuyor." });
+
+        if (!_azureSpeechService.IsConfigured)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Azure Speech yapılandırılmadı." });
+
+        var mp3Bytes = await _azureSpeechService.SynthesizeTurkishMp3Async(cleanBrief, ct);
+        if (mp3Bytes == null || mp3Bytes.Length == 0)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Ses sentezi şu an kullanılamıyor." });
+
+        return File(mp3Bytes, "audio/mpeg");
+    }
+
     private async Task<List<User>> GetIdleCouriersAsync(CancellationToken ct)
     {
         var busyIds = await _context.DeliveryRoutes
@@ -842,11 +880,14 @@ public class RoutesController : ControllerBase
                     if (s.IsFragile) flags.Add("KIRILACAK");
                     if (s.IsColdChain) flags.Add("SOĞUK ZİNCİR");
                     if (ShipmentsController.IsHighSecurityShipment(s)) flags.Add("ÖZEL SEVK");
-                    if (!string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)) flags.Add($"ADB HAVALİMANI AKTARMA→{s.AirCargoDestinationCode}");
+                    var isAirStop = !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode);
+                    if (isAirStop) flags.Add($"ADB HAVALİMANI AKTARMA→{s.AirCargoDestinationCode}");
                     var flagText = flags.Count > 0 ? $" [{string.Join(", ", flags)}]" : "";
-                    var cleanOpNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote);
+                    var cleanOpNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote, isAirStop);
                     var noteText = !string.IsNullOrWhiteSpace(cleanOpNote) ? $" (Not: {cleanOpNote})" : "";
-                    return $"{i + 1}. {s.TrackingCode} | {s.District.Name} - {s.StreetAddress} | {s.RecipientName} | {s.WeightKg} kg{flagText}{noteText}";
+                    return isAirStop
+                        ? $"{i + 1}. {s.TrackingCode} | ADB Havalimanı Kargo Terminali (Çözüm Ortağı Devri → {s.AirCargoDestinationCode}) | {s.WeightKg} kg{flagText}{noteText}"
+                        : $"{i + 1}. {s.TrackingCode} | {s.District.Name} - {s.StreetAddress} | {s.RecipientName} | {s.WeightKg} kg{flagText}{noteText}";
                 }).ToList();
 
                 var vehicleSummary = $"{vehicle.LicensePlate} — {vehicle.MakeModel} ({LogisticsEngine.GetVehicleTypeLabel(vehicle.Type)}, {vehicle.CapacityKg} kg kapasite)";
@@ -873,6 +914,7 @@ public class RoutesController : ControllerBase
 
             var usedGeminiBrief = !string.IsNullOrWhiteSpace(aiBrief);
             aiBrief ??= BuildDeterministicBrief(corridorLabel, vehicle, orderedShipments, routeWeightKg, directions.TotalDistanceKm, totalEstimatedMinutes);
+            aiBrief = SanitizeDispatchBrief(aiBrief, orderedShipments);
 
             var providerLabel = (usedLiveOptimization || directions.UsedLiveOrs)
                 ? (usedGeminiBrief ? "OpenRouteService + Gemini" : "OpenRouteService")
@@ -1113,6 +1155,53 @@ public class RoutesController : ControllerBase
                $"Son durak ({last.District.Name}) iç kısma, ilk durak ({first.District.Name} — {first.TrackingCode}) kapıya yakın olacak şekilde yükleyin.{specialText}";
     }
 
+    internal static string? SanitizeDispatchBrief(string? brief, IReadOnlyCollection<ShipmentOrder>? stops)
+    {
+        if (string.IsNullOrWhiteSpace(brief) || stops == null || stops.Count == 0)
+            return brief;
+
+        if (!stops.All(s => !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)))
+            return brief;
+
+        var sentences = Regex.Split(brief.Trim(), @"(?<=[\.!\?])\s+");
+
+        static bool IsInvalidAirPinSentence(string s)
+        {
+            var mentionsUnnegatedPin =
+                s.Contains("pin", StringComparison.OrdinalIgnoreCase) &&
+                !s.Contains("gerekmez", StringComparison.OrdinalIgnoreCase) &&
+                !s.Contains("istenmez", StringComparison.OrdinalIgnoreCase) &&
+                !s.Contains("aranmaz", StringComparison.OrdinalIgnoreCase) &&
+                !s.Contains("yoktur", StringComparison.OrdinalIgnoreCase) &&
+                !s.Contains("alınmaz", StringComparison.OrdinalIgnoreCase);
+
+            return mentionsUnnegatedPin ||
+                   s.Contains("alıcı kimlik", StringComparison.OrdinalIgnoreCase) ||
+                   s.Contains("teslimat esnasında alıcı", StringComparison.OrdinalIgnoreCase);
+        }
+
+        if (!sentences.Any(IsInvalidAirPinSentence))
+            return brief;
+
+        var kept = sentences.Where(s => !string.IsNullOrWhiteSpace(s) && !IsInvalidAirPinSentence(s)).ToList();
+
+        var hasFirearmContext =
+            brief.Contains("ruhsat", StringComparison.OrdinalIgnoreCase) ||
+            brief.Contains("6136", StringComparison.OrdinalIgnoreCase) ||
+            brief.Contains("2521", StringComparison.OrdinalIgnoreCase) ||
+            stops.Any(s =>
+                !string.IsNullOrWhiteSpace(s.AiOperationNote) &&
+                (s.AiOperationNote.Contains("ruhsat", StringComparison.OrdinalIgnoreCase) ||
+                 s.AiOperationNote.Contains("6136", StringComparison.OrdinalIgnoreCase) ||
+                 s.AiOperationNote.Contains("2521", StringComparison.OrdinalIgnoreCase)));
+
+        kept.Add(hasFirearmContext
+            ? "Şube fiziki ve ruhsat kontrolü tamamlanmış olup, ADB Havalimanı Kargo Terminali çözüm ortağı devrini tutanakla tamamlayabilirsiniz; teslimat PIN'i gerekmez."
+            : "ADB Havalimanı Kargo Terminali çözüm ortağı devrini tutanakla tamamlayabilirsiniz; teslimat PIN'i gerekmez.");
+
+        return string.Join(" ", kept);
+    }
+
     private static object BuildRouteDto(DeliveryRoute route, bool includeDeliveryPin = false, string? message = null)
     {
         var orderedShipments = route.Shipments
@@ -1132,7 +1221,7 @@ public class RoutesController : ControllerBase
             route.EstimatedDurationMinutes,
             route.IsCompleted,
             route.CreatedAt,
-            route.AiDispatchBrief,
+            AiDispatchBrief = SanitizeDispatchBrief(route.AiDispatchBrief, orderedShipments),
             OptimizationProvider = route.OptimizationProvider ?? "Standart Rota",
             route.AssignedCourierId,
             AssignedCourierName = route.AssignedCourier?.FullName,
@@ -1189,7 +1278,7 @@ public class RoutesController : ControllerBase
                 s.IsPickedUp,
                 s.DeliveryAttemptCount,
                 s.IsAirportHandedOver,
-                AiOperationNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote),
+                AiOperationNote = ShipmentsController.SanitizeOperationNoteForDispatch(s.AiOperationNote, !string.IsNullOrWhiteSpace(s.AirCargoDestinationCode)),
                 s.LegDistanceKm,
                 s.LegDurationMinutes,
                 Status = s.Status.ToString()

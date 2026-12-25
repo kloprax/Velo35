@@ -199,4 +199,26 @@ public class ApiIntegrationTests : IClassFixture<Velo35ApiFactory>
         // Same unexpired JWT MUST now be rejected immediately
         Assert.Equal(HttpStatusCode.Unauthorized, (await client.SendAsync(TestApiHelpers.Authed(HttpMethod.Get, "/api/auth/me", tempToken))).StatusCode);
     }
+
+    [Fact]
+    public async Task BriefAudio_Returns503BrowserFallbackWhenAzureSpeechNotConfigured()
+    {
+        using var client = _factory.CreateClient();
+        var adminToken = await TestApiHelpers.LoginAsync(client, "admin@velo35.com", "Admin123!");
+        var staffToken = await TestApiHelpers.LoginAsync(client, "personel@velo35.com", "Personel123!");
+
+        var parcel = await TestApiHelpers.CreateStaffShipmentAsync(client, staffToken, content: "Evrak paketi");
+        var routeResp = await client.SendAsync(TestApiHelpers.Authed(HttpMethod.Post, "/api/routes", adminToken, new
+        {
+            shipmentIds = new[] { parcel.GetProperty("id").GetInt32() },
+            includeAiBrief = false
+        }));
+        routeResp.EnsureSuccessStatusCode();
+        var routeId = (await routeResp.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetInt32();
+
+        var audioResp = await client.SendAsync(TestApiHelpers.Authed(HttpMethod.Get, $"/api/routes/{routeId}/brief-audio", adminToken));
+        Assert.Equal(HttpStatusCode.ServiceUnavailable, audioResp.StatusCode);
+        var payload = await audioResp.Content.ReadFromJsonAsync<JsonElement>();
+        Assert.Equal("browser", payload.GetProperty("fallback").GetString());
+    }
 }
