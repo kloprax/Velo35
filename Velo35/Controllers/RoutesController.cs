@@ -25,6 +25,8 @@ public class RoutesController : ControllerBase
     private readonly GeminiService _geminiService;
     private readonly EmailService _emailService;
     private readonly AzureSpeechService _azureSpeechService;
+    private readonly GeminiTtsService _geminiTtsService;
+    private readonly IConfiguration _config;
 
     public RoutesController(
         VeloDbContext context,
@@ -32,7 +34,9 @@ public class RoutesController : ControllerBase
         OpenRouteService openRouteService,
         GeminiService geminiService,
         EmailService emailService,
-        AzureSpeechService azureSpeechService)
+        AzureSpeechService azureSpeechService,
+        GeminiTtsService geminiTtsService,
+        IConfiguration config)
     {
         _context = context;
         _logisticsEngine = logisticsEngine;
@@ -40,6 +44,8 @@ public class RoutesController : ControllerBase
         _geminiService = geminiService;
         _emailService = emailService;
         _azureSpeechService = azureSpeechService;
+        _geminiTtsService = geminiTtsService;
+        _config = config;
     }
 
     // GET: api/routes/pending-overview
@@ -638,7 +644,7 @@ public class RoutesController : ControllerBase
         return Ok(new { message = $"{route.DispatchCode} seferi tamamlandı, {route.Vehicle.LicensePlate} tekrar filoya döndü.{returnNote}" });
     }
 
-    // GET: api/routes/5/brief-audio (Azure Speech Neural TTS with browser fallback signal)
+    // GET: api/routes/5/brief-audio (Switchable TTS: Gemini default, Azure standby, browser fallback signal)
     [Authorize(Roles = "Admin,Staff,Courier")]
     [HttpGet("{id}/brief-audio")]
     public async Task<IActionResult> GetBriefAudio(int id, CancellationToken ct)
@@ -662,14 +668,27 @@ public class RoutesController : ControllerBase
         if (string.IsNullOrWhiteSpace(cleanBrief))
             return NotFound(new { message = "Bu sefer için brifing metni bulunmuyor." });
 
-        if (!_azureSpeechService.IsConfigured)
-            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Azure Speech yapılandırılmadı." });
+        var provider = _config["Tts:Provider"]?.Trim();
+        if (string.Equals(provider, "Azure", StringComparison.OrdinalIgnoreCase))
+        {
+            if (!_azureSpeechService.IsConfigured)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Azure Speech yapılandırılmadı." });
 
-        var mp3Bytes = await _azureSpeechService.SynthesizeTurkishMp3Async(cleanBrief, ct);
-        if (mp3Bytes == null || mp3Bytes.Length == 0)
+            var mp3Bytes = await _azureSpeechService.SynthesizeTurkishMp3Async(cleanBrief, ct);
+            if (mp3Bytes == null || mp3Bytes.Length == 0)
+                return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Ses sentezi şu an kullanılamıyor." });
+
+            return File(mp3Bytes, "audio/mpeg");
+        }
+
+        if (!_geminiTtsService.IsConfigured)
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Gemini TTS yapılandırılmadı." });
+
+        var geminiAudio = await _geminiTtsService.SynthesizeTurkishAudioAsync(cleanBrief, ct);
+        if (geminiAudio == null || geminiAudio.Value.Bytes.Length == 0)
             return StatusCode(StatusCodes.Status503ServiceUnavailable, new { fallback = "browser", message = "Ses sentezi şu an kullanılamıyor." });
 
-        return File(mp3Bytes, "audio/mpeg");
+        return File(geminiAudio.Value.Bytes, geminiAudio.Value.ContentType);
     }
 
     private async Task<List<User>> GetIdleCouriersAsync(CancellationToken ct)

@@ -174,6 +174,10 @@ builder.Services.AddHttpClient<AzureSpeechService>(client =>
 {
     client.Timeout = TimeSpan.FromSeconds(15);
 });
+builder.Services.AddHttpClient<GeminiTtsService>(client =>
+{
+    client.Timeout = TimeSpan.FromSeconds(25);
+});
 builder.Services.AddScoped<LogisticsEngine>();
 
 builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)

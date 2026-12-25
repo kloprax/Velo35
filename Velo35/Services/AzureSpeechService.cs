@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Security;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Velo35.Services;
 
@@ -113,14 +114,23 @@ public class AzureSpeechService
 
     internal static string FormatForSpeech(string text)
     {
-        return text.Trim()
+        var result = text.Trim()
             .Replace("6136/2521", "6136 ve 2521 sayılı", StringComparison.Ordinal)
-            .Replace("ADB", "Adnan Menderes Havalimanı", StringComparison.Ordinal)
             .Replace(" kg", " kilogram", StringComparison.OrdinalIgnoreCase)
             .Replace(" km", " kilometre", StringComparison.OrdinalIgnoreCase)
             .Replace(" dk", " dakika", StringComparison.OrdinalIgnoreCase)
             .Replace("·", ", ", StringComparison.Ordinal)
             .Replace(";", ", ", StringComparison.Ordinal);
+
+        result = Regex.Replace(result, @"\bADB\s+Havalimanı\b", "Adnan Menderes Havalimanı", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\bADB\b", "Adnan Menderes Havalimanı", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"Adnan Menderes Havalimanı(\s+Havalimanı)+", "Adnan Menderes Havalimanı", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\bHub\b", "merkez", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\bPIN['’]ini\b", "pinini", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\bPIN['’]i\b", "pini", RegexOptions.IgnoreCase);
+        result = Regex.Replace(result, @"\bPIN\b", "pin", RegexOptions.IgnoreCase);
+
+        return result;
     }
 
     private void CacheAudio(string key, byte[] bytes)
